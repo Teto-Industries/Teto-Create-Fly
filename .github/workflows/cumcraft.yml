@@ -23,8 +23,10 @@ jobs:
         run: bash ./gradlew build
       - uses: actions/upload-artifact@v4
         with:
-          name: server-jar
-          path: build/libs/*-server.jar
+          name: jars
+          path: |
+            build/libs/*.jar
+            !build/libs/*-sources.jar
           if-no-files-found: error
 
   release:
@@ -36,7 +38,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: server-jar
+          name: jars
           path: artifact
       - name: Publish release
         env:
@@ -45,4 +47,5 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           mv artifact/*-server.jar "create-fly-${TAG}-server.jar"
-          gh release create "$TAG" "create-fly-${TAG}-server.jar" --verify-tag --title "$TAG" --notes "Cumcraft server build of Create Fly."
+          mv artifact/*.jar "create-fly-${TAG}.jar"
+          gh release create "$TAG" create-fly-"$TAG"*.jar --verify-tag --title "$TAG" --notes "Cumcraft client and server builds of Create Fly."
