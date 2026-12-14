@@ -25,9 +25,11 @@ final class PairFleet {
     static final int PERIOD = 60;
     private record Plane(BlockPos source, BlockPos plot, ServerSubLevel body) {}
     private final List<Plane> planes = new ArrayList<>();
+    final PairFlights peaks = new PairFlights();
     private int flights;
 
     void tick(ServerLevel level, int tick) throws Exception {
+        for (var plane : planes) peaks.sample(plane.body);
         switch (tick % PERIOD) {
             case 0 -> {
                 checkGround(level);

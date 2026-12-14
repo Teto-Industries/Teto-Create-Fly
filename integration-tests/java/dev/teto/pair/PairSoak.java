@@ -37,7 +37,10 @@ final class PairSoak {
             start = tickStart;
         }
         if (tick == work.length) {
-            if (fleet != null) fleet.checkGround(level);
+            if (fleet != null) {
+                fleet.checkGround(level);
+                fleet.peaks.publish();
+            }
             double seconds = (tickStart - start) / 1e9;
             long sent = bytes.get() - initialBytes;
             if (sent == 0) throw new AssertionError("No outbound traffic recorded");
