@@ -599,7 +599,7 @@ public class CarriageContraptionEntity extends OrientedContraptionEntity {
         if (player.isSpectator()) {
             return false;
         }
-        if (!toGlobalVector(VecHelper.getCenterOf(controlsLocalPos), 1).closerThan(player.position(), 8)) {
+        if (!canInteractWithBlock(player, controlsLocalPos, 8)) {
             return false;
         }
         if (heldControls.contains(5)) {

@@ -341,6 +341,11 @@ public abstract class AbstractContraptionEntity extends Entity {
         return true;
     }
 
+    public boolean canInteractWithBlock(Player player, BlockPos localPos, double extraRange) {
+        BlockPos pos = BlockPos.containing(toGlobalVector(Vec3.atCenterOf(localPos), 0));
+        return player.isWithinBlockInteractionRange(pos, extraRange);
+    }
+
     public Vec3 toGlobalVector(Vec3 localVec, float partialTicks) {
         return toGlobalVector(localVec, partialTicks, false);
     }

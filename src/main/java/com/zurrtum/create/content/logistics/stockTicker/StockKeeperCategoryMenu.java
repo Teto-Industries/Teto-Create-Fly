@@ -5,12 +5,10 @@ import com.zurrtum.create.content.logistics.filter.FilterItem;
 import com.zurrtum.create.foundation.gui.menu.MenuBase;
 import com.zurrtum.create.infrastructure.items.ItemStackHandler;
 import net.minecraft.world.Container;
-import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.phys.Vec3;
 
 public class StockKeeperCategoryMenu extends MenuBase<StockTickerBlockEntity> {
 
@@ -43,10 +41,7 @@ public class StockKeeperCategoryMenu extends MenuBase<StockTickerBlockEntity> {
 
     @Override
     public boolean stillValid(Player player) {
-        return !contentHolder.isRemoved() && player.position().closerThan(
-            Vec3.atCenterOf(contentHolder.getBlockPos()),
-            player.getAttributeValue(Attributes.BLOCK_INTERACTION_RANGE) + 4
-        );
+        return !contentHolder.isRemoved() && player.isWithinBlockInteractionRange(contentHolder.getBlockPos(), 4);
     }
 
     class InactiveSlot extends Slot {

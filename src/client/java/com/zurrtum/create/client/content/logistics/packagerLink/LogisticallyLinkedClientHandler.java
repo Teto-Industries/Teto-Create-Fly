@@ -63,7 +63,7 @@ public class LogisticallyLinkedClientHandler {
             if (shape.isEmpty()) {
                 continue;
             }
-            if (!player.blockPosition().closerThan(be.getBlockPos(), 64)) {
+            if (!player.isWithinBlockInteractionRange(be.getBlockPos(), 64)) {
                 continue;
             }
             List<AABB> list = shape.toAabbs();

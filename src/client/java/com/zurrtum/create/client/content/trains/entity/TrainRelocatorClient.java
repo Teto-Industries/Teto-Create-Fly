@@ -42,7 +42,7 @@ public class TrainRelocatorClient {
 
     static WeakReference<@Nullable CarriageContraptionEntity> hoveredEntity = new WeakReference<>(null);
     static @Nullable UUID relocatingTrain;
-    static Vec3 relocatingOrigin;
+    static BlockPos relocatingOrigin;
     static int relocatingEntityId;
 
     static @Nullable BlockPos lastHoveredPos;
@@ -63,7 +63,7 @@ public class TrainRelocatorClient {
             return false;
         }
 
-        if (!player.position().closerThan(relocatingOrigin, 24) || player.isShiftKeyDown()) {
+        if (!player.isWithinBlockInteractionRange(relocatingOrigin, 24) || player.isShiftKeyDown()) {
             relocatingTrain = null;
             player.sendOverlayMessage(CreateLang.translateDirect("train.relocate.abort").withStyle(ChatFormatting.RED));
             return false;
@@ -198,7 +198,7 @@ public class TrainRelocatorClient {
                 return;
             }
 
-            if (!player.position().closerThan(relocatingOrigin, 24)) {
+            if (!player.isWithinBlockInteractionRange(relocatingOrigin, 24)) {
                 player.sendOverlayMessage(CreateLang.translateDirect("train.relocate.too_far")
                     .withStyle(ChatFormatting.RED));
                 return;
@@ -248,7 +248,7 @@ public class TrainRelocatorClient {
         if (train == null) {
             return false;
         }
-        relocatingOrigin = vec3;
+        relocatingOrigin = BlockPos.containing(vec3);
         relocatingTrain = train.id;
         relocatingEntityId = entity.getId();
         return true;

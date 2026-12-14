@@ -11,15 +11,18 @@ import com.zurrtum.create.content.kinetics.belt.transport.BeltInventory;
 import com.zurrtum.create.content.kinetics.belt.transport.TransportedItemStack;
 import com.zurrtum.create.content.logistics.chute.SmartChuteBlockEntity;
 import com.zurrtum.create.content.logistics.packagePort.postbox.PostboxBlock;
+import com.zurrtum.create.content.redstone.thresholdSwitch.ThresholdSwitchBlockEntity;
 import com.zurrtum.create.foundation.blockEntity.behaviour.animatedContainer.AnimatedContainerBehaviour;
 import com.zurrtum.create.foundation.blockEntity.behaviour.filtering.ServerFilteringBehaviour;
 import com.zurrtum.create.infrastructure.fluids.FluidStack;
+import com.zurrtum.create.infrastructure.packet.c2s.ConfigureThresholdSwitchPacket;
 import com.zurrtum.create.infrastructure.packet.s2c.ContraptionSeatMappingPacket;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
@@ -35,6 +38,35 @@ import java.util.Map;
 import java.util.UUID;
 
 public final class CreateParityGameTests {
+    @GameTest
+    public void blockConfigurationRespectsPlayerReach(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlockAndUpdate(pos, AllBlocks.THRESHOLD_SWITCH.defaultBlockState());
+        var threshold = (ThresholdSwitchBlockEntity) level.getBlockEntity(pos);
+        var player = helper.makeMockServerPlayerInLevel();
+        try {
+            player.setGameMode(GameType.SURVIVAL);
+            player.setPos(pos.getX() + 26.5, pos.getY(), pos.getZ() + 0.5);
+            var reach = player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE);
+            var packet = new ConfigureThresholdSwitchPacket(pos, 5, 10, false, false);
+            int initial = threshold.onWhenAbove;
+            reach.setBaseValue(4);
+            packet.handle(player.connection);
+            if (threshold.onWhenAbove != initial) {
+                throw helper.assertionException("Out-of-range configuration changed the switch");
+            }
+            reach.setBaseValue(8);
+            packet.handle(player.connection);
+            if (threshold.onWhenAbove != 10) {
+                throw helper.assertionException("Extended reach did not allow switch configuration");
+            }
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+        helper.succeed();
+    }
+
     @GameTest
     public void smartChuteClearsCargoAndFilter(GameTestHelper helper) {
         var level = helper.getLevel();
