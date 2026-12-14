@@ -5,6 +5,9 @@ import com.zurrtum.create.AllItems;
 import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlockEntity;
+import dev.simulated_team.simulated.content.blocks.swivel_bearing.link_block.SwivelBearingPlateBlockEntity;
+import dev.simulated_team.simulated.index.SimBlocks;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -26,6 +29,7 @@ import java.util.UUID;
 public final class RestartProbe implements ModInitializer {
     private static final BlockPos SOURCE = new BlockPos(7, 300, 7);
     private static final BlockPos GOAL = SOURCE.below(3);
+    private static final BlockPos SWIVEL = SOURCE.east(5);
     private static final Path RECORD = Path.of("assembly.txt");
     private int ticks;
     private ServerSubLevel body;
@@ -46,6 +50,9 @@ public final class RestartProbe implements ModInitializer {
                     case "disassemble" -> disassemble(level);
                     case "verify" -> {
                         checkCargo(level, GOAL);
+                        if (bearing(level).isAssembled() || !level.getBlockState(SWIVEL.above()).is(Blocks.OAK_PLANKS)) {
+                            throw new AssertionError("Swivel did not stay disassembled");
+                        }
                         if (!SubLevelContainer.getContainer(level).getAllSubLevels().isEmpty()) {
                             throw new AssertionError("Orphaned assembly after second restart");
                         }
@@ -76,22 +83,31 @@ public final class RestartProbe implements ModInitializer {
         if (result == null) throw new AssertionError("Assembly failed");
         body = (ServerSubLevel) result.subLevel();
         plot = SOURCE.offset(result.offset());
+
+        level.setBlockAndUpdate(SWIVEL, SimBlocks.SWIVEL_BEARING.getDefaultState()
+                .setValue(BlockStateProperties.FACING, Direction.UP));
+        level.setBlockAndUpdate(SWIVEL.above(), Blocks.OAK_PLANKS.defaultBlockState());
+        bearing(level).assembleNextTick = true;
     }
 
     private void saveIdentity(ServerLevel level) throws Exception {
         checkCargo(level, plot);
         checkLanding();
-        Files.writeString(RECORD, body.getUniqueId() + "\n" + plot.asLong());
+        Files.writeString(RECORD, body.getUniqueId() + "\n" + plot.asLong() + "\n" + checkSwivel(level));
     }
 
     private void disassemble(ServerLevel level) throws Exception {
         var record = Files.readAllLines(RECORD);
         var container = SubLevelContainer.getContainer(level);
         body = (ServerSubLevel) container.getSubLevel(UUID.fromString(record.getFirst()));
-        if (body == null || container.getAllSubLevels().size() != 1) {
+        if (body == null || container.getAllSubLevels().size() != 2) {
             throw new AssertionError("Missing or duplicated sub-level " + record.getFirst());
         }
-        plot = BlockPos.of(Long.parseLong(record.getLast()));
+        if (!checkSwivel(level).equals(record.getLast())) {
+            throw new AssertionError("Swivel plate or body identity changed");
+        }
+        bearing(level).disassemble();
+        plot = BlockPos.of(Long.parseLong(record.get(1)));
         checkCargo(level, plot);
         checkLanding();
         SimAssemblyHelper.disassembleSubLevel(level, body, plot, GOAL, Rotation.NONE, false);
@@ -99,6 +115,27 @@ public final class RestartProbe implements ModInitializer {
         if (!level.isEmptyBlock(plot) || !level.isEmptyBlock(plot.above())) {
             throw new AssertionError("Disassembly left a duplicate in the plot");
         }
+    }
+
+    private static SwivelBearingBlockEntity bearing(ServerLevel level) {
+        return (SwivelBearingBlockEntity) level.getBlockEntity(SWIVEL);
+    }
+
+    private static String checkSwivel(ServerLevel level) {
+        var bearing = bearing(level);
+        var pos = bearing.getPlatePos();
+        if (!bearing.isAssembled() || pos == null || bearing.getSubLevelID() == null
+                || !(level.getBlockEntity(pos) instanceof SwivelBearingPlateBlockEntity plate)
+                || !plate.isCustomConnection(bearing, plate.getBlockState(), bearing.getBlockState())
+                || !level.getBlockState(pos.above()).is(Blocks.OAK_PLANKS)) {
+            throw new AssertionError("Incomplete swivel assembly at " + pos);
+        }
+        var attached = SubLevelContainer.getContainer(level).getSubLevel(bearing.getSubLevelID());
+        var center = attached.logicalPose().transformPosition(Vec3.atCenterOf(pos));
+        if (!BlockPos.containing(center).equals(SWIVEL)) {
+            throw new AssertionError("Swivel dropped its plate: " + center);
+        }
+        return attached.getUniqueId() + ":" + pos.asLong();
     }
 
     private void checkLanding() {
