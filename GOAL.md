@@ -34,6 +34,23 @@ Run a focused scenario with `scripts/dev server -PponderGameTestFilter=aeronauti
 
 For upstream edits, work inside `.suite/<name>` and export `git -C .suite/<name> -c diff.suppressBlankEmpty=true diff HEAD > ports/<name>.patch` before the next build. Use `git add -N` for new source files first. Review every hunk. Never include third-party assets, binaries, generated runs or credentials. If pins or patches change, move stale checkouts aside and run `prepare` again.
 
+## Desktop handoff — first integration
+
+The isolated working copy is `desktop:~/develop/teto-aero`. Sync changes before testing. `scripts/dev prepare` rejects stale external edits, so sync the changed upstream files too or make fresh checkouts. On the NixOS host, for a software-rendered test without a desktop session:
+
+```bash
+nix-shell -p xvfb-run libglvnd vulkan-loader mesa
+export LD_LIBRARY_PATH="$(nix-build --no-out-link '<nixpkgs>' -A libglvnd)/lib:$(nix-build --no-out-link '<nixpkgs>' -A vulkan-loader)/lib:/run/opengl-driver/lib"
+export LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null
+timeout 420 xvfb-run -a bash scripts/dev client-smoke
+```
+
+- Packaged minimal server and client reached their success markers. The focused glued shaft + barrel test passed, including slot 7 preservation. It teleports the body; it doesn't demonstrate flight or persistence.
+- `test2.log` passed all 77 server tests. Repeats showed intermittent tick-zero fixture mismatches: `simulated:ponder/auger_shaft/extracting` (oak planks → air) and `aeronautics:ponder/airpressure/vent` (plain → window). Investigate placement/tick order before accepting new overrides.
+- `gameclient3.log`: the rendered-client stationary slope case moved uphill by 0.025 blocks over 20 ticks (limit 0.02). Compare server and client motion rather than relaxing that assertion. Not all multiplayer scenarios ran.
+- `stage2` used 38 top-level server mods from the manifest plus replacements, not the live server configuration. Startup and restart reached the smoke marker with VMP optimized entity tracking off. REI still logged brewing display errors. Inspect `pack2.log` and `restart2.log`. This was a **new** world, not a save migration.
+- Still required: run the reference instances, compare real flight, handling and crashes, resolve the Voxy profile, exercise all pack clients, and rehearse a copied-world upgrade. Do not treat this branch as release-ready.
+
 ## Release gates
 
 [Behavior matrix and reference builds](docs/parity.md) · [Cumcraft staging, migration and rollback](docs/migration.md)

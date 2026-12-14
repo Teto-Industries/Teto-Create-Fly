@@ -4,6 +4,8 @@
 
 ## Disposable instances
 
+On the isolated Linux host with Java 25, Python and GNU timeout, `scripts/stage-server /path/to/cumcraft/mods.json` builds the jars and runs fresh and restart smoke tests. Review Minecraft's EULA first: it uses the upstream test task's acceptance flag. It prints a temporary directory, keeps it for diagnostics and returns failure on logged errors, including the currently observed REI brewing errors. This exercises an empty staging world, **not** a migration.
+
 From the Create-Fly checkout, use Python 3.9+ and a trusted, flat `$SUITE` directory of standalone Fabric release jars: Sable, Simulated, Aeronautics, Offroad and any unbundled dependencies. No sources, combined bundle, second Create or duplicates of manifest mods. Use matching Create builds on both sides; the server classifier lacks client classes even though its metadata says `*`.
 
 ```sh
