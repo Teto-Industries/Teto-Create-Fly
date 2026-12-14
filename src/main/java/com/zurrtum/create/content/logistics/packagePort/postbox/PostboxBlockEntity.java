@@ -67,13 +67,12 @@ public class PostboxBlockEntity extends PackagePortBlockEntity {
 
     @Override
     protected void onOpenChange(boolean open) {
-        // cached getBlockState doesn't update if we're exploded in the meantime, refreshBlockState crashes validation
-        BlockState state = level.getBlockState(worldPosition);
-        if (!(state.getBlock() instanceof PostboxBlock)) {
+        // A menu can close after its postbox has been broken or replaced.
+        if (isRemoved() || level.getBlockEntity(worldPosition) != this) {
             return;
         }
 
-        level.setBlockAndUpdate(worldPosition, getBlockState().setValue(PostboxBlock.OPEN, open));
+        level.setBlockAndUpdate(worldPosition, level.getBlockState(worldPosition).setValue(PostboxBlock.OPEN, open));
         level.playSound(
             null,
             worldPosition,

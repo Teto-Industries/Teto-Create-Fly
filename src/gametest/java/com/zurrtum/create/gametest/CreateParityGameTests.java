@@ -10,6 +10,8 @@ import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.transport.BeltInventory;
 import com.zurrtum.create.content.kinetics.belt.transport.TransportedItemStack;
 import com.zurrtum.create.content.logistics.chute.SmartChuteBlockEntity;
+import com.zurrtum.create.content.logistics.packagePort.postbox.PostboxBlock;
+import com.zurrtum.create.foundation.blockEntity.behaviour.animatedContainer.AnimatedContainerBehaviour;
 import com.zurrtum.create.foundation.blockEntity.behaviour.filtering.ServerFilteringBehaviour;
 import com.zurrtum.create.infrastructure.fluids.FluidStack;
 import com.zurrtum.create.infrastructure.packet.s2c.ContraptionSeatMappingPacket;
@@ -21,6 +23,7 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.material.Fluids;
@@ -44,6 +47,27 @@ public final class CreateParityGameTests {
         chute.clearContent();
         if (!chute.getItem().isEmpty() || !filter.getFilter().isEmpty()) {
             throw helper.assertionException("Cleared smart chute retained cargo or filter");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void closingRemovedPostboxDoesNotChangeReplacement(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlockAndUpdate(pos, AllBlocks.POSTBOX.white().defaultBlockState());
+        var tracker = BlockEntityBehaviour.get(level.getBlockEntity(pos), AnimatedContainerBehaviour.TYPE);
+        var player = helper.makeMockPlayer(GameType.SURVIVAL);
+        tracker.startOpen(player);
+        if (!level.getBlockState(pos).getValue(PostboxBlock.OPEN)) {
+            throw helper.assertionException("Original postbox did not open");
+        }
+        level.removeBlock(pos, false);
+        var replacement = AllBlocks.POSTBOX.red().defaultBlockState().setValue(PostboxBlock.OPEN, true);
+        level.setBlockAndUpdate(pos, replacement);
+        tracker.stopOpen(player);
+        if (level.getBlockState(pos) != replacement) {
+            throw helper.assertionException("Stale close event replaced or closed a different postbox");
         }
         helper.succeed();
     }
