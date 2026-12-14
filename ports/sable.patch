@@ -122,3 +122,21 @@ index ba4c8fa..5df2ccf 100644
      }
 
      /**
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/storage/holding/SubLevelHoldingChunkMap.java b/src/main/java/dev/ryanhcode/sable/sublevel/storage/holding/SubLevelHoldingChunkMap.java
+index ba81f64..8362900 100644
+--- a/src/main/java/dev/ryanhcode/sable/sublevel/storage/holding/SubLevelHoldingChunkMap.java
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/storage/holding/SubLevelHoldingChunkMap.java
+@@ -211,6 +211,13 @@ public class SubLevelHoldingChunkMap implements AutoCloseable {
+             Sable.LOGGER.info("Saving holding chunk-map");
+         }
+
++        // Shutdown can follow disassembly before the next physics tick. Drain only
++        // explicit removals: a new body's merged mass may not be initialized yet.
++        for (final ServerSubLevel subLevel : List.copyOf(this.container.getAllSubLevels())) {
++            if (subLevel.isRemoved()) {
++                this.container.removeSubLevel(subLevel, SubLevelRemovalReason.REMOVED);
++            }
++        }
+         this.processChanges();
+
+         for (final GlobalSavedSubLevelPointer deletion : this.queuedDeletion) {

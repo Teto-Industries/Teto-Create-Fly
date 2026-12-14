@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Three independent JVMs. No existing game directory or world is accepted.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scripts/dev smoke :aeronautics:stageRestartMods
+build=$PWD/.suite/aeronautics/aeronautics/build
+launcher=$build/production-smoke/server/.fabric/server
+work=$(mktemp -d)
+echo "Keeping restart world and logs at $work"
+cp -r "$build/restart/mods" "$work/"
+cp "$build/production-smoke/server/eula.txt" "$work/"
+cd "$work"
+printf '%s\n' server-ip=127.0.0.1 server-port=0 online-mode=false level-name=restart-test \
+    view-distance=3 simulation-distance=3 generate-structures=false > server.properties
+for phase in assemble disassemble verify; do
+    timeout --kill-after=15s 150s java -Xmx3G -Dteto.restart="$phase" \
+        -Dfabric.gameJarPath="$launcher/26.3-server.jar" \
+        -jar "$launcher/fabric-loader-server-0.20.1-minecraft-26.3.jar" nogui 2>&1 | tee "$phase.log"
+    grep -Fq "TETO_RESTART_OK $phase" "$phase.log"
+    test -s restart-test/level.dat
+    test ! -d crash-reports
+    if grep -E '/(ERROR|FATAL)\]' "$phase.log"; then exit 1; fi
+done
