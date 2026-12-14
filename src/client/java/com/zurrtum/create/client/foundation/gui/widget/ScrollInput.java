@@ -1,6 +1,7 @@
 package com.zurrtum.create.client.foundation.gui.widget;
 
 import com.zurrtum.create.AllSoundEvents;
+import com.zurrtum.create.client.AllKeys;
 import com.zurrtum.create.client.catnip.gui.widget.AbstractSimiWidget;
 import com.zurrtum.create.client.foundation.blockEntity.behaviour.scrollValue.ScrollValueBehaviour.StepContext;
 import com.zurrtum.create.client.foundation.utility.CreateLang;
@@ -132,8 +133,8 @@ public class ScrollInput extends AbstractSimiWidget {
 
         StepContext context = new StepContext();
         Minecraft mc = Minecraft.getInstance();
-        context.control = mc.hasControlDown();
-        context.shift = mc.hasShiftDown();
+        context.control = AllKeys.ctrlDown();
+        context.shift = AllKeys.shiftDown();
         context.currentValue = state;
         context.forward = pScrollY > 0;
 

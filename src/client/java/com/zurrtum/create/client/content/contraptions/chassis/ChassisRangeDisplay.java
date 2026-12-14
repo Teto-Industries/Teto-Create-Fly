@@ -2,6 +2,7 @@ package com.zurrtum.create.client.content.contraptions.chassis;
 
 import com.mojang.datafixers.util.Pair;
 import com.zurrtum.create.AllItems;
+import com.zurrtum.create.client.AllKeys;
 import com.zurrtum.create.client.AllSpecialTextures;
 import com.zurrtum.create.client.catnip.outliner.Outliner;
 import com.zurrtum.create.content.contraptions.chassis.ChassisBlockEntity;
@@ -121,7 +122,7 @@ public class ChassisRangeDisplay {
             return;
         }
 
-        boolean ctrl = mc.hasControlDown();
+        boolean ctrl = AllKeys.ctrlDown();
 
         if (ctrl) {
             GroupEntry existingGroupForPos = getExistingGroupForPos(pos);

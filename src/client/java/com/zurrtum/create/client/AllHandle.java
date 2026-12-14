@@ -189,7 +189,7 @@ public class AllHandle extends AllClientHandle {
 
     @Override
     public boolean shiftDown() {
-        return Minecraft.getInstance().hasShiftDown();
+        return AllKeys.shiftDown();
     }
 
     @Override

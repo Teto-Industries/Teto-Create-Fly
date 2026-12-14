@@ -339,7 +339,7 @@ public class SchematicHandler {
             selectionScreen.cycle((int) Math.signum(delta));
             return true;
         }
-        if (mc.hasControlDown()) {
+        if (AllKeys.ctrlDown()) {
             return currentTool.getTool().handleMouseWheel(delta);
         }
         return false;
