@@ -22,6 +22,10 @@ public class MixinPlugin implements IMixinConfigPlugin {
         if (loader.getEnvironmentType() == EnvType.SERVER && loader.getModContainer("roughlyenoughitems")
             .filter(mod -> mod.getMetadata().getVersion().getFriendlyString().equals("26.3.824")).isPresent()) {
             mixins.add("ReiBrewingDisplayMixin");
+            if (loader.getModContainer("farmersdelight").filter(mod -> mod.getMetadata().getVersion()
+                .getFriendlyString().equals("26.3-3.6.30+refabricated")).isPresent()) {
+                mixins.add("ReiCookingPotDisplayMixin");
+            }
         }
         if (loader.isModLoaded("fabric-registry-sync-v0")) {
             mixins.add("RegistriesMixin");
