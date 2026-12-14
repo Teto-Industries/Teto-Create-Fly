@@ -75,6 +75,21 @@ sourceSets {
     }
 }
 
+fabricApi {
+    configureTests {
+        createSourceSet = true
+        modId = 'create-fly-gametest'
+        enableGameTests = true
+        enableClientGameTests = false
+        eula = true
+    }
+}
+
+// Run Minecraft explicitly, never as part of assembling production artifacts.
+tasks.named('check').configure {
+    setDependsOn(dependsOn.findAll { dependency -> dependency != 'runGameTest' })
+}
+
 tasks.register("serverJar", Jar) {
     archiveClassifier = "server"
     from sourceSets.main.output
@@ -89,6 +104,7 @@ tasks.build {
 }
 
 dependencies {
+    gametestImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     if (project.compile_only_fabric_api.equals("true")) {

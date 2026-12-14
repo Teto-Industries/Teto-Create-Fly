@@ -1,5 +1,5 @@
 diff --git a/aeronautics/build.gradle b/aeronautics/build.gradle
-index 0938d92..75bf28d 100644
+index 0938d92..4973f2f 100644
 --- a/aeronautics/build.gradle
 +++ b/aeronautics/build.gradle
 @@ -31,16 +31,8 @@ dependencies {
@@ -48,11 +48,12 @@ index 0938d92..75bf28d 100644
      runDir.set(layout.buildDirectory.dir('production-smoke/client'))
      jvmArgs.addAll(productionSmokeJvmArgs)
      doFirst { prepareProductionSmokeRun(delegate) }
-@@ -112,6 +105,7 @@ tasks.register('runProductionClientSmoke', ClientProductionRunTask) {
+@@ -112,6 +105,8 @@ tasks.register('runProductionClientSmoke', ClientProductionRunTask) {
  }
 
  apply from: rootProject.file('gradle/ponder-gametest.gradle')
 +sourceSets.gametest.java.srcDir(rootProject.file('../../integration-tests/java'))
++sourceSets.gametest.java.srcDir(rootProject.file('../../src/gametest/java'))
 
  def entityCullingBundle = configurations.detachedConfiguration(
          dependencies.create("maven.modrinth:entityculling:${entityculling_version}")
@@ -288,11 +289,14 @@ index 63f9019..d748e06 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..1c6a560 100644
+index d94a701..e58bda4 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -8,12 +8,9 @@
+@@ -6,14 +6,12 @@
+   "environment": "*",
+   "entrypoints": {
      "fabric-gametest": [
++      "com.zurrtum.create.gametest.CreateParityGameTests",
        "dev.eriksonn.aeronautics.gametest.generated.GeneratedPonderGameTests",
        "dev.eriksonn.aeronautics.gametest.FunctionalGameTests",
 -      "dev.eriksonn.aeronautics.gametest.Issue6GameTests"

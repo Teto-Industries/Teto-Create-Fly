@@ -24,12 +24,13 @@ prepare() {
 
 cmd=${1:-build}
 case "$cmd" in
+    create-server) shift; exec bash gradlew runGameTest "$@" ;;
     prepare|build) tasks=() ;;
     server) tasks=(:aeronautics:runGameTest) ;;
     client) tasks=(:aeronautics:runClientGameTest) ;;
     smoke) tasks=(:aeronautics:runProductionServerSmoke) ;;
     client-smoke) tasks=(:aeronautics:runProductionClientSmoke) ;;
-    *) echo "Usage: scripts/dev [prepare|build|server|client|smoke|client-smoke] [gradle options]" >&2; exit 2 ;;
+    *) echo "Usage: scripts/dev [prepare|build|create-server|server|client|smoke|client-smoke] [gradle options]" >&2; exit 2 ;;
 esac
 shift || true
 prepare sable sable-port 113035f369cf737b4c8a8c2262c609939d5dab22

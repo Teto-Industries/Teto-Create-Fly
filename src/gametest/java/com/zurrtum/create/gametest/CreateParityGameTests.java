@@ -1,0 +1,120 @@
+package com.zurrtum.create.gametest;
+
+import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.AllItems;
+import com.zurrtum.create.api.packager.InventoryIdentifier;
+import com.zurrtum.create.content.contraptions.MountedStorageManager;
+import com.zurrtum.create.content.fluids.spout.FillingBySpout;
+import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
+import com.zurrtum.create.content.kinetics.belt.transport.BeltInventory;
+import com.zurrtum.create.content.kinetics.belt.transport.TransportedItemStack;
+import com.zurrtum.create.infrastructure.fluids.FluidStack;
+import com.zurrtum.create.infrastructure.packet.s2c.ContraptionSeatMappingPacket;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+public final class CreateParityGameTests {
+    @GameTest
+    public void mountedStoragePreservesEnchantments(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var registries = level.registryAccess();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        var state = Blocks.BARREL.defaultBlockState();
+        level.setBlockAndUpdate(pos, state);
+        var barrel = (BarrelBlockEntity) level.getBlockEntity(pos);
+        var pick = new ItemStack(Items.DIAMOND_PICKAXE);
+        pick.enchant(registries.lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.EFFICIENCY), 3);
+        barrel.setItem(7, pick.copy());
+
+        var storage = new MountedStorageManager();
+        storage.addBlock(level, state, pos, BlockPos.ZERO, barrel);
+        storage.initialize();
+        var problems = new ProblemReporter.Collector();
+        var output = TagValueOutput.createWithContext(problems, registries);
+        storage.write(output, false);
+        var restored = new MountedStorageManager();
+        restored.read(TagValueInput.create(problems, registries, output.buildResult()), false, null);
+        var contents = restored.getAllItemStorages().get(BlockPos.ZERO);
+        if (!problems.isEmpty() || contents == null || !ItemStack.matches(pick, contents.getItem(7))) {
+            throw helper.assertionException("Mounted barrel lost its enchanted pick: " + problems.getReport());
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void beltSavesPendingTransferOnce(GameTestHelper helper) {
+        var belt = new BeltBlockEntity(BlockPos.ZERO, AllBlocks.BELT.defaultBlockState());
+        var source = new BeltInventory(belt);
+        var stack = new ItemStack(AllItems.ANDESITE_ALLOY, 17);
+        source.addItem(new TransportedItemStack(stack.copy()));
+        var problems = new ProblemReporter.Collector();
+        var registries = helper.getLevel().registryAccess();
+        for (int save = 0; save < 2; save++) {
+            var output = TagValueOutput.createWithContext(problems, registries);
+            source.write(output);
+            var restored = new BeltInventory(belt);
+            restored.read(TagValueInput.create(problems, registries, output.buildResult()));
+            var items = restored.getTransportedItems();
+            if (!problems.isEmpty() || items.size() != 1 || !ItemStack.matches(stack, items.getFirst().stack)) {
+                throw helper.assertionException("Pending transfer changed on save " + save + ": " + problems.getReport());
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void spoutRecognizesPartialFluidSupply(GameTestHelper helper) {
+        var base = new ItemStack(AllItems.BLAZE_CAKE_BASE);
+        var lava = new FluidStack(Fluids.LAVA, 1);
+        int required = FillingBySpout.getRequiredAmountForItem(helper.getLevel(), base, lava);
+        if (required != 20250 || lava.getAmount() != 1 || base.getCount() != 1) {
+            throw helper.assertionException("Spout must wait for a quarter bucket without consuming inputs");
+        }
+        lava.setAmount(required);
+        var result = FillingBySpout.fillItem(helper.getLevel(), required, base, lava);
+        if (!result.is(AllItems.BLAZE_CAKE) || !base.isEmpty() || !lava.isEmpty()) {
+            throw helper.assertionException("Spout did not finish one blaze cake");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void doubleChestHasOneStockIdentity(GameTestHelper helper) {
+        var left = BlockPos.ZERO;
+        var right = left.east();
+        var first = new InventoryIdentifier.Pair(left, right);
+        var second = new InventoryIdentifier.Pair(right, left);
+        if (!first.equals(second) || first.hashCode() != second.hashCode()) {
+            throw helper.assertionException("Stock identity depends on which chest half the link faces");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void seatPacketSnapshotsPassengers(GameTestHelper helper) {
+        var passenger = UUID.randomUUID();
+        var seats = new HashMap<UUID, Integer>();
+        seats.put(passenger, 2);
+        var packet = new ContraptionSeatMappingPacket(1, seats);
+        seats.clear();
+        if (!packet.mapping().equals(Map.of(passenger, 2))) {
+            throw helper.assertionException("Dismount changed a queued seat packet");
+        }
+        helper.succeed();
+    }
+}

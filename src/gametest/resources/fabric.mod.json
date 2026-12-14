@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "create-fly-gametest",
+  "version": "1.0.0",
+  "entrypoints": {
+    "fabric-gametest": ["com.zurrtum.create.gametest.CreateParityGameTests"]
+  },
+  "depends": {
+    "create": "*",
+    "fabric-api": "*"
+  }
+}
