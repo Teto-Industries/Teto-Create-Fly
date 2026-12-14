@@ -335,10 +335,10 @@ index 63f9019..613b792 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..544df42 100644
+index d94a701..36cd2eb 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,14 +6,15 @@
+@@ -6,16 +6,18 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -357,7 +357,10 @@ index d94a701..544df42 100644
 +      "com.zurrtum.create.gametest.ClipboardClientGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientSkullRenderGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientPhysicsCollisionGameTest",
++      "dev.eriksonn.aeronautics.gametest.LateJoinClientGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientBeltGameTest"
+     ]
+   },
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java
 index 63ec73d..04b2246 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java
