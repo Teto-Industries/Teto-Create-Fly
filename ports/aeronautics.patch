@@ -371,6 +371,21 @@ index 63ec73d..04b2246 100644
                          return AeroBlocks.DYED_ENVELOPE_BLOCKS.get(DyeColor.BLUE).defaultBlockState();
                      }
                      return state;
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/AeronauticsFabric.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/AeronauticsFabric.java
+index e5c5516..ce7eb71 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/AeronauticsFabric.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/AeronauticsFabric.java
+@@ -13,8 +13,9 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+ public final class AeronauticsFabric implements ModInitializer {
+     @Override
+     public void onInitialize() {
+-        FabricAeroConfigService.register();
++        // Block builders populate the stress defaults before the config captures them.
+         Aeronautics.init();
++        FabricAeroConfigService.register();
+
+         FabricAeroFluids.init();
+         FabricAeroParticleTypes.register();
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroArmInteractionPoints.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroArmInteractionPoints.java
 index 3f8ac1b..f8004e7 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroArmInteractionPoints.java
@@ -662,6 +677,21 @@ index 1a6d5f7..65024ee 100644
      }
 
      /*
+diff --git a/offroad/src/main/java/dev/ryanhcode/offroad/fabric/OffroadFabric.java b/offroad/src/main/java/dev/ryanhcode/offroad/fabric/OffroadFabric.java
+index 7732c36..eacbce7 100644
+--- a/offroad/src/main/java/dev/ryanhcode/offroad/fabric/OffroadFabric.java
++++ b/offroad/src/main/java/dev/ryanhcode/offroad/fabric/OffroadFabric.java
+@@ -12,8 +12,9 @@ import net.fabricmc.fabric.api.item.v1.DefaultItemComponentEvents;
+ public final class OffroadFabric implements ModInitializer {
+     @Override
+     public void onInitialize() {
+-        FabricOffroadConfigService.register();
++        // Block builders populate the stress defaults before the config captures them.
+         Offroad.init();
++        FabricOffroadConfigService.register();
+         OffroadAdvancements.init();
+         OffroadAdvancementTriggers.register();
+         Offroad.getRegistrate().register();
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java
 index 58ae01e..2b7f643 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java
@@ -859,6 +889,21 @@ index ee9b0c8..6d760cf 100644
              if (SpringBlock.tryAdjustSpring(level, pos, player)) {
                  return InteractionResult.SUCCESS;
              } else {
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/fabric/SimulatedFabric.java b/simulated/src/main/java/dev/simulated_team/simulated/fabric/SimulatedFabric.java
+index 55fc058..50e6bbd 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/fabric/SimulatedFabric.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/fabric/SimulatedFabric.java
+@@ -34,8 +34,9 @@ public final class SimulatedFabric implements ModInitializer {
+
+     @Override
+     public void onInitialize() {
+-        FabricSimConfigService.register();
++        // Block builders populate the stress defaults before the config captures them.
+         Simulated.init();
++        FabricSimConfigService.register();
+
+         FabricSimParticleTypes.register();
+         FabricSimRecipeTypes.register();
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java b/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java
 index fe3290b..67cc5d8 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java

@@ -2,6 +2,7 @@ package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.AllItems;
+import com.zurrtum.create.api.stress.BlockStressValues;
 import com.zurrtum.create.content.contraptions.AssemblyException;
 import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
@@ -9,6 +10,7 @@ import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBlock;
 import dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBlockEntity;
 import dev.eriksonn.aeronautics.index.AeroBlocks;
+import dev.ryanhcode.offroad.index.OffroadBlocks;
 import dev.ryanhcode.sable.api.physics.mass.MassTracker;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
@@ -46,6 +48,18 @@ import net.minecraft.world.phys.Vec3;
 public final class TetoGameTests {
     private static final BlockState SHAFT = AllBlocks.SHAFT.defaultBlockState()
             .setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+
+    @GameTest
+    public void addonsRegisterKineticStress(final GameTestHelper helper) {
+        final double propeller = BlockStressValues.getImpact(AeroBlocks.ANDESITE_PROPELLER.get());
+        final double swivel = BlockStressValues.getImpact(SimBlocks.SWIVEL_BEARING.get());
+        final double wheel = BlockStressValues.getImpact(OffroadBlocks.WHEEL_MOUNT.get());
+        if (propeller != 4 || swivel != 4 || wheel != 16) {
+            throw helper.assertionException("Unexpected stress: propeller=" + propeller
+                    + ", swivel=" + swivel + ", wheel=" + wheel);
+        }
+        helper.succeed();
+    }
 
     @GameTest
     public void honeyGlueSkipsExplosionProcessing(final GameTestHelper helper) {
