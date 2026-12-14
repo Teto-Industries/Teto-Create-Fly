@@ -325,6 +325,19 @@ index d94a701..e58bda4 100644
        "dev.eriksonn.aeronautics.gametest.ClientSkullRenderGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientPhysicsCollisionGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientBeltGameTest"
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java
+index 63ec73d..04b2246 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java
+@@ -518,7 +518,7 @@ public class HotAirScenes {
+         scene.idle(7);
+         scene.world().modifyBlocks(util.select().layers(5, 4),
+                 state -> {
+-                    if (state.is(AeroBlocks.WHITE_ENVELOPE_BLOCK)) {
++                    if (state.is(AeroBlocks.WHITE_ENVELOPE_BLOCK.get())) {
+                         return AeroBlocks.DYED_ENVELOPE_BLOCKS.get(DyeColor.BLUE).defaultBlockState();
+                     }
+                     return state;
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroArmInteractionPoints.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroArmInteractionPoints.java
 index 3f8ac1b..f8004e7 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroArmInteractionPoints.java
@@ -449,6 +462,68 @@ index d80390c..a4cc0a3 100644
      compileOnly "maven.modrinth:cc-tweaked:${computercraft_tweaked_version}"
      compileOnly "com.google.code.findbugs:jsr305:3.0.2"
      compileOnly "org.jspecify:jspecify:1.0.0"
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java
+index 58ae01e..2b7f643 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java
+@@ -82,7 +82,7 @@ public class DockingConnectorBlock extends WrenchableDirectionalBlock implements
+         // Remove the paired connector even if the block doesn't change
+         if (state.getValue(POWERED) && (blockChanged || state.getValue(FACING) != newState.getValue(FACING))) {
+             final BlockPos pairedConnectorPos = pos.relative(state.getValue(FACING));
+-            if (level.getBlockState(pairedConnectorPos).is(SimBlocks.PAIRED_DOCKING_CONNECTOR)) {
++            if (level.getBlockState(pairedConnectorPos).is(SimBlocks.PAIRED_DOCKING_CONNECTOR.get())) {
+                 level.removeBlock(pairedConnectorPos, isMoving);
+             }
+         }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/PairedDockingConnectorBlock.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/PairedDockingConnectorBlock.java
+index 3c515a4..0b3cfaa 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/PairedDockingConnectorBlock.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/PairedDockingConnectorBlock.java
+@@ -68,7 +68,7 @@ public class PairedDockingConnectorBlock extends DirectionalBlock {
+             return state;
+         }
+
+-        if (neighborState.is(SimBlocks.DOCKING_CONNECTOR) && neighborState.getValue(BlockStateProperties.FACING) == facing.getOpposite()) {
++        if (neighborState.is(SimBlocks.DOCKING_CONNECTOR.get()) && neighborState.getValue(BlockStateProperties.FACING) == facing.getOpposite()) {
+             return state;
+         }
+
+@@ -81,7 +81,7 @@ public class PairedDockingConnectorBlock extends DirectionalBlock {
+             if (player.hasInfiniteMaterials()) {
+                 final BlockPos connectorPos = pos.relative(state.getValue(FACING));
+                 final BlockState connectorState = level.getBlockState(connectorPos);
+-                if (connectorState.is(SimBlocks.DOCKING_CONNECTOR)) {
++                if (connectorState.is(SimBlocks.DOCKING_CONNECTOR.get())) {
+                     level.setBlock(connectorPos, Blocks.AIR.defaultBlockState(), 3);
+                 }
+             } else {
+@@ -101,7 +101,7 @@ public class PairedDockingConnectorBlock extends DirectionalBlock {
+     protected boolean canSurvive(final BlockState state, final LevelReader level, final BlockPos pos) {
+         final Direction facing = state.getValue(FACING);
+         final BlockState connectorBlock = level.getBlockState(pos.relative(facing));
+-        return connectorBlock.is(SimBlocks.DOCKING_CONNECTOR) && connectorBlock.getValue(BlockStateProperties.FACING) == facing.getOpposite() && connectorBlock.getValue(DockingConnectorBlock.POWERED);
++        return connectorBlock.is(SimBlocks.DOCKING_CONNECTOR.get()) && connectorBlock.getValue(BlockStateProperties.FACING) == facing.getOpposite() && connectorBlock.getValue(DockingConnectorBlock.POWERED);
+     }
+
+     @Override
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/merging_glue/MergingGlueBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/merging_glue/MergingGlueBlockEntity.java
+index 47cf4e7..93d622c 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/merging_glue/MergingGlueBlockEntity.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/merging_glue/MergingGlueBlockEntity.java
+@@ -133,11 +133,11 @@ public class MergingGlueBlockEntity extends SmartBlockEntity implements BlockEnt
+     }
+
+     private void breakGlue() {
+-        if (this.level.getBlockState(this.getBlockPos()).is(SimBlocks.MERGING_GLUE)) {
++        if (this.level.getBlockState(this.getBlockPos()).is(SimBlocks.MERGING_GLUE.get())) {
+             this.level.destroyBlock(this.getBlockPos(), true);
+         }
+
+-        if (this.partnerPosition != null && this.level.getBlockState(this.partnerPosition).is(SimBlocks.MERGING_GLUE)) {
++        if (this.partnerPosition != null && this.level.getBlockState(this.partnerPosition).is(SimBlocks.MERGING_GLUE.get())) {
+             this.level.destroyBlock(this.partnerPosition, true);
+         }
+     }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java
 index d885651..870bcfc 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java
@@ -547,6 +622,19 @@ index b4171cd..5579e9b 100644
              this.getLevel().destroyBlock(this.parent, false);
          }
      }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java b/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java
+index ee9b0c8..6d760cf 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java
+@@ -118,7 +118,7 @@ public class SimulatedCommonEvents {
+     }
+
+     public static @Nullable InteractionResult rightClickBlock(final Level level, final BlockPos pos, final Player player, final ItemStack useStack) {
+-        if (level.getBlockState(pos).is(SimBlocks.SPRING) && useStack.is(SimTags.Items.SPRING_ADJUSTER)) {
++        if (level.getBlockState(pos).is(SimBlocks.SPRING.get()) && useStack.is(SimTags.Items.SPRING_ADJUSTER)) {
+             if (SpringBlock.tryAdjustSpring(level, pos, player)) {
+                 return InteractionResult.SUCCESS;
+             } else {
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java b/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java
 index fe3290b..67cc5d8 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java
@@ -589,6 +677,23 @@ index fe3290b..67cc5d8 100644
          }
      }
 
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/index/SimBlockEntityTypes.java b/simulated/src/main/java/dev/simulated_team/simulated/index/SimBlockEntityTypes.java
+index d40fbc4..a744a2b 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/index/SimBlockEntityTypes.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/index/SimBlockEntityTypes.java
+@@ -264,9 +264,9 @@ public class SimBlockEntityTypes {
+                 if (dir == null) {
+                     return null; //don't just give our inventory to non-directional requests.
+                 } else {
+-					if (be.getBlockState().is(SimBlocks.AUGER_COG)) {
+-						return null; //don't give out inventory to requests when we are a cog auger.
+-					}
++                    if (be.getBlockState().is(SimBlocks.AUGER_COG.get())) {
++                        return null; // Cog augers have no exposed inventory.
++                    }
+
+                     return dir.getAxis() == be.getBlockState().getValue(AugerShaftBlock.AXIS) ? null : be.getInventory();
+                 }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java
 index 8aaf66d..58badcd 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java

@@ -30,6 +30,26 @@ public final class TetoGameTests {
             .setValue(BlockStateProperties.AXIS, Direction.Axis.X);
 
     @GameTest
+    public void dockingPlateRequiresFacingPoweredConnector(final GameTestHelper helper) {
+        final var level = helper.getLevel();
+        final BlockPos pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        final var connector = SimBlocks.DOCKING_CONNECTOR.getDefaultState()
+                .setValue(BlockStateProperties.FACING, Direction.WEST)
+                .setValue(BlockStateProperties.POWERED, true);
+        final var plate = SimBlocks.PAIRED_DOCKING_CONNECTOR.getDefaultState()
+                .setValue(BlockStateProperties.FACING, Direction.EAST);
+        level.setBlockAndUpdate(pos.east(), connector);
+        if (!plate.canSurvive(level, pos)) {
+            throw helper.assertionException("Powered docking connector did not support its paired plate");
+        }
+        level.setBlockAndUpdate(pos.east(), connector.setValue(BlockStateProperties.POWERED, false));
+        if (plate.canSurvive(level, pos)) {
+            throw helper.assertionException("Unpowered connector still supports a paired plate");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
     public void positiveMassRequiresACenter(final GameTestHelper helper) {
         final var incomplete = new MassTracker() {
             @Override
