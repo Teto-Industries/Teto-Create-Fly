@@ -27,7 +27,7 @@ Restore a separate snapshot, verify the files, then use independent writable cop
 
 Snapshot `b0ecd595` (23 GB): checksum-verified copies booted and saved in loopback-only namespaces. The rollback ran Cumcraft Create Fly 6.0.9-3.1; the candidate ran the local suite, saved, stopped and restarted. Both retained 111 player files byte-for-byte, two Create data files as NBT and all 2,955,203 occupied region slots in 7,900 nonempty files. The source also had 4,575 zero-byte placeholders. Both logged an expected offline Modrinth access error. The rollback also logged 281 REI failures; neither candidate boot logged one.
 
-This is a no-player test with staging configs. Region headers do not prove payload integrity, machine function, account mapping or production configuration compatibility. Keep backup files private and outside git.
+A second rehearsal used two fresh verified copies, Cumcraft’s five managed config files and the VMP exception on the candidate. A read-only region survey identified 17 overworld chunks containing Create block entities. Both stacks force-loaded them for 200 ticks, saved, restarted, and ran 200 more ticks. All 503 block entities, including 261 Create machines across 35 types, retained their positions and IDs. Old and new stack payloads matched after accounting for 142 false ConnectedToExtraKinetics flags, nine zero SimVents fields and one reordered packager LastSummary with all 219 entries intact. Both repeated the player, Create data and region checks above. No player joined. This does not cover every dimension, entity payload, production service or authentication path. Keep backup files private and outside git.
 
 ## Compatibility gates
 
