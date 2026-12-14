@@ -15,10 +15,16 @@ import java.util.UUID;
 // Files carry barriers and the expected identity only. All observations come from the local Level.
 record Pair(UUID id, BlockPos plot) {
     static final BlockPos SITE = new BlockPos(8, 300, 8);
+    static final BlockPos REMOTE = SITE.east(512);
+    static final int SPAN = 16;
     static final Path SYNC = Path.of(System.getProperty("teto.pair"));
 
     enum Phase {
-        TERRAIN, ASSEMBLED, BOTH, ADDED, REPLACED, RESTORED;
+        TERRAIN, ASSEMBLED, BOTH, ADDED, REPLACED, EXTENDED, AWAY, EDITED, RETURNED, RESTORED;
+
+        boolean separated() {
+            return this == AWAY || this == EDITED;
+        }
 
         boolean bothObservers() {
             return this != TERRAIN && this != ASSEMBLED;
@@ -45,10 +51,20 @@ record Pair(UUID id, BlockPos plot) {
                 || !level.getBlockState(pos.below()).is(Blocks.SLIME_BLOCK)) return false;
         var edit = switch (phase) {
             case ADDED -> Blocks.GOLD_BLOCK;
-            case REPLACED, RESTORED -> Blocks.DIAMOND_BLOCK;
+            case REPLACED, EXTENDED, AWAY, EDITED, RETURNED, RESTORED -> Blocks.DIAMOND_BLOCK;
             default -> Blocks.AIR;
         };
         if (!level.getBlockState(pos.above()).is(edit)) return false;
+        if (phase.ordinal() >= Phase.EXTENDED.ordinal()) {
+            for (int i = 1; i <= SPAN; i++) {
+                if (!level.getBlockState(pos.below().east(i)).is(Blocks.SLIME_BLOCK)) return false;
+            }
+            var end = pos.east(SPAN);
+            if (phase == Phase.EXTENDED || phase == Phase.AWAY) {
+                if (!level.getBlockState(end).is(Blocks.EMERALD_BLOCK)) return false;
+            } else if (!level.getBlockState(end).is(Blocks.BARREL)
+                    || !(level.getBlockEntity(end) instanceof BarrelBlockEntity)) return false;
+        }
         if (phase == Phase.TERRAIN) return true;
         var body = Sable.HELPER.getContaining(level, pair.plot);
         var container = SubLevelContainer.getContainer(level);

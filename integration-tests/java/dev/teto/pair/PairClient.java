@@ -1,5 +1,6 @@
 package dev.teto.pair;
 
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
@@ -44,14 +45,19 @@ public final class PairClient implements ClientModInitializer {
         if (pair == null && phase != Phase.TERRAIN) pair = Pair.read();
         client.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(SITE));
         var target = phase.barrel(pair);
-        if ((phase.bothObservers() && client.level.players().size() != 2)
-                || !(client.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK
-                || !hit.getBlockPos().equals(target) || !Pair.matches(client.level, phase, pair)) {
+        boolean away = phase.separated() && name.equals("PairLate");
+        boolean observed = away
+                ? client.player.blockPosition().equals(REMOTE) && SubLevelContainer.getContainer(client.level).getAllSubLevels().isEmpty()
+                : client.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
+                        && hit.getBlockPos().equals(target) && Pair.matches(client.level, phase, pair);
+        int expectedPlayers = phase.bothObservers() && !phase.separated() ? 2 : 1;
+        if (!observed || client.level.players().size() != expectedPlayers) {
             stable = 0;
             if (++waiting % 100 == 0) {
                 System.out.println("TETO_PAIR_PENDING " + name + " " + phase + " players=" + client.level.players().size()
                         + " hit=" + client.hitResult + " expected=" + target + " blocks=" + client.level.getBlockState(target)
-                        + " / " + client.level.getBlockState(target.above()));
+                        + " / " + client.level.getBlockState(target.above()) + " end=" + client.level.getBlockState(target.east(SPAN))
+                        + " position=" + client.player.blockPosition());
             }
             return;
         }

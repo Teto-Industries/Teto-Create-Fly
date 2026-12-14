@@ -73,6 +73,32 @@ public final class PairServer implements DedicatedServerModInitializer {
                 expect(Phase.REPLACED);
             }
             case REPLACED -> {
+                var plot = Sable.HELPER.getContaining(level, pair.plot()).getPlot();
+                int chunks = plot.getLoadedChunks().size();
+                for (int i = 1; i <= SPAN; i++) {
+                    level.setBlockAndUpdate(pair.plot().below().east(i), Blocks.SLIME_BLOCK.defaultBlockState());
+                }
+                level.setBlockAndUpdate(pair.plot().east(SPAN), Blocks.EMERALD_BLOCK.defaultBlockState());
+                if (plot.getLoadedChunks().size() <= chunks) throw new AssertionError("No plot growth");
+                expect(Phase.EXTENDED);
+            }
+            case EXTENDED -> {
+                level.setBlockAndUpdate(REMOTE.below(), Blocks.STONE.defaultBlockState());
+                server.getPlayerList().getPlayerByName("PairLate").teleportTo(
+                        REMOTE.getX() + 0.5, REMOTE.getY(), REMOTE.getZ() + 0.5);
+                expect(Phase.AWAY);
+            }
+            case AWAY -> {
+                level.setBlockAndUpdate(pair.plot().east(SPAN), Blocks.BARREL.defaultBlockState());
+                expect(Phase.EDITED);
+            }
+            case EDITED -> {
+                var view = SITE.offset(1, -2, 3);
+                server.getPlayerList().getPlayerByName("PairLate").teleportTo(
+                        view.getX() + 0.5, view.getY(), view.getZ() + 0.5);
+                expect(Phase.RETURNED);
+            }
+            case RETURNED -> {
                 var body = Sable.HELPER.getContaining(level, pair.plot());
                 SimAssemblyHelper.disassembleSubLevel(level, body, pair.plot(), SITE, Rotation.NONE, false);
                 expect(Phase.RESTORED);
