@@ -6,6 +6,7 @@ import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlock;
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlockEntity;
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.link_block.SwivelBearingPlateBlockEntity;
 import dev.simulated_team.simulated.index.SimBlocks;
@@ -32,11 +33,13 @@ public final class RestartProbe implements ModInitializer {
     private static final BlockPos GOAL = SOURCE.below(3);
     private static final BlockPos SWIVEL = SOURCE.east(5);
     private static final BlockPos MOVING = new BlockPos(2, 300, 2);
+    private static final BlockPos ANCHORED = new BlockPos(2, 300, 13);
     private static final Path RECORD = Path.of("assembly.txt");
     private int ticks;
     private ServerSubLevel body;
     private BlockPos plot;
     private BlockPos movingBase;
+    private BlockPos anchoredBase;
 
     @Override
     public void onInitialize() {
@@ -61,6 +64,9 @@ public final class RestartProbe implements ModInitializer {
                             if (bearing(level, base).isAssembled() || !level.getBlockState(base.above()).is(Blocks.OAK_PLANKS)) {
                                 throw new AssertionError("Swivel did not stay disassembled at " + base);
                             }
+                        }
+                        if (bearing(level, ANCHORED).isAssembled() || bearing(level, ANCHORED).getPlatePos() != null) {
+                            throw new AssertionError("Terrain plate returned after disassembly");
                         }
                         if (!SubLevelContainer.getContainer(level).getAllSubLevels().isEmpty()) {
                             throw new AssertionError("Orphaned assembly after second restart");
@@ -106,6 +112,18 @@ public final class RestartProbe implements ModInitializer {
         movingBase = MOVING.offset(parent.offset());
         level.setBlockAndUpdate(movingBase.above(), Blocks.OAK_PLANKS.defaultBlockState());
         bearing(level, movingBase).assembleNextTick = true;
+
+        // The inverse of SWIVEL: only the base is a body. The stationary plate has no UUID.
+        var state = SimBlocks.SWIVEL_BEARING.getDefaultState().setValue(BlockStateProperties.FACING, Direction.UP);
+        level.setBlockAndUpdate(ANCHORED, state);
+        var hanging = SimAssemblyHelper.assembleFromSingleBlock(level, ANCHORED, ANCHORED, true, true);
+        if (hanging == null) throw new AssertionError("Hanging parent assembly failed");
+        anchoredBase = ANCHORED.offset(hanging.offset());
+        level.setBlockAndUpdate(anchoredBase, state.setValue(SwivelBearingBlock.ASSEMBLED, true));
+        // Plate and base share the pivot block in different coordinate spaces, as in checkSwivel.
+        level.setBlockAndUpdate(ANCHORED, SimBlocks.SWIVEL_BEARING_LINK_BLOCK.getDefaultState()
+                .setValue(BlockStateProperties.FACING, Direction.UP));
+        bearing(level, anchoredBase).setPlatePos(ANCHORED);
     }
 
     private void saveIdentity(ServerLevel level) throws Exception {
@@ -114,23 +132,29 @@ public final class RestartProbe implements ModInitializer {
         var parent = Sable.HELPER.getContaining(level, movingBase);
         Files.writeString(RECORD, String.join("\n", body.getUniqueId().toString(), Long.toString(plot.asLong()),
                 checkSwivel(level, SWIVEL, SWIVEL), parent.getUniqueId().toString(), Long.toString(movingBase.asLong()),
-                checkSwivel(level, movingBase, MOVING)));
+                checkSwivel(level, movingBase, MOVING), Long.toString(anchoredBase.asLong()), checkAnchor(level)));
     }
 
     private void disassemble(ServerLevel level) throws Exception {
         var record = Files.readAllLines(RECORD);
         var container = SubLevelContainer.getContainer(level);
         body = (ServerSubLevel) container.getSubLevel(UUID.fromString(record.getFirst()));
-        if (body == null || container.getAllSubLevels().size() != 4) {
+        if (body == null || container.getAllSubLevels().size() != 5) {
             throw new AssertionError("Missing or duplicated sub-level " + record.getFirst());
         }
         movingBase = BlockPos.of(Long.parseLong(record.get(4)));
+        anchoredBase = BlockPos.of(Long.parseLong(record.get(6)));
         var parent = Sable.HELPER.getContaining(level, movingBase);
         if (parent == null || !parent.getUniqueId().toString().equals(record.get(3))
                 || !checkSwivel(level, SWIVEL, SWIVEL).equals(record.get(2))
-                || !checkSwivel(level, movingBase, MOVING).equals(record.getLast())) {
+                || !checkSwivel(level, movingBase, MOVING).equals(record.get(5))
+                || !checkAnchor(level).equals(record.getLast())) {
             throw new AssertionError("Swivel plate or body identity changed");
         }
+        bearing(level, anchoredBase).disassemble();
+        if (!level.isEmptyBlock(ANCHORED)) throw new AssertionError("Terrain plate did not detach");
+        var hanging = Sable.HELPER.getContaining(level, anchoredBase);
+        SimAssemblyHelper.disassembleSubLevel(level, hanging, anchoredBase, ANCHORED, Rotation.NONE, false);
         bearing(level, SWIVEL).disassemble();
         bearing(level, movingBase).disassemble();
         SimAssemblyHelper.disassembleSubLevel(level, parent, movingBase, MOVING, Rotation.NONE, false);
@@ -146,6 +170,23 @@ public final class RestartProbe implements ModInitializer {
 
     private static SwivelBearingBlockEntity bearing(ServerLevel level, BlockPos base) {
         return (SwivelBearingBlockEntity) level.getBlockEntity(base);
+    }
+
+    private String checkAnchor(ServerLevel level) {
+        var parent = Sable.HELPER.getContaining(level, anchoredBase);
+        var bearing = bearing(level, anchoredBase);
+        var pos = ANCHORED;
+        if (parent == null || !bearing.isAssembled() || !pos.equals(bearing.getPlatePos())
+                || bearing.getSubLevelID() != null || Sable.HELPER.getContaining(level, pos) != null
+                || !(level.getBlockEntity(pos) instanceof SwivelBearingPlateBlockEntity plate)
+                || !plate.isCustomConnection(bearing, plate.getBlockState(), bearing.getBlockState())) {
+            throw new AssertionError("Terrain swivel lost its parent or plate");
+        }
+        var center = parent.logicalPose().transformPosition(Vec3.atCenterOf(anchoredBase));
+        if (!BlockPos.containing(center).equals(ANCHORED)) {
+            throw new AssertionError("Swivel fell away from its terrain plate: " + center);
+        }
+        return parent.getUniqueId().toString();
     }
 
     private static String checkSwivel(ServerLevel level, BlockPos base, BlockPos expected) {
