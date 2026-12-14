@@ -14,7 +14,7 @@ prepare() {
         exit 1
     fi
     if git -C "$dir" diff --quiet HEAD; then
-        git -C "$dir" apply "$patch"
+        git -C "$dir" apply --intent-to-add "$patch"
     fi
     if ! git -C "$dir" -c diff.suppressBlankEmpty=true diff --no-color HEAD | cmp -s - "$patch"; then
         echo "Patch mismatch in $dir. Inspect git diff before replacing the checkout." >&2
