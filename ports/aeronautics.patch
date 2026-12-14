@@ -395,6 +395,18 @@ index 3f8ac1b..f8004e7 100644
          }
      }
 
+diff --git a/aeronautics/src/main/resources/aeronautics.mixins.json b/aeronautics/src/main/resources/aeronautics.mixins.json
+index e2126cd..9e58754 100644
+--- a/aeronautics/src/main/resources/aeronautics.mixins.json
++++ b/aeronautics/src/main/resources/aeronautics.mixins.json
+@@ -8,7 +8,6 @@
+     "balloon.SimAssemblyHelperMixin",
+     "balloon.SubLevelAssemblyHelperMixin",
+     "create_sublevel.AirCurrentMixin",
+-    "create_sublevel.AllHandleMixin",
+     "create_sublevel.BeltBlockEntityMixin",
+     "create_sublevel.BeltMovementHandlerMixin",
+     "create_sublevel.ChuteBlockEntityMixin",
 diff --git a/build.gradle b/build.gradle
 index 99cbc43..ab71e14 100644
 --- a/build.gradle
