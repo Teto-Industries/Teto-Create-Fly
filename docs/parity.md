@@ -23,6 +23,13 @@ Target [Create 6.0.10](https://github.com/Creators-of-Create/Create/releases/tag
 
 Audit the release notes against Fly before porting code. Mark each difference already present, needs port, or not applicable with evidence. Start with enchanted mounted storage (#9788), belt unload (#9882), postboxes (#8759) and double-counted stock (#9627), then collision, seat packets (#7919), reach and rendering. Include stock keeper sync modes, modifier keys, seat and plough tags. Run each case on Fly alone and with physics. Record actual changes in [the fix list](fixes.md).
 
+### First pass against the [Create diff](https://github.com/Creators-of-Create/Create/compare/mc1.21.1-6.0.9...mc1.21.1-6.0.10)
+
+- **Already passing on Fly:** registry-aware mounted barrel serialization (#9788), pending belt insertion on repeated saves (#9882), symmetric double-chest identity (#9627), immutable seat packet (#7919), partial spout supply (#9621). These are focused cases in `CreateParityGameTests`, not full chunk unload or network trials.
+- **Present in source, not fully exercised:** seat and plough tags, stock keeper search sync, deployer enchantment modifiers, mixer speed guard, train limits, crank angular speed, gearshift tolerance, lectern eye distance and filter clearing. Check behavior before copying more code.
+- **Changed:** see [tracked fixes](fixes.md) for smart chute contents, postbox replacement and clipboard closure. **Open:** modifier bindings, remaining reach checks (including train relocation and curved tracks), collision and login performance, rendering, recipe and compatibility review.
+- **[Simulated 1.3.0 → 1.3.3](https://github.com/Creators-of-Aeronautics/Simulated-Project/compare/236a4312f5af032af3964a4e0245d8b29e0ac347...1080f2a98658bd4444586c5b8fd2d7776eadb4ab):** terrain swivel fix backported. Remaining source differences include target validation, honey glue explosion handling, Levitite effects and Offroad minimum friction. Review [Sable storage changes](https://github.com/ryanhcode/sable/compare/b7226222caf4eace63a708bdcd73ef36c971137d...ad8b4d377741fbd923f4d863b2cf9e462daff9a6) separately before changing saves.
+
 ## Generate the checklist offline
 
 Run `scripts/inventory.py` with Python 3.9+ (standard library). Supply trusted local inputs; no downloads, build, extraction to disk or class loading. These commands start at the Fly root; `REF` is a directory of independently obtained, publisher-hash-checked releases. Use separate output files outside the source trees.

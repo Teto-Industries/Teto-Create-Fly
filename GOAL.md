@@ -24,7 +24,8 @@ Run on `desktop` over SSH, in a separate checkout. The host's login shell is Nu;
 scripts/dev prepare
 scripts/dev build
 scripts/dev smoke                       # packaged dedicated server + Create server jar
-scripts/dev server                      # real Fabric GameTests, including Ponder structures
+scripts/dev create-server               # standalone Fly, no external checkouts required
+scripts/dev server                      # shared Fly cases + integrated GameTests and Ponder
 scripts/dev client-smoke                # packaged render loop, needs a display
 scripts/dev client                      # client scenarios, including belt multiplayer
 python3 -m unittest discover -s tests
@@ -50,6 +51,15 @@ timeout 420 xvfb-run -a bash scripts/dev client-smoke
 - `gameclient3.log`: the rendered-client stationary slope case moved uphill by 0.025 blocks over 20 ticks (limit 0.02). Compare server and client motion rather than relaxing that assertion. Not all multiplayer scenarios ran.
 - `stage2` used 38 top-level server mods from the manifest plus replacements, not the live server configuration. Startup and restart reached the smoke marker with VMP optimized entity tracking off. REI still logged brewing display errors. Inspect `pack2.log` and `restart2.log`. This was a **new** world, not a save migration.
 - Still required: run the reference instances, compare real flight, handling and crashes, resolve the Voxy profile, exercise all pack clients, and rehearse a copied-world upgrade. Do not treat this branch as release-ready.
+
+## Alignment checkpoint — after first integration
+
+Use `desktop:~/develop/teto-align` for this revision. The old `teto-aero` checkout only has the earlier client fixture fixes. Compare with [the fix list](docs/fixes.md). Neither advertised version has been bumped: this is a partial backport of Create 6.0.10 and Aeronautics 1.3.3 behavior.
+
+- `finalSolo.log`: 8/8 required tests including seven shared Fly cases. `dock.log` and `finalSuite.log`: 87/87 each. No new Ponder overrides; the historical intermittent mismatches are not proven resolved.
+- `clipRed.log` reproduced the clipboard crash. `clipGreen.log` passed the rendered suite including singleplayer and dedicated belts. The slope test inherited the walk-off velocity; an absolute teleport now gives zero drift with unchanged limits. The software renderer still reports narrator and anisotropic setting errors.
+- `desktop:~/develop/teto-references` has checksum-verified NeoForge installs, not running baselines. Run `bash verify.sh` there to recheck downloads. Obtain EULA confirmation before starting them. Create alone uses 21.1.228; Aeronautics 1.3.3 needs at least 21.1.247. Repeat Create alone on the latter loader to isolate loader changes.
+- Next: compare actual behavior with those references. Exercise a swivel across a save/restart, verify docking and glue on moving structures, and finish the [version audit](docs/parity.md#shared-create-target). Production and migration gates still apply.
 
 ## Release gates
 
