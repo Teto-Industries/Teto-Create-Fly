@@ -8,6 +8,10 @@ import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
 import dev.ryanhcode.sable.api.physics.mass.MassTracker;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlock;
+import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlockEntity;
+import dev.simulated_team.simulated.content.blocks.swivel_bearing.link_block.SwivelBearingPlateBlockEntity;
+import dev.simulated_team.simulated.index.SimBlocks;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -35,6 +39,38 @@ public final class TetoGameTests {
         };
         if (incomplete.getCenterOfMass() != null || !incomplete.isInvalid()) {
             throw helper.assertionException("Positive mass without a center must not enter the physics solver");
+        }
+        helper.succeed();
+    }
+
+    @GameTest(maxTicks = 20, skyAccess = true)
+    public void swivelRestoresTerrainPlate(final GameTestHelper helper) throws AssemblyException {
+        final var level = helper.getLevel();
+        final BlockPos source = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlockAndUpdate(source, SHAFT);
+        final var assembly = SimAssemblyHelper.assembleFromSingleBlock(level, source, source, true, true);
+        if (assembly == null || !(assembly.subLevel() instanceof ServerSubLevel subLevel)) {
+            throw helper.assertionException("Could not create a moving swivel base");
+        }
+        try {
+            final BlockPos base = source.offset(assembly.offset()).above();
+            final BlockPos platePos = source.above(2);
+            final var state = SimBlocks.SWIVEL_BEARING.getDefaultState()
+                    .setValue(BlockStateProperties.FACING, Direction.UP).setValue(SwivelBearingBlock.ASSEMBLED, true);
+            final var link = SimBlocks.SWIVEL_BEARING_LINK_BLOCK.getDefaultState()
+                    .setValue(BlockStateProperties.FACING, Direction.UP);
+            level.setBlockAndUpdate(base, state);
+            level.setBlockAndUpdate(platePos, link);
+            final var bearing = (SwivelBearingBlockEntity) level.getBlockEntity(base);
+            final var plate = (SwivelBearingPlateBlockEntity) level.getBlockEntity(platePos);
+            // A terrain plate saves coordinates but has no sub-level UUID.
+            bearing.setPlatePos(platePos);
+            bearing.tick();
+            if (!plate.isCustomConnection(bearing, link, state)) {
+                throw helper.assertionException("Stationary plate did not reconnect to its moving parent");
+            }
+        } finally {
+            subLevel.markRemoved();
         }
         helper.succeed();
     }
