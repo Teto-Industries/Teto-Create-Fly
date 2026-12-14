@@ -6,6 +6,11 @@ import com.zurrtum.create.api.stress.BlockStressValues;
 import com.zurrtum.create.content.contraptions.AssemblyException;
 import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
+import com.zurrtum.create.content.kinetics.belt.BeltBlock;
+import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
+import com.zurrtum.create.content.kinetics.belt.BeltPart;
+import com.zurrtum.create.content.kinetics.belt.BeltSlope;
+import com.zurrtum.create.content.kinetics.belt.transport.TransportedItemStack;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBlock;
 import dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBlockEntity;
@@ -79,6 +84,55 @@ public final class TetoGameTests {
             }
             helper.succeed();
         });
+    }
+
+    @GameTest(maxTicks = 60)
+    public void beltCargoSurvivesAssemblyAndReturn(final GameTestHelper helper) throws AssemblyException {
+        final var level = helper.getLevel();
+        final var start = helper.absolutePos(new BlockPos(1, 2, 2));
+        final var belt = AllBlocks.BELT.defaultBlockState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST)
+                .setValue(BeltBlock.SLOPE, BeltSlope.HORIZONTAL);
+        level.setBlockAndUpdate(start, belt.setValue(BeltBlock.PART, BeltPart.START));
+        level.setBlockAndUpdate(start.east(), belt.setValue(BeltBlock.PART, BeltPart.MIDDLE));
+        level.setBlockAndUpdate(start.east(2), belt.setValue(BeltBlock.PART, BeltPart.END));
+        BeltBlock.initBelt(level, start);
+        final var controller = (BeltBlockEntity) level.getBlockEntity(start);
+        final var cargo = new TransportedItemStack(new ItemStack(AllItems.ANDESITE_ALLOY, 17));
+        cargo.beltPosition = 1.5f;
+        controller.getInventory().addItem(cargo);
+        level.addFreshEntity(new SuperGlueEntity(level, SuperGlueEntity.span(start, start.east(2))));
+        final var assembly = SimAssemblyHelper.assembleFromSingleBlock(level, start, start, true, true);
+        if (assembly == null || !(assembly.subLevel() instanceof ServerSubLevel body)) {
+            throw helper.assertionException("Failed to assemble loaded belt");
+        }
+        final var plot = start.offset(assembly.offset());
+        helper.runAfterDelay(5, () -> {
+            try {
+                checkBelt(helper, plot);
+                SimAssemblyHelper.disassembleSubLevel(level, body, plot, start, Rotation.NONE, false);
+            } finally {
+                body.markRemoved();
+            }
+            helper.runAfterDelay(5, () -> {
+                checkBelt(helper, start);
+                helper.succeed();
+            });
+        });
+    }
+
+    private static void checkBelt(GameTestHelper helper, BlockPos start) {
+        var level = helper.getLevel();
+        for (int i = 0; i < 3; i++) {
+            if (!(level.getBlockEntity(start.east(i)) instanceof BeltBlockEntity segment)
+                    || !start.equals(segment.getController()) || segment.index != i || segment.beltLength != 3) {
+                throw helper.assertionException("Incorrect belt link at " + start.east(i));
+            }
+        }
+        var items = ((BeltBlockEntity) level.getBlockEntity(start)).getInventory().getTransportedItems();
+        if (items.size() != 1 || !ItemStack.matches(items.getFirst().stack, new ItemStack(AllItems.ANDESITE_ALLOY, 17))) {
+            throw helper.assertionException("Belt cargo lost or duplicated at " + start);
+        }
     }
 
     @GameTest
