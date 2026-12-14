@@ -206,3 +206,15 @@ index 2efd8bd..0a6bb33 100644
          for (final PlotChunkHolder holder : plot.getLoadedChunks()) {
              final LevelChunk chunk = holder.getChunk();
              if (chunk != null) {
+diff --git a/src/main/resources/fabric.mod.json b/src/main/resources/fabric.mod.json
+index be4563d..c5533d5 100644
+--- a/src/main/resources/fabric.mod.json
++++ b/src/main/resources/fabric.mod.json
+@@ -37,6 +37,7 @@
+     "fabric-convention-tags-v2": ">=${fabric_version}"
+   },
+   "custom": {
++    "vmp:incompatibleConfig": ["use_optimized_entity_tracking"],
+     "lithium:options": {
+       "mixin.entity.collisions.unpushable_cramming": false,
+       "mixin.world.chunk_access": false,
