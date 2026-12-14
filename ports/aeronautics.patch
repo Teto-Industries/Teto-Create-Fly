@@ -966,6 +966,36 @@ index d40fbc4..a744a2b 100644
 
                      return dir.getAxis() == be.getBlockState().getValue(AugerShaftBlock.AXIS) ? null : be.getInventory();
                  }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/create_assembly/SubLevelAssemblyHelperMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/create_assembly/SubLevelAssemblyHelperMixin.java
+new file mode 100644
+index 0000000..be9237e
+--- /dev/null
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/create_assembly/SubLevelAssemblyHelperMixin.java
+@@ -0,0 +1,24 @@
++package dev.simulated_team.simulated.mixin.create_assembly;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
++import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import net.minecraft.world.level.storage.ValueInput;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(SubLevelAssemblyHelper.class)
++abstract class SubLevelAssemblyHelperMixin {
++    // Sable places with known shape, skipping KineticBlock's normal movement hook.
++    // The old source positions and network IDs belong to the previous coordinate space.
++    @WrapOperation(method = "moveBlocks", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/level/block/entity/BlockEntity;loadWithComponents(Lnet/minecraft/world/level/storage/ValueInput;)V"))
++    private static void simulated$moveKinetics(BlockEntity target, ValueInput input, Operation<Void> load) {
++        if (target instanceof KineticBlockEntity kinetic) {
++            kinetic.warnOfMovement();
++        }
++        load.call(target, input);
++    }
++}
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java
 index 8aaf66d..58badcd 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java
@@ -1191,3 +1221,15 @@ index bfc548f..225684d 100644
              final NameplateBlockEntity controller = nbe.findController();
              if (controller.allowsEditing() && NameplateBlockEntity.canPlayerReach(controller, context.player())) {
                  controller.setName(this.name, true, context.player());
+diff --git a/simulated/src/main/resources/simulated.mixins.json b/simulated/src/main/resources/simulated.mixins.json
+index f39d27a..38ad9a8 100644
+--- a/simulated/src/main/resources/simulated.mixins.json
++++ b/simulated/src/main/resources/simulated.mixins.json
+@@ -67,6 +67,7 @@
+     "create_assembly.ElevatorPulleyBlockEntityMixin",
+     "create_assembly.LinearActuatorBlockEntityMixin",
+     "create_assembly.MechanicalBearingBlockEntityMixin",
++    "create_assembly.SubLevelAssemblyHelperMixin",
+     "creative_tab_sections.CreativeModeTabMixin",
+     "diving_boots.AirCurrentMixin",
+     "extendo_grip.ExtendoGripItemMixin",

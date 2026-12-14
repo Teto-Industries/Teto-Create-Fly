@@ -1,0 +1,9 @@
+{
+  "pack": {
+    "description": "Teto Offroad straight-line drive comparison",
+    "pack_format": 48,
+    "supported_formats": [48, 121],
+    "min_format": 48,
+    "max_format": 121
+  }
+}
