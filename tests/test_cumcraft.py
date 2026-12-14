@@ -66,6 +66,32 @@ class StageTest(unittest.TestCase):
             'dependency.jar', 'low.jar', 'optional.jar.disabled'})
         self.assertFalse((self.output / 'server.properties').exists())
 
+    def test_voxy_opt_in_uses_only_verified_dh_pins(self):
+        for name in cumcraft.VOXY_REMOVE | {'voxy-0.2.20-beta.jar', 'voxy-server-side-fabric.jar'}:
+            self.add(name[:-4], ['client'], profiles=['voxy-opengl'])
+        for name in cumcraft.VOXY_ADD:
+            self.add(name[:-4], ['client'], profiles=['dh-opengl'])
+        opt = '--voxy-without-shaders'
+        self.reject('client', '--profile', 'low', opt)
+        self.reject('server', '--profile', 'voxy-opengl', opt)
+        with patch.dict(self.mods[next(iter(cumcraft.VOXY_ADD))], {'disabled': True}):
+            self.reject('client', '--profile', 'voxy-opengl', opt)
+        names = self.build('client', '--profile', 'voxy-opengl', opt)
+        self.assertTrue(cumcraft.VOXY_ADD <= names)
+        self.assertFalse(cumcraft.VOXY_REMOVE & names)
+        self.assertTrue({'voxy-0.2.20-beta.jar', 'voxy-server-side-fabric.jar'} <= names)
+        self.assertNotIn('dh.jar', names)
+
+    def test_client_defaults_and_multiline_description(self):
+        self.add('presencefootsteps', ['client'])
+        self.add('tweakeroo', ['client'])
+        with ZipFile(self.manifest.parent.parent / 'suite/simulated.jar', 'w') as archive:
+            archive.writestr('fabric.mod.json', '{"id":"simulated","description":"a\nb"}')
+        self.build('client', '--profile', 'low')
+        config = self.output / 'config'
+        self.assertTrue((config / 'presencefootsteps').is_dir())
+        self.assertEqual(json.loads((config / 'tweakeroo.json').read_text()), {})
+
     def test_server_and_no_reuse(self):
         self.add('vmp', ['server'])
         names = self.build('server')
