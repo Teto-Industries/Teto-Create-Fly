@@ -24,6 +24,8 @@ Run on `desktop` over SSH, in a separate checkout. The host's login shell is Nu;
 scripts/dev prepare
 scripts/dev build
 scripts/dev smoke                       # packaged dedicated server + Create server jar
+scripts/restart                         # three JVMs: assemble, disassemble, verify
+scripts/restart churn                   # 300 cargo round trips; timings exclude TPS limiter
 scripts/dev create-server               # standalone Fly, no external checkouts required
 scripts/dev server                      # shared Fly cases + integrated GameTests and Ponder
 scripts/dev client-smoke                # packaged render loop, needs a display
@@ -62,10 +64,10 @@ Use `desktop:~/develop/teto-align` for this revision. The old `teto-aero` checko
 ## Reference, restart and migration checkpoint
 
 - After explicit EULA approval, both official NeoForge servers ran on loopback and shut down. All 216 installed-file checks passed. See `desktop:~/develop/teto-references/comparison.txt` and [reference observations](docs/parity.md#reference-observations). Motor reversal matched. Scheduled drops at the same altitude matched within 0.000001 blocks. The comparison exposed missing stress costs: `stressGreen.log` passed 96/96 and the packaged retest restored 1,024 SU. Repeat Create alone on 21.1.247.
-- Use `desktop:~/develop/teto-flight` for this revision. `solo10.log`: 10/10; `suite95.log`: 95/95. `air3.log` reproduced early drill mining; `atomic1.log` through `atomic5.log` passed 94/94 after deferring snapshot placement. `modsClient2.log` passed the rendered suite, including shared keys, with zero stationary drift. The narrator and anisotropic option diagnostics persist.
-- `scripts/restart` runs three fresh JVMs against one disposable save. `swivelRestart.log` passed assembly, gravity and collision, swivel plate identity and connection, cargo and glue, disassembly and no remaining bodies. Still test a moving parent with a terrain plate and two moving bodies across a restart.
+- Use `desktop:~/develop/teto-flight` for this revision. `solo10.log`: 10/10; `suite95.log`: 95/95. `trackGreen.log`: rendered client and 97/97 integrated tests. The stable-plot regression failed before the patch (`teto-join/trackRed.log`). `air3.log` reproduced early drill mining; `atomic1.log` through `atomic5.log` passed 94/94 after deferring snapshot placement. `modsClient2.log` passed the rendered suite, including shared keys, with zero stationary drift. The narrator and anisotropic option diagnostics persist.
+- `scripts/restart` runs three fresh JVMs against one disposable save. `swivelRestart.log` passed assembly, gravity and collision, swivel plate identity and connection, cargo and glue, disassembly and no remaining bodies. `twoBodies.log` also passed a moving swivel parent and plate across both restarts. A moving parent with a terrain plate still needs a restart test. `scripts/restart churn` passed 300 round trips with ten simultaneous bodies both before and after the guard fix. Post-fix batch p95 tick work: 11.84 / 5.71 / 3.13 ms; max 77.20 ms. No connected players; this does not establish multiplayer performance.
 - The 38-mod staging server started and restarted without REI display failures. Six staging unit tests passed. `smoke/qa-trials.log` passed packaged low, DH with the verified Complementary zip, and opt-in shaderless Voxy. The clients logged offline account, Realms and missing narrator errors. This verifies startup, not visual quality or multiplayer. See [migration rehearsal](docs/migration.md#offline-rehearsal) for the independent old-stack and upgraded saves. No production files were changed.
-- Next: finish the [version audit](docs/parity.md#shared-create-target), flight and vehicle comparisons, late-join and moving-to-moving tests, full pack configuration and loaded machine checks. Keep release gates closed.
+- Next: finish the [version audit](docs/parity.md#shared-create-target), flight and vehicle comparisons, two simultaneous observers, full pack configuration and loaded machine checks. Late join to a locked platform and targeting before/after disassembly passed in `trackClient.log`. Keep release gates closed.
 
 ## Release gates
 
