@@ -39,6 +39,10 @@ public final class RestartProbe implements ModInitializer {
     public void onInitialize() {
         String phase = System.getProperty("teto.restart");
         if (phase == null) return;
+        if (phase.equals("churn")) {
+            new AssemblyChurn().register();
+            return;
+        }
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             ServerLevel level = server.overworld();
             if (++ticks == 1) level.setChunkForced(0, 0, true);
