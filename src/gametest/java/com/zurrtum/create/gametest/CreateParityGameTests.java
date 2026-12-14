@@ -2,12 +2,15 @@ package com.zurrtum.create.gametest;
 
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.AllItems;
+import com.zurrtum.create.api.behaviour.BlockEntityBehaviour;
 import com.zurrtum.create.api.packager.InventoryIdentifier;
 import com.zurrtum.create.content.contraptions.MountedStorageManager;
 import com.zurrtum.create.content.fluids.spout.FillingBySpout;
 import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.transport.BeltInventory;
 import com.zurrtum.create.content.kinetics.belt.transport.TransportedItemStack;
+import com.zurrtum.create.content.logistics.chute.SmartChuteBlockEntity;
+import com.zurrtum.create.foundation.blockEntity.behaviour.filtering.ServerFilteringBehaviour;
 import com.zurrtum.create.infrastructure.fluids.FluidStack;
 import com.zurrtum.create.infrastructure.packet.s2c.ContraptionSeatMappingPacket;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -29,6 +32,22 @@ import java.util.Map;
 import java.util.UUID;
 
 public final class CreateParityGameTests {
+    @GameTest
+    public void smartChuteClearsCargoAndFilter(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlockAndUpdate(pos, AllBlocks.SMART_CHUTE.defaultBlockState());
+        var chute = (SmartChuteBlockEntity) level.getBlockEntity(pos);
+        var filter = BlockEntityBehaviour.get(chute, ServerFilteringBehaviour.TYPE);
+        filter.setFilter(new ItemStack(Items.IRON_INGOT));
+        chute.setItem(new ItemStack(Items.IRON_INGOT, 7));
+        chute.clearContent();
+        if (!chute.getItem().isEmpty() || !filter.getFilter().isEmpty()) {
+            throw helper.assertionException("Cleared smart chute retained cargo or filter");
+        }
+        helper.succeed();
+    }
+
     @GameTest
     public void mountedStoragePreservesEnchantments(GameTestHelper helper) {
         var level = helper.getLevel();
