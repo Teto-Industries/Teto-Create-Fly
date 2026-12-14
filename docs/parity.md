@@ -34,7 +34,9 @@ Audit the release notes against Fly before porting code. Mark each difference al
 
 On desktop, Java 21, seed 42, Create 6.0.10 alone (NeoForge 21.1.228) and with Aeronautics 1.3.3 / Sable 2.0.6 (21.1.247): a vertical motor at −256, two meshing cogs and a shaft produced +256 RPM, zero after removing the motor, then −64 after replacing it at +64. Both Fabric configurations matched. The official flat preset logged a missing layers warning. See `~/develop/teto-references/comparison.txt` for timing, commands and inputs.
 
-At −256 RPM an upward reversed andesite propeller lifted an off-axis ingot 6.48–8.75 blocks over 20 ticks on the reference. Fabric measured +9.241. The non-reversed control fell 1.625 blocks on both. Direction matches; magnitude does not yet match the observed range. Compare identical warmup and tick sampling before changing force coefficients.
+At −256 RPM an upward reversed andesite propeller lifted an off-axis ingot 6.48–8.75 blocks over 20 ticks on the reference. Fabric measured +9.241. The non-reversed control fell 1.625 blocks on both. These samples did not control altitude and timing. A repeat with the [airflow fixture](../integration-tests/reference/airflow) put both motors at Y=80 and scheduled five drops at Y=83 after 80 ticks of warmup. At item age 20 the first lift was 8.7517465 on NeoForge and 8.7517471 on Fabric. Subsequent lifts were 8.7517505 vs 8.7517510. Both controls fell 1.625. No force adjustment needed.
+
+Reproduce only in disposable seed-42 worlds. Place the fixture under `datapacks/airflow` before startup (26.3: replace the pack_format field with min_format and max_format both 121). Run `forceload add 0 0`, wait for the chunk, then `function teto:airflow`. After 200 live ticks compare `data get storage teto:airflow results` and `data get block 12 81 12`. The latter caught missing stress despite matching motion. Desktop logs: `teto-references/airflow.hHrVI8C8`, `teto-flight/airflow.G0fOhy5a` before, `teto-flight/airflow.utYe8nzo` after.
 
 ## Generate the checklist offline
 
