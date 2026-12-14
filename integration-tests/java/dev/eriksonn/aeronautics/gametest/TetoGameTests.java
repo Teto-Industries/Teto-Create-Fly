@@ -12,15 +12,23 @@ import dev.eriksonn.aeronautics.index.AeroBlocks;
 import dev.ryanhcode.sable.api.physics.mass.MassTracker;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import dev.simulated_team.simulated.content.blocks.altitude_sensor.AltitudeSensorBlockEntity;
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlock;
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlockEntity;
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.link_block.SwivelBearingPlateBlockEntity;
 import dev.simulated_team.simulated.index.SimBlocks;
+import dev.simulated_team.simulated.network.packets.ConfigureAltitudeSensorPacket;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
+import foundry.veil.api.network.handler.ServerPacketContext;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.PacketSendListener;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -34,6 +42,34 @@ import net.minecraft.world.phys.Vec3;
 public final class TetoGameTests {
     private static final BlockState SHAFT = AllBlocks.SHAFT.defaultBlockState()
             .setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+
+    @GameTest
+    public void staleAltitudeSettingsIgnoreReplacement(final GameTestHelper helper) {
+        final var level = helper.getLevel();
+        final var pos = helper.absolutePos(new BlockPos(2, 1, 2));
+        final var player = helper.makeMockServerPlayerInLevel();
+        try {
+            player.setPos(Vec3.atCenterOf(pos.above()));
+            final var context = new ServerPacketContext() {
+                public ServerPlayer player() { return player; }
+                public Packet<?> createPacket(CustomPacketPayload payload) { throw new AssertionError(payload); }
+                public void sendPacket(Packet<?> packet, PacketSendListener callback) { throw new AssertionError(packet); }
+                public void disconnect(Component reason) { throw new AssertionError(reason); }
+            };
+            level.setBlockAndUpdate(pos, SimBlocks.ALTITUDE_SENSOR.getDefaultState());
+            final var settings = new ConfigureAltitudeSensorPacket(pos, 0.75f, 0.25f);
+            settings.handle(context);
+            final var sensor = (AltitudeSensorBlockEntity) level.getBlockEntity(pos);
+            if (sensor.highSignal != 0.75f || sensor.lowSignal != 0.25f) {
+                throw helper.assertionException("Sensor did not accept its settings");
+            }
+            level.setBlockAndUpdate(pos, AllBlocks.CREATIVE_MOTOR.defaultBlockState());
+            settings.handle(context);
+            helper.succeed();
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+    }
 
     @GameTest(maxTicks = 130, skyAccess = true)
     public void reversedPropellerLiftsDroppedItems(final GameTestHelper helper) {

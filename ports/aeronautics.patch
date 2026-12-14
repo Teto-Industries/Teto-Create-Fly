@@ -863,3 +863,95 @@ index 51fa29e..dde515b 100644
 +        rotate.call(pose, 0f, y, 0f);
      }
  }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureAltitudeSensorPacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureAltitudeSensorPacket.java
+index 830bde5..2ba081b 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureAltitudeSensorPacket.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureAltitudeSensorPacket.java
+@@ -44,13 +44,16 @@ public class ConfigureAltitudeSensorPacket extends SimBlockEntityConfigurationPa
+         return TYPE;
+     }
+
++    @Override
++    protected Class<AltitudeSensorBlockEntity> blockEntityClass() {
++        return AltitudeSensorBlockEntity.class;
++    }
++
+     @Override
+     protected void applySettings(final ServerPlayer serverPlayer, final AltitudeSensorBlockEntity be) {
+-        if (be instanceof final AltitudeSensorBlockEntity abe) {
+-            abe.highSignal = this.highSignal;
+-            abe.lowSignal = this.lowSignal;
++        be.highSignal = this.highSignal;
++        be.lowSignal = this.lowSignal;
+
+-            abe.notifyUpdate();
+-        }
++        be.notifyUpdate();
+     }
+ }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureModulatingLinkedRecieverPacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureModulatingLinkedRecieverPacket.java
+index d07c660..4d4048a 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureModulatingLinkedRecieverPacket.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureModulatingLinkedRecieverPacket.java
+@@ -41,13 +41,16 @@ public class ConfigureModulatingLinkedRecieverPacket extends SimBlockEntityConfi
+         return TYPE;
+     }
+
++    @Override
++    protected Class<ModulatingLinkedReceiverBlockEntity> blockEntityClass() {
++        return ModulatingLinkedReceiverBlockEntity.class;
++    }
++
+     @Override
+     protected void applySettings(final ServerPlayer serverPlayer, final ModulatingLinkedReceiverBlockEntity be) {
+-        if (be instanceof final ModulatingLinkedReceiverBlockEntity abe) {
+-            abe.minRange = this.minRange;
+-            abe.maxRange = this.maxRange;
++        be.minRange = this.minRange;
++        be.maxRange = this.maxRange;
+
+-            abe.notifyUpdate();
+-        }
++        be.notifyUpdate();
+     }
+ }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/helpers/SimBlockEntityConfigurationPacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/helpers/SimBlockEntityConfigurationPacket.java
+index d553aa8..4de863a 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/helpers/SimBlockEntityConfigurationPacket.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/helpers/SimBlockEntityConfigurationPacket.java
+@@ -1,7 +1,6 @@
+ package dev.simulated_team.simulated.network.packets.helpers;
+
+ import com.zurrtum.create.foundation.blockEntity.SmartBlockEntity;
+-import com.zurrtum.create.foundation.blockEntity.SyncedBlockEntity;
+ import foundry.veil.api.network.handler.ServerPacketContext;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+@@ -28,14 +27,15 @@ public abstract class SimBlockEntityConfigurationPacket<T extends SmartBlockEnti
+         if (world.isLoaded(this.pos)) {
+             if (player.distanceToSqr(Vec3.atBottomCenterOf(this.pos)) <= this.maxRangeSqr()) {
+                 final BlockEntity blockEntity = world.getBlockEntity(this.pos);
+-                if (blockEntity instanceof SyncedBlockEntity) {
+-                    this.applySettings(player, (T) blockEntity);
++                if (this.blockEntityClass().isInstance(blockEntity)) {
++                    final T target = this.blockEntityClass().cast(blockEntity);
++                    this.applySettings(player, target);
+                     if (!this.causeUpdate()) {
+                         return;
+                     }
+
+-                    ((SyncedBlockEntity)blockEntity).sendData();
+-                    blockEntity.setChanged();
++                    target.sendData();
++                    target.setChanged();
+                 }
+             }
+         }
+@@ -49,5 +49,7 @@ public abstract class SimBlockEntityConfigurationPacket<T extends SmartBlockEnti
+         return true;
+     }
+
++    protected abstract Class<T> blockEntityClass();
++
+     protected abstract void applySettings(ServerPlayer player, T blockEntity);
+ }
