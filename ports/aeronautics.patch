@@ -229,10 +229,10 @@ index d6e23d0..69d2699 100644
              zombie.setNoGravity(true);
              zombie.setDeltaMovement(Vec3.ZERO);
 diff --git a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/PonderStructureGameTest.java b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/PonderStructureGameTest.java
-index cc90378..58a0ebd 100644
+index cc90378..f698315 100644
 --- a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/PonderStructureGameTest.java
 +++ b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/PonderStructureGameTest.java
-@@ -68,7 +68,7 @@ public abstract class PonderStructureGameTest {
+@@ -68,10 +68,19 @@ public abstract class PonderStructureGameTest {
              );
 
              final StructureTemplate template = helper.getLevel()
@@ -241,7 +241,19 @@ index cc90378..58a0ebd 100644
                      .get(templateId)
                      .orElseThrow(() -> helper.assertionException("Missing Ponder fixture %s", templateId));
 
-@@ -234,7 +234,7 @@ public abstract class PonderStructureGameTest {
++            // Match TestInstanceBlockEntity.placeStructure, but make placement and
++            // comparison atomic. A drill can otherwise mine a fixture during chunk loading.
++            final BlockPos origin = helper.absolutePos(BlockPos.ZERO);
++            final StructurePlaceSettings settings = new StructurePlaceSettings()
++                    .setRotation(helper.getTestRotation()).setIgnoreEntities(false).setKnownShape(true);
++            if (!template.placeInWorld(helper.getLevel(), origin, origin, settings, helper.getLevel().getRandom(), 818)) {
++                throw helper.assertionException("Failed to place Ponder fixture %s", templateId);
++            }
++
+             final String migrationOutput = System.getProperty(MIGRATION_OUTPUT_PROPERTY, "");
+             if (!migrationOutput.isBlank()) {
+                 writeMigratedFixture(helper, template, namespace, ponderPath, migrationOutput);
+@@ -234,7 +243,7 @@ public abstract class PonderStructureGameTest {
              final Entity decoded = EntityType.loadEntityRecursive(
                      entityData.copy(),
                      helper.getLevel(),
@@ -250,7 +262,7 @@ index cc90378..58a0ebd 100644
                      entity -> entity
              );
              if (decoded == null) {
-@@ -486,16 +486,16 @@ public abstract class PonderStructureGameTest {
+@@ -486,16 +495,16 @@ public abstract class PonderStructureGameTest {
              for (int stateIndex = 0; stateIndex < serializedPlacedStates.size(); stateIndex++) {
                  placedStates.add(NbtUtils.readBlockState(
                          blockRegistry,
@@ -270,7 +282,7 @@ index cc90378..58a0ebd 100644
                      List.copyOf(placedStates)
              );
              if (overrides.put(pos, override) != null) {
-@@ -510,6 +510,15 @@ public abstract class PonderStructureGameTest {
+@@ -510,6 +519,15 @@ public abstract class PonderStructureGameTest {
          return overrides;
      }
 
@@ -300,11 +312,16 @@ index bcde8c6..be56006 100644
          return 1;
      }
 diff --git a/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json b/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
-index 63f9019..d748e06 100644
+index 63f9019..613b792 100644
 --- a/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
 +++ b/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
-@@ -7,12 +7,7 @@
-     "GameTestBatchFactoryMixin"
+@@ -4,15 +4,11 @@
+   "package": "dev.eriksonn.aeronautics.gametest.mixin",
+   "compatibilityLevel": "JAVA_25",
+   "mixins": [
+-    "GameTestBatchFactoryMixin"
++    "GameTestBatchFactoryMixin",
++    "DeferPonderPlacement"
    ],
    "client": [
 -    "GameRendererAccessor",
