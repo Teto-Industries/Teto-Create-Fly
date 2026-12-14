@@ -23,9 +23,12 @@ public final class PairServer implements DedicatedServerModInitializer {
     private Phase phase;
     private Pair pair;
     private boolean done;
+    private final PairSoak soak = new PairSoak();
+    private long tickStart;
 
     @Override
     public void onInitializeServer() {
+        ServerTickEvents.START_SERVER_TICK.register(server -> tickStart = System.nanoTime());
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             try {
                 if (!done) tick(server);
@@ -99,6 +102,10 @@ public final class PairServer implements DedicatedServerModInitializer {
                 expect(Phase.RETURNED);
             }
             case RETURNED -> {
+                if (!soak.finished(server, pair, tickStart)) return;
+                expect(Phase.SAMPLED);
+            }
+            case SAMPLED -> {
                 var body = Sable.HELPER.getContaining(level, pair.plot());
                 SimAssemblyHelper.disassembleSubLevel(level, body, pair.plot(), SITE, Rotation.NONE, false);
                 expect(Phase.RESTORED);

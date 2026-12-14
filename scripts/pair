@@ -2,6 +2,11 @@
 # Run under a display (or xvfb-run). Like scripts/restart, smoke accepts the Minecraft EULA.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+case ${1-} in
+    '') soak=false; limit=270s;;
+    soak) soak=true; limit=750s;;
+    *) echo "Usage: scripts/pair [soak]" >&2; exit 2;;
+esac
 scripts/dev smoke -I "$PWD/scripts/pair.gradle" :aeronautics:stagePair
 build=$PWD/.suite/aeronautics/aeronautics/build
 smoke=$build/production-smoke/server
@@ -31,7 +36,7 @@ cleanup() {
 trap cleanup EXIT
 launch() {
     local role=$1; shift
-    (cd "$role" && exec timeout -k 15s 270s java -XX:ActiveProcessorCount=3 -Xmx2G \
+    (cd "$role" && exec timeout -k 15s "$limit" java -Dteto.soak="$soak" -XX:ActiveProcessorCount=3 -Xmx2G \
         -Dteto.pair="$work/sync" "$@") > "$role.log" 2>&1 &
     pids+=("$!")
 }
@@ -77,3 +82,5 @@ for role in PairFirst PairLate; do
     grep -q "TETO_PAIR_SEEN $role RESTORED" "$role.log"
 done
 grep -q TETO_PAIR_OK server.log
+if $soak; then samples=6000; else samples=100; fi
+grep -q "TETO_PAIR_SOAK ticks=$samples " server.log

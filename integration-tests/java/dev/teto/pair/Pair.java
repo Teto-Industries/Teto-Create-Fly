@@ -17,10 +17,11 @@ record Pair(UUID id, BlockPos plot) {
     static final BlockPos SITE = new BlockPos(8, 300, 8);
     static final BlockPos REMOTE = SITE.east(512);
     static final int SPAN = 16;
+    static final boolean SOAK = Boolean.getBoolean("teto.soak");
     static final Path SYNC = Path.of(System.getProperty("teto.pair"));
 
     enum Phase {
-        TERRAIN, ASSEMBLED, BOTH, ADDED, REPLACED, EXTENDED, AWAY, EDITED, RETURNED, RESTORED;
+        TERRAIN, ASSEMBLED, BOTH, ADDED, REPLACED, EXTENDED, AWAY, EDITED, RETURNED, SAMPLED, RESTORED;
 
         boolean separated() {
             return this == AWAY || this == EDITED;
@@ -51,7 +52,7 @@ record Pair(UUID id, BlockPos plot) {
                 || !level.getBlockState(pos.below()).is(Blocks.SLIME_BLOCK)) return false;
         var edit = switch (phase) {
             case ADDED -> Blocks.GOLD_BLOCK;
-            case REPLACED, EXTENDED, AWAY, EDITED, RETURNED, RESTORED -> Blocks.DIAMOND_BLOCK;
+            case REPLACED, EXTENDED, AWAY, EDITED, RETURNED, SAMPLED, RESTORED -> Blocks.DIAMOND_BLOCK;
             default -> Blocks.AIR;
         };
         if (!level.getBlockState(pos.above()).is(edit)) return false;
@@ -68,6 +69,9 @@ record Pair(UUID id, BlockPos plot) {
         if (phase == Phase.TERRAIN) return true;
         var body = Sable.HELPER.getContaining(level, pair.plot);
         var container = SubLevelContainer.getContainer(level);
+        if ((phase == Phase.SAMPLED || phase == Phase.RESTORED)
+                && (!level.getBlockState(pos.east()).is(Blocks.IRON_BLOCK)
+                || !level.getBlockState(pos.east(SPAN - 1)).is(Blocks.IRON_BLOCK))) return false;
         if (phase != Phase.RESTORED) {
             return body != null && pair.id.equals(body.getUniqueId()) && container.getSubLevel(pair.id) == body
                     && level.isEmptyBlock(SITE) && level.isEmptyBlock(SITE.below()) && level.isEmptyBlock(SITE.above())
