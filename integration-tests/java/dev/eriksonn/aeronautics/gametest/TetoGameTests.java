@@ -5,6 +5,7 @@ import com.zurrtum.create.AllItems;
 import com.zurrtum.create.content.contraptions.AssemblyException;
 import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
+import dev.ryanhcode.sable.api.physics.mass.MassTracker;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
@@ -23,6 +24,20 @@ import net.minecraft.world.phys.Vec3;
 public final class TetoGameTests {
     private static final BlockState SHAFT = AllBlocks.SHAFT.defaultBlockState()
             .setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+
+    @GameTest
+    public void positiveMassRequiresACenter(final GameTestHelper helper) {
+        final var incomplete = new MassTracker() {
+            @Override
+            public double getMass() {
+                return 1;
+            }
+        };
+        if (incomplete.getCenterOfMass() != null || !incomplete.isInvalid()) {
+            throw helper.assertionException("Positive mass without a center must not enter the physics solver");
+        }
+        helper.succeed();
+    }
 
     @GameTest(maxTicks = 20, skyAccess = true)
     public void gluedBarrelAndShaftSurviveRelocation(final GameTestHelper helper) throws AssemblyException {

@@ -109,3 +109,16 @@ index a734d81..b2996e3 100644
 
                  level.updatePOIOnBlockStateChange(block, chunk.getBlockState(block), airState);
                  chunk.setBlockState(block, airState, Block.UPDATE_MOVE_BY_PISTON);
+diff --git a/src/main/java/dev/ryanhcode/sable/api/physics/mass/MassData.java b/src/main/java/dev/ryanhcode/sable/api/physics/mass/MassData.java
+index ba4c8fa..5df2ccf 100644
+--- a/src/main/java/dev/ryanhcode/sable/api/physics/mass/MassData.java
++++ b/src/main/java/dev/ryanhcode/sable/api/physics/mass/MassData.java
+@@ -34,7 +34,7 @@ public interface MassData {
+     Vector3dc getCenterOfMass();
+
+     default boolean isInvalid() {
+-        return this.getMass() <= 0.0;
++        return this.getMass() <= 0.0 || this.getCenterOfMass() == null;
+     }
+
+     /**
