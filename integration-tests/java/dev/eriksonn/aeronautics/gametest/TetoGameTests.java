@@ -6,6 +6,7 @@ import com.zurrtum.create.content.contraptions.AssemblyException;
 import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBlock;
 import dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBlockEntity;
 import dev.eriksonn.aeronautics.index.AeroBlocks;
 import dev.ryanhcode.sable.api.physics.mass.MassTracker;
@@ -20,7 +21,9 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
@@ -31,6 +34,42 @@ import net.minecraft.world.phys.Vec3;
 public final class TetoGameTests {
     private static final BlockState SHAFT = AllBlocks.SHAFT.defaultBlockState()
             .setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+
+    @GameTest(maxTicks = 130, skyAccess = true)
+    public void reversedPropellerLiftsDroppedItems(final GameTestHelper helper) {
+        checkAirflow(helper, true);
+    }
+
+    @GameTest(maxTicks = 130, skyAccess = true)
+    public void forwardPropellerDoesNotLiftDroppedItems(final GameTestHelper helper) {
+        checkAirflow(helper, false);
+    }
+
+    private static void checkAirflow(final GameTestHelper helper, final boolean reversed) {
+        final var level = helper.getLevel();
+        final BlockPos motor = helper.absolutePos(new BlockPos(2, 1, 2));
+        level.setBlockAndUpdate(motor, AllBlocks.CREATIVE_MOTOR.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, Direction.UP));
+        ((CreativeMotorBlockEntity) level.getBlockEntity(motor)).generatedSpeed.setValue(-256);
+        level.setBlockAndUpdate(motor.above(), AeroBlocks.ANDESITE_PROPELLER.getDefaultState()
+                .setValue(BlockStateProperties.FACING, Direction.UP).setValue(BasePropellerBlock.REVERSED, reversed));
+        helper.runAfterDelay(80, () -> {
+            final var item = new ItemEntity(level, motor.getX() + 0.92, motor.getY() + 3, motor.getZ() + 0.5,
+                    new ItemStack(Items.GOLD_INGOT));
+            item.setDeltaMovement(Vec3.ZERO);
+            level.addFreshEntity(item);
+            helper.runAfterDelay(20, () -> {
+                final double rise = item.getY() - (motor.getY() + 3);
+                final boolean intact = item.isAlive() && item.getItem().is(Items.GOLD_INGOT);
+                item.discard();
+                System.out.println("TETO_AIRFLOW reversed=" + reversed + " deltaY=" + rise);
+                if (!intact || !(reversed ? rise > 5 : rise < -1)) {
+                    throw helper.assertionException("Unexpected airflow after 20 ticks: reversed=" + reversed + ", rise=" + rise);
+                }
+                helper.succeed();
+            });
+        });
+    }
 
     @GameTest(maxTicks = 80, skyAccess = true)
     public void motorDrivenPropellerLiftsAssembly(final GameTestHelper helper) throws AssemblyException {

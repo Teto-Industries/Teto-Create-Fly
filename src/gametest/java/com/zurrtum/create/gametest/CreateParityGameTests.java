@@ -6,9 +6,11 @@ import com.zurrtum.create.api.behaviour.BlockEntityBehaviour;
 import com.zurrtum.create.api.packager.InventoryIdentifier;
 import com.zurrtum.create.content.contraptions.MountedStorageManager;
 import com.zurrtum.create.content.fluids.spout.FillingBySpout;
+import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.transport.BeltInventory;
 import com.zurrtum.create.content.kinetics.belt.transport.TransportedItemStack;
+import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import com.zurrtum.create.content.logistics.chute.SmartChuteBlockEntity;
 import com.zurrtum.create.content.logistics.packagePort.postbox.PostboxBlock;
 import com.zurrtum.create.content.redstone.thresholdSwitch.ThresholdSwitchBlockEntity;
@@ -19,6 +21,7 @@ import com.zurrtum.create.infrastructure.packet.c2s.ConfigureThresholdSwitchPack
 import com.zurrtum.create.infrastructure.packet.s2c.ContraptionSeatMappingPacket;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.util.ProblemReporter;
@@ -29,6 +32,7 @@ import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
@@ -38,6 +42,44 @@ import java.util.Map;
 import java.util.UUID;
 
 public final class CreateParityGameTests {
+    @GameTest(maxTicks = 80)
+    public void meshedCogsReverseMotorSpeed(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        var cog = AllBlocks.COGWHEEL.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.Y);
+        level.setBlockAndUpdate(pos, AllBlocks.CREATIVE_MOTOR.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, Direction.UP));
+        ((CreativeMotorBlockEntity) level.getBlockEntity(pos)).generatedSpeed.setValue(-256);
+        level.setBlockAndUpdate(pos.above(), cog);
+        level.setBlockAndUpdate(pos.above().east(), cog);
+        var output = pos.above(2).east();
+        level.setBlockAndUpdate(output, AllBlocks.SHAFT.defaultBlockState()
+                .setValue(BlockStateProperties.AXIS, Direction.Axis.Y));
+        helper.runAfterDelay(20, () -> {
+            var shaft = (KineticBlockEntity) level.getBlockEntity(output);
+            if (shaft.getSpeed() != 256) {
+                throw helper.assertionException("Expected +256 RPM after one gear mesh; got " + shaft.getSpeed());
+            }
+            level.removeBlock(pos, false);
+        });
+        helper.runAfterDelay(40, () -> {
+            var shaft = (KineticBlockEntity) level.getBlockEntity(output);
+            if (shaft.getSpeed() != 0 || shaft.hasSource()) {
+                throw helper.assertionException("Disconnected shaft retained its source or speed");
+            }
+            level.setBlockAndUpdate(pos, AllBlocks.CREATIVE_MOTOR.defaultBlockState()
+                    .setValue(BlockStateProperties.FACING, Direction.UP));
+            ((CreativeMotorBlockEntity) level.getBlockEntity(pos)).generatedSpeed.setValue(64);
+        });
+        helper.runAfterDelay(60, () -> {
+            var shaft = (KineticBlockEntity) level.getBlockEntity(output);
+            if (shaft.getSpeed() != -64) {
+                throw helper.assertionException("Reconnected shaft did not reverse to -64 RPM");
+            }
+            helper.succeed();
+        });
+    }
+
     @GameTest
     public void blockConfigurationRespectsPlayerReach(GameTestHelper helper) {
         var level = helper.getLevel();
