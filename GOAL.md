@@ -28,6 +28,8 @@ scripts/restart                         # three JVMs: assemble, disassemble, ver
 scripts/restart churn                   # 300 cargo round trips; timings exclude TPS limiter
 scripts/pair                            # two observers, plot growth, range crossing, 100 sampled ticks
 scripts/pair soak                       # 2 min warmup, 5 min of two-chunk edits
+scripts/pair fleet                      # two waves of ten winged aircraft plus the edits
+scripts/pair fleet-soak                 # 140 waves including warmup
 scripts/dev create-server               # standalone Fly, no external checkouts required
 scripts/dev server                      # shared Fly cases + integrated GameTests and Ponder
 scripts/dev client-smoke                # packaged render loop, needs a display
@@ -76,7 +78,9 @@ Use `desktop:~/develop/teto-align` for this revision. The old `teto-aero` checko
 - After independent review, `pairBurst.log` checks intermediate client states too. In 20 warmup plus 100 sampled ticks, the two clients saw 67 and 119 matching transitions across both chunks and the final state before disassembly. Client ticks may coalesce updates. The longer run failed this tick-based check: `soakDiag.log` showed one client sampling only iron. The packet probe now reads local state immediately after each applied plot chunk instead.
 - `packetBurst.log` and `packetSoak.log`: each observer verified all 120 and 8,400 alternating changes per chunk respectively, including warmup. The long sample held 20 TPS with callback work p50/95/99 1.379/1.833/2.254 ms, max 56.977 ms, one over 50 ms, 22,787 B/s aggregate outbound and 1,091 chunks. Both targeted the restored barrel. This was a stationary locked body, not a piloted machine.
 - `anchor2.log` passed the three restart phases with five bodies. A hanging swivel remained supported at the terrain pivot before and after reload, then detached without a leftover plate. The initial fixture put the pivot one block above the bearing; both share the same world block in different coordinate spaces.
-- Next: finish the [version audit](docs/parity.md#shared-create-target), piloted flight, steering, braking, crash recovery, sustained multiplayer load and production pack configuration. Keep release gates closed.
+- In disposable worlds load [flight](integration-tests/reference/flight) or [offroad](integration-tests/reference/offroad) like the airflow fixture. Run `function teto:flight/start` or `function teto:offroad/controls/start`, then `data get storage teto:flight` after 510 ticks or `data get storage teto:offroad` after 160. Run the respective `compare.py official.log fabric.log`. Desktop evidence: `teto-wings/{ref,fab}{1,2}.log` and `teto-road/{n,f}Lever{1,2}/log`. All 27 wing samples matched Aeronautics 1.3.3; turning and braking differed by <0.000017 blocks and <0.000004°. These are scripted controls, not piloted flight.
+- `ctrlRed.log` reproduced remote steering, nonfinite angle and throttle 16. `releaseRed.log` reproduced competing releases and a wheel stranded by a reach-only check. `releaseGreen.log` passed 103/103. `peak1.log` passed two rendered players, +45°/12 then −45°/3 on the locked plot and 20 independent aircraft per observer. Each UUID must match the server, with peak altitude within one block and peak positive roll within 5°.
+- Next: finish the [version audit](docs/parity.md#shared-create-target), ride and control an unlocked vehicle, exercise crash recovery, measure sustained multiplayer load and validate production pack configuration. Keep release gates closed.
 
 ## Release gates
 
