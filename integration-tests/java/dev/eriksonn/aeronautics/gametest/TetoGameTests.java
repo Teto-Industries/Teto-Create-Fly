@@ -5,6 +5,9 @@ import com.zurrtum.create.AllItems;
 import com.zurrtum.create.content.contraptions.AssemblyException;
 import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
+import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBlockEntity;
+import dev.eriksonn.aeronautics.index.AeroBlocks;
 import dev.ryanhcode.sable.api.physics.mass.MassTracker;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
@@ -28,6 +31,40 @@ import net.minecraft.world.phys.Vec3;
 public final class TetoGameTests {
     private static final BlockState SHAFT = AllBlocks.SHAFT.defaultBlockState()
             .setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+
+    @GameTest(maxTicks = 80, skyAccess = true)
+    public void motorDrivenPropellerLiftsAssembly(final GameTestHelper helper) throws AssemblyException {
+        final var level = helper.getLevel();
+        final BlockPos source = helper.absolutePos(new BlockPos(2, 2, 2));
+        level.setBlockAndUpdate(source.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(source, AllBlocks.CREATIVE_MOTOR.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, Direction.UP));
+        level.setBlockAndUpdate(source.above(), AeroBlocks.ANDESITE_PROPELLER.getDefaultState()
+                .setValue(BlockStateProperties.FACING, Direction.UP));
+        level.addFreshEntity(new SuperGlueEntity(level, SuperGlueEntity.span(source, source.above())));
+        final var assembly = SimAssemblyHelper.assembleFromSingleBlock(level, source, source, true, true);
+        if (assembly == null || !(assembly.subLevel() instanceof ServerSubLevel body)) {
+            throw helper.assertionException("Failed to assemble the motor and propeller");
+        }
+        final BlockPos motorPos = source.offset(assembly.offset());
+        final var motor = (CreativeMotorBlockEntity) level.getBlockEntity(motorPos);
+        final var propeller = (BasePropellerBlockEntity) level.getBlockEntity(motorPos.above());
+        motor.generatedSpeed.setValue(-256);
+        helper.runAfterDelay(30, () -> {
+            try {
+                final Vec3 center = body.logicalPose().transformPosition(Vec3.atCenterOf(motorPos));
+                final double rise = center.y - (source.getY() + 0.5);
+                if (body.isRemoved() || propeller.getScaledThrust() <= 0 || !(rise > 1)) {
+                    throw helper.assertionException("Propeller failed to lift motor: rise=" + rise
+                            + ", rpm=" + propeller.getSpeed() + ", thrust=" + propeller.getScaledThrust()
+                            + ", mass=" + body.getMassTracker().getMass());
+                }
+                helper.succeed();
+            } finally {
+                body.markRemoved();
+            }
+        });
+    }
 
     @GameTest
     public void dockingPlateRequiresFacingPoweredConnector(final GameTestHelper helper) {
