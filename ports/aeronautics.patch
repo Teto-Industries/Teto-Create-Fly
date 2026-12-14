@@ -58,18 +58,20 @@ index 0938d92..4973f2f 100644
  def entityCullingBundle = configurations.detachedConfiguration(
          dependencies.create("maven.modrinth:entityculling:${entityculling_version}")
 diff --git a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientBeltGameTest.java b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientBeltGameTest.java
-index c9f053d..3418b01 100644
+index c9f053d..f70aa92 100644
 --- a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientBeltGameTest.java
 +++ b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientBeltGameTest.java
-@@ -20,7 +20,6 @@ import dev.simulated_team.simulated.index.SimBlocks;
+@@ -19,8 +19,8 @@ import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHand
+ import dev.simulated_team.simulated.index.SimBlocks;
  import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
  import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
++import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerConnection;
  import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
 -import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerConnection;
  import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
  import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
  import net.minecraft.commands.arguments.EntityAnchorArgument;
-@@ -32,7 +31,7 @@ import net.minecraft.world.InteractionHand;
+@@ -32,7 +32,7 @@ import net.minecraft.world.InteractionHand;
  import net.minecraft.world.InteractionResult;
  import net.minecraft.world.entity.Entity;
  import net.minecraft.world.entity.EntitySpawnReason;
@@ -78,21 +80,20 @@ index c9f053d..3418b01 100644
  import net.minecraft.world.entity.MoverType;
  import net.minecraft.world.level.Level;
  import net.minecraft.world.level.block.Blocks;
-@@ -64,10 +63,11 @@ public final class ClientBeltGameTest implements FabricClientGameTest {
+@@ -64,10 +64,11 @@ public final class ClientBeltGameTest implements FabricClientGameTest {
      public void runTest(final ClientGameTestContext context) {
          final Properties dedicatedProperties = new Properties();
          dedicatedProperties.setProperty("online-mode", "false");
 +        dedicatedProperties.setProperty("server-ip", "127.0.0.1");
          dedicatedProperties.setProperty("server-port", Integer.toString(findAvailablePort()));
          try (TestDedicatedServerContext dedicated =
--                     context.worldBuilder().createServer(dedicatedProperties);
+                      context.worldBuilder().createServer(dedicatedProperties);
 -             TestServerConnection connection = dedicated.connect()) {
-+                     context.worldBuilder().createServer(dedicatedProperties)) {
-+            dedicated.connect();
++             TestDedicatedServerConnection connection = dedicated.connect()) {
              runScenario(context, dedicated, "multiplayer");
          }
 
-@@ -374,7 +374,7 @@ public final class ClientBeltGameTest implements FabricClientGameTest {
+@@ -374,7 +375,7 @@ public final class ClientBeltGameTest implements FabricClientGameTest {
                      ASSEMBLY_SHAFT_START.getZ() + 8.0
              );
 
