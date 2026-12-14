@@ -2,7 +2,12 @@ package dev.teto.pair;
 
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.simulated_team.simulated.content.blocks.steering_wheel.SteeringWheelBlockEntity;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
+import dev.simulated_team.simulated.index.SimBlocks;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.state.properties.AttachFace;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -102,6 +107,23 @@ public final class PairServer implements DedicatedServerModInitializer {
                 expect(Phase.RETURNED);
             }
             case RETURNED -> {
+                level.setBlockAndUpdate(pair.plot().below().west(), Blocks.SLIME_BLOCK.defaultBlockState());
+                level.setBlockAndUpdate(pair.plot().west(), SimBlocks.STEERING_WHEEL.getDefaultState()
+                        .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH));
+                level.setBlockAndUpdate(pair.plot().east(), SimBlocks.THROTTLE_LEVER.getDefaultState()
+                        .setValue(BlockStateProperties.ATTACH_FACE, AttachFace.FLOOR));
+                expect(Phase.CONTROLS);
+            }
+            case CONTROLS -> expect(Phase.RIGHT);
+            case RIGHT -> {
+                if (!atAngle(level, 45)) return;
+                expect(Phase.LEFT);
+            }
+            case LEFT -> {
+                if (!atAngle(level, -45)) return;
+                expect(Phase.DRIVE);
+            }
+            case DRIVE -> {
                 if (!soak.finished(server, pair, tickStart)) return;
                 expect(Phase.SAMPLED);
             }
@@ -117,6 +139,11 @@ public final class PairServer implements DedicatedServerModInitializer {
                 server.halt(false);
             }
         }
+    }
+
+    private boolean atAngle(ServerLevel level, int angle) {
+        var wheel = (SteeringWheelBlockEntity) level.getBlockEntity(pair.plot().west());
+        return Math.abs(wheel.getAngle() - angle) < 0.01 && wheel.getGeneratedSpeed() == 0 && !wheel.held;
     }
 
     private void assemble(ServerLevel level) throws Exception {

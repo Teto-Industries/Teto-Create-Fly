@@ -2,6 +2,8 @@ package dev.teto.pair;
 
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.simulated_team.simulated.content.blocks.steering_wheel.SteeringWheelBlockEntity;
+import dev.simulated_team.simulated.content.blocks.throttle_lever.ThrottleLeverBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -21,7 +23,7 @@ record Pair(UUID id, BlockPos plot) {
     static final Path SYNC = Path.of(System.getProperty("teto.pair"));
 
     enum Phase {
-        TERRAIN, ASSEMBLED, BOTH, ADDED, REPLACED, EXTENDED, AWAY, EDITED, RETURNED, SAMPLED, RESTORED;
+        TERRAIN, ASSEMBLED, BOTH, ADDED, REPLACED, EXTENDED, AWAY, EDITED, RETURNED, CONTROLS, RIGHT, LEFT, DRIVE, SAMPLED, RESTORED;
 
         boolean separated() {
             return this == AWAY || this == EDITED;
@@ -52,7 +54,7 @@ record Pair(UUID id, BlockPos plot) {
                 || !level.getBlockState(pos.below()).is(Blocks.SLIME_BLOCK)) return false;
         var edit = switch (phase) {
             case ADDED -> Blocks.GOLD_BLOCK;
-            case REPLACED, EXTENDED, AWAY, EDITED, RETURNED, SAMPLED, RESTORED -> Blocks.DIAMOND_BLOCK;
+            case REPLACED, EXTENDED, AWAY, EDITED, RETURNED, CONTROLS, RIGHT, LEFT, DRIVE, SAMPLED, RESTORED -> Blocks.DIAMOND_BLOCK;
             default -> Blocks.AIR;
         };
         if (!level.getBlockState(pos.above()).is(edit)) return false;
@@ -67,6 +69,13 @@ record Pair(UUID id, BlockPos plot) {
                     || !(level.getBlockEntity(end) instanceof BarrelBlockEntity)) return false;
         }
         if (phase == Phase.TERRAIN) return true;
+        if (phase == Phase.CONTROLS || phase == Phase.RIGHT || phase == Phase.LEFT) {
+            if (!(level.getBlockEntity(pos.west()) instanceof SteeringWheelBlockEntity wheel)
+                    || !(level.getBlockEntity(pos.east()) instanceof ThrottleLeverBlockEntity throttle)) return false;
+            int expected = phase == Phase.CONTROLS ? 0 : phase == Phase.RIGHT ? 45 : -45;
+            int power = phase == Phase.CONTROLS ? 0 : phase == Phase.RIGHT ? 12 : 3;
+            if (!(Math.abs(wheel.targetAngleToUpdate - expected) < 0.01) || throttle.getState() != power) return false;
+        }
         var body = Sable.HELPER.getContaining(level, pair.plot);
         var container = SubLevelContainer.getContainer(level);
         if ((phase == Phase.SAMPLED || phase == Phase.RESTORED)

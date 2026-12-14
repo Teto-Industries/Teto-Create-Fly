@@ -1,6 +1,9 @@
 package dev.teto.pair;
 
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.simulated_team.simulated.content.blocks.steering_wheel.SteeringWheelBlockEntity;
+import dev.simulated_team.simulated.index.SimClickInteractions;
+import dev.simulated_team.simulated.util.hold_interaction.HoldInteractionManager;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
@@ -23,6 +26,7 @@ public final class PairClient implements ClientModInitializer {
     private Pair pair;
     private int stable;
     private int waiting;
+    private Phase input;
     private static Pair observedPair;
     private static final int[] changes = new int[2];
 
@@ -58,6 +62,21 @@ public final class PairClient implements ClientModInitializer {
         if (phase == null) phase = name.equals("PairFirst") ? Phase.TERRAIN : Phase.BOTH;
         if (!Files.exists(SYNC.resolve(phase.name())) || stable == STABLE_TICKS) return;
         if (pair == null && phase != Phase.TERRAIN) pair = Pair.read();
+        if ((phase == Phase.RIGHT || phase == Phase.LEFT) && input != phase && name.equals("PairFirst")) {
+            input = phase;
+            var wheel = SimClickInteractions.STEERING_WHEEL_MANAGER;
+            wheel.startHold(client.level, client.player, pair.plot().west());
+            var entity = (SteeringWheelBlockEntity) client.level.getBlockEntity(pair.plot().west());
+            float current = entity.getInteractionAngle(client.getDeltaTracker().getGameTimeDeltaTicks());
+            int desired = phase == Phase.RIGHT ? 45 : -45;
+            wheel.activeOnMouseMove(10 * (desired - current), 0);
+            wheel.activeTick(client.level, client.player);
+            HoldInteractionManager.stop();
+            var throttle = SimClickInteractions.THROTTLE_LEVER_MANAGER;
+            throttle.startHold(client.level, client.player, pair.plot().east());
+            throttle.activeOnMouseMove(0, phase == Phase.RIGHT ? -144 : 108);
+            HoldInteractionManager.stop();
+        }
         client.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(SITE));
         var target = phase.barrel(pair);
         boolean away = phase.separated() && name.equals("PairLate");
@@ -77,7 +96,7 @@ public final class PairClient implements ClientModInitializer {
             return;
         }
         if (++stable < STABLE_TICKS) return;
-        if (phase == Phase.RETURNED) observedPair = pair;
+        if (phase == Phase.DRIVE) observedPair = pair;
         if (phase == Phase.SAMPLED) {
             observedPair = null;
             int expected = PairSoak.WARMUP + PairSoak.SAMPLES;
