@@ -82,6 +82,23 @@ class StageTest(unittest.TestCase):
         self.assertTrue({'voxy-0.2.20-beta.jar', 'voxy-server-side-fabric.jar'} <= names)
         self.assertNotIn('dh.jar', names)
 
+    def test_voxy_iris_trial_uses_beta_without_sodium_extra(self):
+        for name in cumcraft.VOXY_REMOVE | {'voxy-0.2.20-beta.jar', 'voxy-server-side-fabric.jar'}:
+            self.add(name[:-4], ['client'], profiles=['voxy-opengl'])
+        for name in cumcraft.VOXY_ADD:
+            self.add(name[:-4], ['client'], profiles=['dh-opengl'])
+        opt = '--voxy-with-iris'
+        self.reject('client', '--profile', 'low', opt)
+        self.reject('server', '--profile', 'voxy-opengl', opt)
+        self.reject('client', '--profile', 'voxy-opengl', opt, '--voxy-without-shaders')
+        self.add('beta', ['client'], profiles=['test-only'])
+        with patch.object(cumcraft, 'SODIUM_BETA_PIN', self.mods['beta.jar']):
+            names = self.build('client', '--profile', 'voxy-opengl', opt)
+        self.assertEqual({name for name in names if name.startswith('sodium-')}, {cumcraft.SODIUM_BETA})
+        self.assertTrue({'iris-fabric-1.11.7+mc26.3.jar', 'EuphoriaPatcher-1.11.6-r5.10.1-fabric.jar',
+                         'voxy-0.2.20-beta.jar', 'moreculling-fabric-26.3-1.9.2.jar',
+                         'bbe-fabric-1.4.1+mc26.3-mod.jar'} <= names)
+
     def test_client_defaults_and_multiline_description(self):
         self.add('presencefootsteps', ['client'])
         self.add('tweakeroo', ['client'])

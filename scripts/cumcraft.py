@@ -34,8 +34,7 @@ def selected(mods, side, profile):
         yield name, mod
 
 
-# No Iris version works with both this Voxy and Sable's minimum Sodium.
-# Limit the opt-in trial to the exact Cumcraft versions tested together.
+# Stable Sodium requires a newer Iris than Voxy allows. Keep both trials opt-in.
 VOXY_REMOVE = {
     'sodium-fabric-0.9.2+mc26.3.jar', 'sodium-extra-fabric-0.9.5+mc26.3.jar',
     'bbe-fabric-1.4.0+mc26.3-mod.jar', 'moreculling-fabric-26.3-1.9.1.jar',
@@ -47,15 +46,31 @@ VOXY_ADD = {
 }
 
 
-def voxy_without_shaders(mods, downloads):
+SODIUM_BETA = 'sodium-fabric-0.9.3-beta.3+mc26.3.jar'
+SODIUM_BETA_PIN = {
+    'url': 'https://cdn.modrinth.com/data/AANobbMI/versions/aFVpk3tG/sodium-fabric-0.9.3-beta.3%2Bmc26.3.jar',
+    'size': 1913009,
+    'hash': 'sha256-5FsD07R/1r6eae0NfXb95h8wahBPCmTHS251d+BMY7c=',
+    'sha1': '1dc84ee484a14dec042fb771843c28ea48cac508',
+    'sha512': 'c5ae8fc39fb36ee2e4b74fd8dae712b334052ccf6be7908d9b79233d9a772a07'
+              '0d9296f1bb439e79d0863a298a9684e94ae18e3d45174b8ec779b1f63b7ca964',
+}
+
+
+def voxy_trial(mods, downloads, shaders):
     dh = dict(selected(mods, 'client', 'dh-opengl'))
     active = {name for name, mod in downloads.items() if not mod.get('disabled')}
     required = VOXY_REMOVE | {'voxy-0.2.20-beta.jar', 'voxy-server-side-fabric.jar'}
-    if not required <= active or any(name not in dh or dh[name].get('disabled') for name in VOXY_ADD):
+    # Sodium Extra's stable pin excludes beta.3. Keep the pack's Iris and shader patcher.
+    keep = {'iris-fabric-1.11.7+mc26.3.jar', 'EuphoriaPatcher-1.11.6-r5.10.1-fabric.jar'} if shaders else set()
+    additions = {name for name in VOXY_ADD if not shaders or not name.startswith('sodium-')}
+    if not required <= active or any(name not in dh or dh[name].get('disabled') for name in additions):
         raise ValueError('Voxy or DH pins changed; recheck renderer compatibility')
-    return {name: mod for name, mod in downloads.items() if name not in VOXY_REMOVE} | {
-        name: dh[name] for name in sorted(VOXY_ADD)
-    }
+    trial = {name: mod for name, mod in downloads.items() if name not in VOXY_REMOVE - keep}
+    trial.update({name: dh[name] for name in sorted(additions)})
+    if shaders:
+        trial[SODIUM_BETA] = SODIUM_BETA_PIN
+    return trial
 
 
 def download(path, mod):
@@ -107,8 +122,8 @@ def register(path, installed, side, replacement=False):
 def stage(args):
     mods = json.loads(args.manifest.read_text())
     downloads = dict(selected(mods, args.side, args.profile))
-    if args.voxy_without_shaders:
-        downloads = voxy_without_shaders(mods, downloads)
+    if args.voxy_without_shaders or args.voxy_with_iris:
+        downloads = voxy_trial(mods, downloads, args.voxy_with_iris)
     if not downloads or args.create.suffix != '.jar':
         raise ValueError('expected matching manifest mods and a Create jar')
     target = args.output
@@ -161,11 +176,14 @@ def main():
     parser.add_argument('--create', type=Path, required=True)
     parser.add_argument('--suite', type=Path, required=True, help='directory of suite and dependency jars')
     parser.add_argument('--output', type=Path, required=True, help='new instance directory')
-    parser.add_argument('--voxy-without-shaders', action='store_true',
-                        help='stage Voxy with DH renderer pins and without Iris or EuphoriaPatcher')
+    trial = parser.add_mutually_exclusive_group()
+    trial.add_argument('--voxy-without-shaders', action='store_true',
+                       help='stage Voxy with DH renderer pins and without Iris or EuphoriaPatcher')
+    trial.add_argument('--voxy-with-iris', action='store_true',
+                       help='keep Iris and EuphoriaPatcher, use Sodium 0.9.3-beta.3 without Sodium Extra')
     args = parser.parse_args()
-    if args.voxy_without_shaders and (args.side != 'client' or args.profile != 'voxy-opengl'):
-        parser.error('--voxy-without-shaders requires --side client --profile voxy-opengl')
+    if (args.voxy_without_shaders or args.voxy_with_iris) and (args.side != 'client' or args.profile != 'voxy-opengl'):
+        parser.error('Voxy trials require --side client --profile voxy-opengl')
     if args.side == 'client' and not args.profile:
         parser.error('client requires --profile')
     try:
