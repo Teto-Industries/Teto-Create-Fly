@@ -16,6 +16,7 @@ import dev.simulated_team.simulated.content.blocks.altitude_sensor.AltitudeSenso
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlock;
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlockEntity;
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.link_block.SwivelBearingPlateBlockEntity;
+import dev.simulated_team.simulated.content.entities.honey_glue.HoneyGlueEntity;
 import dev.simulated_team.simulated.index.SimBlocks;
 import dev.simulated_team.simulated.network.packets.ConfigureAltitudeSensorPacket;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
@@ -32,16 +33,32 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Explosion;
+import net.minecraft.world.level.ServerExplosion;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 public final class TetoGameTests {
     private static final BlockState SHAFT = AllBlocks.SHAFT.defaultBlockState()
             .setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+
+    @GameTest
+    public void honeyGlueSkipsExplosionProcessing(final GameTestHelper helper) {
+        final var level = helper.getLevel();
+        final var bounds = new AABB(helper.absolutePos(new BlockPos(2, 1, 2)));
+        final var glue = new HoneyGlueEntity(level, bounds);
+        final var explosion = new ServerExplosion(level, null, null, null, bounds.getCenter(),
+                4, false, Explosion.BlockInteraction.KEEP);
+        if (!glue.ignoreExplosion(explosion)) {
+            throw helper.assertionException("Honey glue was included in explosion processing");
+        }
+        helper.succeed();
+    }
 
     @GameTest
     public void staleAltitudeSettingsIgnoreReplacement(final GameTestHelper helper) {

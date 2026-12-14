@@ -821,6 +821,30 @@ index b4171cd..5579e9b 100644
              this.getLevel().destroyBlock(this.parent, false);
          }
      }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/entities/honey_glue/HoneyGlueEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/entities/honey_glue/HoneyGlueEntity.java
+index 7b5b331..b2798be 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/entities/honey_glue/HoneyGlueEntity.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/entities/honey_glue/HoneyGlueEntity.java
+@@ -27,6 +27,7 @@ import net.minecraft.world.damagesource.DamageSource;
+ import net.minecraft.world.entity.*;
+ import net.minecraft.world.entity.player.Player;
+ import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.level.Explosion;
+ import net.minecraft.world.level.Level;
+ import net.minecraft.world.level.storage.ValueInput;
+ import net.minecraft.world.level.storage.ValueOutput;
+@@ -303,6 +304,11 @@ public class HoneyGlueEntity extends Entity implements SpecialEntityItemRequirem
+         return false;
+     }
+
++    @Override
++    public boolean ignoreExplosion(final Explosion explosion) {
++        return true;
++    }
++
+     @Override
+     public ItemRequirement getRequiredItems() {
+         return new ItemRequirement(ItemRequirement.ItemUseType.DAMAGE, SimItems.HONEY_GLUE.get());
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java b/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java
 index ee9b0c8..6d760cf 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java
