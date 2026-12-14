@@ -27,8 +27,14 @@ Audit the release notes against Fly before porting code. Mark each difference al
 
 - **Already passing on Fly:** registry-aware mounted barrel serialization (#9788), pending belt insertion on repeated saves (#9882), symmetric double-chest identity (#9627), immutable seat packet (#7919), partial spout supply (#9621). These are focused cases in `CreateParityGameTests`, not full chunk unload or network trials.
 - **Present in source, not fully exercised:** seat and plough tags, stock keeper search sync, deployer enchantment modifiers, mixer speed guard, train limits, crank angular speed, gearshift tolerance, lectern eye distance and filter clearing. Check behavior before copying more code.
-- **Changed:** see [tracked fixes](fixes.md) for smart chute contents, postbox replacement and clipboard closure. **Open:** modifier bindings, remaining reach checks (including train relocation and curved tracks), collision and login performance, rendering, recipe and compatibility review.
-- **[Simulated 1.3.0 → 1.3.3](https://github.com/Creators-of-Aeronautics/Simulated-Project/compare/236a4312f5af032af3964a4e0245d8b29e0ac347...1080f2a98658bd4444586c5b8fd2d7776eadb4ab):** terrain swivel fix backported. Remaining source differences include target validation, honey glue explosion handling, Levitite effects and Offroad minimum friction. Review [Sable storage changes](https://github.com/ryanhcode/sable/compare/b7226222caf4eace63a708bdcd73ef36c971137d...ad8b4d377741fbd923f4d863b2cf9e462daff9a6) separately before changing saves.
+- **Changed:** see [tracked fixes](fixes.md) for smart chute contents, postbox replacement and clipboard closure. Modifier keys and reach changes are backported. **Open:** physical remapping, train relocation and curved track trials, collision and login performance, rendering, recipe and compatibility review.
+- **[Simulated 1.3.0 → 1.3.3](https://github.com/Creators-of-Aeronautics/Simulated-Project/compare/236a4312f5af032af3964a4e0245d8b29e0ac347...1080f2a98658bd4444586c5b8fd2d7776eadb4ab):** Backported swivel restoration, typed settings, loaded-target guards, honey glue explosion exclusion and Offroad minimum friction. Levitite effects remain unverified; the port disables its shader manager. Review [Sable storage changes](https://github.com/ryanhcode/sable/compare/b7226222caf4eace63a708bdcd73ef36c971137d...ad8b4d377741fbd923f4d863b2cf9e462daff9a6) separately before changing saves.
+
+## Reference observations
+
+On desktop, Java 21, seed 42, Create 6.0.10 alone (NeoForge 21.1.228) and with Aeronautics 1.3.3 / Sable 2.0.6 (21.1.247): a vertical motor at −256, two meshing cogs and a shaft produced +256 RPM, zero after removing the motor, then −64 after replacing it at +64. Both Fabric configurations matched. The official flat preset logged a missing layers warning. See `~/develop/teto-references/comparison.txt` for timing, commands and inputs.
+
+At −256 RPM an upward reversed andesite propeller lifted an off-axis ingot 6.48–8.75 blocks over 20 ticks on the reference. Fabric measured +9.241. The non-reversed control fell 1.625 blocks on both. Direction matches; magnitude does not yet match the observed range. Compare identical warmup and tick sampling before changing force coefficients.
 
 ## Generate the checklist offline
 

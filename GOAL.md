@@ -58,8 +58,14 @@ Use `desktop:~/develop/teto-align` for this revision. The old `teto-aero` checko
 
 - `finalSolo.log`: 8/8 required tests including seven shared Fly cases. `dock.log` and `finalSuite.log`: 87/87 each. No new Ponder overrides; the historical intermittent mismatches are not proven resolved.
 - `clipRed.log` reproduced the clipboard crash. `clipGreen.log` passed the rendered suite including singleplayer and dedicated belts. The slope test inherited the walk-off velocity; an absolute teleport now gives zero drift with unchanged limits. The software renderer still reports narrator and anisotropic setting errors.
-- `desktop:~/develop/teto-references` has checksum-verified NeoForge installs, not running baselines. Run `bash verify.sh` there to recheck downloads. Obtain EULA confirmation before starting them. Create alone uses 21.1.228; Aeronautics 1.3.3 needs at least 21.1.247. Repeat Create alone on the latter loader to isolate loader changes.
-- Next: compare actual behavior with those references. Exercise a swivel across a save/restart, verify docking and glue on moving structures, and finish the [version audit](docs/parity.md#shared-create-target). Production and migration gates still apply.
+
+## Reference, restart and migration checkpoint
+
+- After explicit EULA approval, both official NeoForge servers ran on loopback and shut down. All 216 installed-file checks passed. See `desktop:~/develop/teto-references/comparison.txt` and [reference observations](docs/parity.md#reference-observations). Motor reversal matched. Item lift exceeded the reference range. Repeat with tick-aligned sampling and Create alone on 21.1.247.
+- Use `desktop:~/develop/teto-flight` for this revision. `solo10.log`: 10/10; `suite95.log`: 95/95. `air3.log` reproduced early drill mining; `atomic1.log` through `atomic5.log` passed 94/94 after deferring snapshot placement. `modsClient2.log` passed the rendered suite, including shared keys, with zero stationary drift. The narrator and anisotropic option diagnostics persist.
+- `scripts/restart` runs three fresh JVMs against one disposable save. `swivelRestart.log` passed assembly, gravity and collision, swivel plate identity and connection, cargo and glue, disassembly and no remaining bodies. Still test a moving parent with a terrain plate and two moving bodies across a restart.
+- The 38-mod staging server started and restarted without REI display failures. Six staging unit tests passed. `smoke/qa-trials.log` passed packaged low, DH with the verified Complementary zip, and opt-in shaderless Voxy. The clients logged offline account, Realms and missing narrator errors. This verifies startup, not visual quality or multiplayer. See [migration rehearsal](docs/migration.md#offline-rehearsal) for the independent old-stack and upgraded saves. No production files were changed.
+- Next: finish the [version audit](docs/parity.md#shared-create-target), flight and vehicle comparisons, late-join and moving-to-moving tests, full pack configuration and loaded machine checks. Keep release gates closed.
 
 ## Release gates
 

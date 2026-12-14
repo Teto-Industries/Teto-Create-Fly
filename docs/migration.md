@@ -4,7 +4,7 @@
 
 ## Disposable instances
 
-On the isolated Linux host with Java 25, Python and GNU timeout, `scripts/stage-server /path/to/cumcraft/mods.json` builds the jars and runs fresh and restart smoke tests. Review Minecraft's EULA first: it uses the upstream test task's acceptance flag. It prints a temporary directory, keeps it for diagnostics and returns failure on logged errors, including the currently observed REI brewing errors. This exercises an empty staging world, **not** a migration.
+On the isolated Linux host with Java 25, Python and GNU timeout, `scripts/stage-server /path/to/cumcraft/mods.json` builds the jars and runs fresh and restart smoke tests. Review Minecraft's EULA first: it uses the upstream test task's acceptance flag. It prints a temporary directory, keeps it for diagnostics and returns failure on logged errors, including REI display failures (zero on the patched server pack). This exercises an empty staging world, **not** a migration.
 
 From the Create-Fly checkout, use Python 3.9+ and a trusted, flat `$SUITE` directory of standalone Fabric release jars: Sable, Simulated, Aeronautics, Offroad and any unbundled dependencies. No sources, combined bundle, second Create or duplicates of manifest mods. Use matching Create builds on both sides; the server classifier lacks client classes even though its metadata says `*`.
 
@@ -18,8 +18,16 @@ python3 scripts/cumcraft.py --side client --profile low --create "$base.jar" \
 ```
 
 - Default `--manifest ../cumcraft/mods.json`. Both pinned `create-fly-*` variants are skipped. Downloads must match size, SRI SHA-256, SHA-512 and SHA-1. Local jars are trusted; record their hashes and source revisions. Only top-level active Fabric IDs are checked for duplicates, not nested dependencies or version ranges.
-- Clients require `low`, `dh-opengl` or `voxy-opengl`; disabled entries retain `.jar.disabled`. Server defaults to all server entries like Nix with BlueMap enabled (both DH and Voxy bridges); `--profile` narrows this for isolated tests. No Nix hooks, managed configs, BlueMap extras, client defaults, resources or shaders are installed.
+- Clients require `low`, `dh-opengl` or `voxy-opengl`; disabled entries retain `.jar.disabled`. Server defaults to all server entries like Nix with BlueMap enabled (both DH and Voxy bridges); `--profile` narrows this for isolated tests. Fresh clients get PresenceFootsteps and Tweakeroo config placeholders. No Nix hooks, managed configs, BlueMap extras, resources or shaders are installed. Supply the verified `client/pack.json` shader zip for DH.
 - Each output must be new. Use it as the actual working/game directory with Fabric's default `mods/`, **not** production's `-Dfabric.modsFolder=.cumcraft-mods`. Supply the launcher separately; review the EULA yourself. No world is copied. First server start generates `cumcraft-staging`; whitelist test accounts via console and connect to `127.0.0.1:25575`. Isolate mod ports, credentials, databases and map paths too; loopback properties cover Minecraft only.
+
+## Offline rehearsal
+
+Restore a separate snapshot, verify the files, then use independent writable copies for rollback and upgrade. With the servers stopped, run `python3 scripts/check-world.py ORIGINAL COPY` with nbtlib installed. Do not expect byte-identical player data after players join.
+
+Snapshot `b0ecd595` (23 GB): checksum-verified copies booted and saved in loopback-only namespaces. The rollback ran Cumcraft Create Fly 6.0.9-3.1; the candidate ran the local suite, saved, stopped and restarted. Both retained 111 player files byte-for-byte, two Create data files as NBT and all 2,955,203 occupied region slots in 7,900 nonempty files. The source also had 4,575 zero-byte placeholders. Both logged an expected offline Modrinth access error. The rollback also logged 281 REI failures; neither candidate boot logged one.
+
+This is a no-player test with staging configs. Region headers do not prove payload integrity, machine function, account mapping or production configuration compatibility. Keep backup files private and outside git.
 
 ## Compatibility gates
 
@@ -27,7 +35,7 @@ Pin Minecraft **26.3**, Fabric Loader **0.20.1**, Java **25**. Cumcraft provides
 
 **Server config change required:** Cumcraft's `config/vmp.properties` enables optimized entity tracking. This replaces the tick call that Sable intercepts in ChunkMap and prevents startup. Staging writes `use_optimized_entity_tracking=false` with VMP installed; carry that setting into the managed config and measure the performance impact. Leave other VMP settings unchanged. The staging world must be fresh after a failed first boot. Do not retry on a half-written save.
 
-**Voxy profile blocker:** Sable 3.0.0 declares Sodium <0.9.3-alpha.1 incompatible; `voxy-opengl` pins 0.9.2. Don't bypass Loader checks. Test `low` (0.9.4) first, then `dh-opengl` (0.9.3); verify rendering with and without shaders. Test dedicated join/rejoin, two observers, minecart rotation, train travel, assembly/disassembly, physics across chunk unload, save/stop/restart and recovery. Reject missing registries, mixin failures, desync, lost blocks or inventory. Rehearse production config and integration differences separately before rollout.
+**Voxy profile blocker:** Sable 3.0.0 declares Sodium <0.9.3-alpha.1 incompatible; `voxy-opengl` pins 0.9.2. Don't bypass Loader checks. For a disposable non-shader trial, add `--voxy-without-shaders` to `--side client --profile voxy-opengl`. This selects the DH manifest’s Sodium 0.9.3, Sodium Extra 0.9.6, BBE 1.4.1 and More Culling 1.9.2. It omits Iris and EuphoriaPatcher: Sodium rejects Iris ≤1.12.0 and Voxy rejects ≥1.12. Test `low` (0.9.4) and `dh-opengl` (0.9.3) separately. Test dedicated join/rejoin, two observers, minecart rotation, train travel, assembly/disassembly, physics across chunk unload, save/stop/restart and recovery. Reject missing registries, mixin failures, desync, lost blocks or inventory. Rehearse production config and integration differences separately before rollout.
 
 ## Existing world: clone only, then cut over
 
