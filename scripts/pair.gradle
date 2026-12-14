@@ -1,0 +1,27 @@
+// Init script for scripts/pair. Reuse the pinned Loom launch inputs, not the GameTest runner.
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.findProject(':aeronautics')
+    if (!app) return
+    def client = app.tasks.named('runProductionClientSmoke').get()
+    def server = app.tasks.named('runProductionServerSmoke').get()
+    def stage = app.layout.buildDirectory.dir('pair')
+    def probe = app.tasks.register('pairProbe', Jar) {
+        archiveClassifier = 'pair-probe'
+        destinationDirectory = app.layout.buildDirectory.dir('pair-jar')
+        from(app.sourceSets.gametest.output.classesDirs) { include 'dev/teto/pair/**' }
+        from(app.rootProject.file('../../integration-tests/pair'))
+    }
+    app.tasks.register('stagePair', Sync) {
+        dependsOn client.taskDependencies.getDependencies(client)
+        into stage
+        into('client/mods') { from probe, client.mods }
+        into('server/mods') { from probe, server.mods }
+        doLast {
+            new File(stage.get().asFile, 'client.args').text = [
+                    '-cp', '"' + client.getClasspath().asPath + '"', client.getMainClass().get(),
+                    '--assetsDir', '"' + client.getAssetsDir().get().asFile + '"',
+                    '--assetIndex', client.getAssetsIndex().get()
+            ].join('\n') + '\n'
+        }
+    }
+}

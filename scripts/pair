@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Run under a display (or xvfb-run). Like scripts/restart, smoke accepts the Minecraft EULA.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scripts/dev smoke -I "$PWD/scripts/pair.gradle" :aeronautics:stagePair
+build=$PWD/.suite/aeronautics/aeronautics/build
+smoke=$build/production-smoke/server
+launcher=$smoke/.fabric/server
+work=$(mktemp -d "$build/pair-run.XXXXXXXX")
+echo "Keeping pair logs and world at $work"
+cd "$work"
+mkdir sync
+cp -r "$build/pair/server" server
+cp "$smoke/eula.txt" server/
+# OfflinePlayer UUIDs for the only two allowed test profiles.
+cat > server/whitelist.json <<'JSON'
+[
+  {"uuid":"32293eb2-f38b-3669-a5b3-e65cdc29161a","name":"PairFirst"},
+  {"uuid":"e6ceeb43-eda9-3d8a-ace9-62624927e978","name":"PairLate"}
+]
+JSON
+port=$((30000 + RANDOM))
+printf '%s\n' server-ip=127.0.0.1 server-port="$port" online-mode=false white-list=true enforce-secure-profile=false \
+    view-distance=3 simulation-distance=3 generate-structures=false level-seed=42 > server/server.properties
+
+pids=()
+cleanup() {
+    for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+    wait
+}
+trap cleanup EXIT
+launch() {
+    local role=$1; shift
+    (cd "$role" && exec timeout -k 15s 270s java -XX:ActiveProcessorCount=3 -Xmx2G \
+        -Dteto.pair="$work/sync" "$@") > "$role.log" 2>&1 &
+    pids+=("$!")
+}
+client() {
+    cp -r "$build/pair/client" "$1"
+    printf '%s\n' 'onboardAccessibility:false' 'renderDistance:3' 'maxFps:30' 'pauseOnLostFocus:false' > "$1/options.txt"
+    launch "$1" "@$build/pair/client.args" --gameDir . --version 26.3 --accessToken 0 --username "$1" \
+        --width 640 --height 480 --quickPlayMultiplayer "127.0.0.1:$port"
+}
+await() {
+    until [[ -e sync/$1 ]]; do
+        for pid in "${pids[@]}"; do
+            if ! kill -0 "$pid" 2>/dev/null; then
+                echo "Process exited waiting for $1" >&2
+                tail -n 25 ./*.log >&2
+                exit 1
+            fi
+        done
+        sleep 1
+    done
+}
+
+launch server -Dfabric.gameJarPath="$launcher/26.3-server.jar" \
+    -jar "$launcher/fabric-loader-server-0.20.1-minecraft-26.3.jar" nogui
+await TERRAIN
+client PairFirst
+await BOTH
+client PairLate
+await done
+for pid in "${pids[@]}"; do wait "$pid"; done
+trap - EXIT
+for role in server PairFirst PairLate; do
+    test ! -d "$role/crash-reports"
+    grep TETO_PAIR_ "$role.log"
+    if grep -E '/FATAL\]' "$role.log"; then exit 1; fi
+done
+if grep -E '/ERROR\]' server.log; then exit 1; fi
+# Offline account services and the missing narrator also log errors in client smoke.
+for role in PairFirst PairLate; do
+    if grep -E '/ERROR\]' "$role.log" | grep -Ev 'Failed to fetch (user properties|Realms feature flags)|Failed to request Minecraft Services public key|Error while loading the narrator'; then
+        exit 1
+    fi
+    grep -q "TETO_PAIR_SEEN $role RESTORED" "$role.log"
+done
+grep -q TETO_PAIR_OK server.log

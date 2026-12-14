@@ -1,0 +1,62 @@
+package dev.teto.pair;
+
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.UUID;
+
+// Files carry barriers and the expected identity only. All observations come from the local Level.
+record Pair(UUID id, BlockPos plot) {
+    static final BlockPos SITE = new BlockPos(8, 300, 8);
+    static final Path SYNC = Path.of(System.getProperty("teto.pair"));
+
+    enum Phase {
+        TERRAIN, ASSEMBLED, BOTH, ADDED, REPLACED, RESTORED;
+
+        boolean bothObservers() {
+            return this != TERRAIN && this != ASSEMBLED;
+        }
+
+        BlockPos barrel(Pair pair) {
+            return this == TERRAIN || this == RESTORED ? SITE : pair.plot;
+        }
+    }
+
+    void publish() throws IOException {
+        Files.writeString(SYNC.resolve("body"), id + "\n" + plot.asLong());
+    }
+
+    static Pair read() throws IOException {
+        var lines = Files.readAllLines(SYNC.resolve("body"));
+        return new Pair(UUID.fromString(lines.getFirst()), BlockPos.of(Long.parseLong(lines.getLast())));
+    }
+
+    static boolean matches(Level level, Phase phase, Pair pair) {
+        var pos = phase.barrel(pair);
+        if (!level.getBlockState(pos).is(Blocks.BARREL)
+                || !(level.getBlockEntity(pos) instanceof BarrelBlockEntity)
+                || !level.getBlockState(pos.below()).is(Blocks.SLIME_BLOCK)) return false;
+        var edit = switch (phase) {
+            case ADDED -> Blocks.GOLD_BLOCK;
+            case REPLACED, RESTORED -> Blocks.DIAMOND_BLOCK;
+            default -> Blocks.AIR;
+        };
+        if (!level.getBlockState(pos.above()).is(edit)) return false;
+        if (phase == Phase.TERRAIN) return true;
+        var body = Sable.HELPER.getContaining(level, pair.plot);
+        var container = SubLevelContainer.getContainer(level);
+        if (phase != Phase.RESTORED) {
+            return body != null && pair.id.equals(body.getUniqueId()) && container.getSubLevel(pair.id) == body
+                    && level.isEmptyBlock(SITE) && level.isEmptyBlock(SITE.below()) && level.isEmptyBlock(SITE.above())
+                    && level.getBlockEntity(SITE) == null;
+        }
+        return body == null && container.getAllSubLevels().isEmpty();
+    }
+}

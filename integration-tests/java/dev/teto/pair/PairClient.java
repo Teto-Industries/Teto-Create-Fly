@@ -1,0 +1,67 @@
+package dev.teto.pair;
+
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.Minecraft;
+import net.minecraft.commands.arguments.EntityAnchorArgument;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+
+import static dev.teto.pair.Pair.*;
+
+public final class PairClient implements ClientModInitializer {
+    private static final int STABLE_TICKS = 5;
+    private Phase phase;
+    private Pair pair;
+    private int stable;
+    private int waiting;
+
+    @Override
+    public void onInitializeClient() {
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            try {
+                tick(client);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+    }
+
+    private void tick(Minecraft client) throws IOException {
+        if (Files.exists(SYNC.resolve("done"))) {
+            client.stop();
+            return;
+        }
+        if (client.level == null || client.player == null) return;
+        var name = client.player.getGameProfile().name();
+        if (phase == null) phase = name.equals("PairFirst") ? Phase.TERRAIN : Phase.BOTH;
+        if (!Files.exists(SYNC.resolve(phase.name())) || stable == STABLE_TICKS) return;
+        if (pair == null && phase != Phase.TERRAIN) pair = Pair.read();
+        client.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(SITE));
+        var target = phase.barrel(pair);
+        if ((phase.bothObservers() && client.level.players().size() != 2)
+                || !(client.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK
+                || !hit.getBlockPos().equals(target) || !Pair.matches(client.level, phase, pair)) {
+            stable = 0;
+            if (++waiting % 100 == 0) {
+                System.out.println("TETO_PAIR_PENDING " + name + " " + phase + " players=" + client.level.players().size()
+                        + " hit=" + client.hitResult + " expected=" + target + " blocks=" + client.level.getBlockState(target)
+                        + " / " + client.level.getBlockState(target.above()));
+            }
+            return;
+        }
+        if (++stable < STABLE_TICKS) return;
+        System.out.println("TETO_PAIR_SEEN " + name + " " + phase + " " + pair);
+        Files.createFile(SYNC.resolve(name + "-" + phase));
+        if (phase != Phase.RESTORED) {
+            waiting = 0;
+            phase = Phase.values()[phase.ordinal() + 1];
+            stable = 0;
+        }
+    }
+}

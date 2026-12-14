@@ -1,0 +1,105 @@
+package dev.teto.pair;
+
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
+import dev.simulated_team.simulated.util.SimAssemblyHelper;
+import net.fabricmc.api.DedicatedServerModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Rotation;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.HashSet;
+import java.util.Set;
+
+import static dev.teto.pair.Pair.*;
+
+public final class PairServer implements DedicatedServerModInitializer {
+    private final Set<String> joined = new HashSet<>();
+    private Phase phase;
+    private Pair pair;
+    private boolean done;
+
+    @Override
+    public void onInitializeServer() {
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            try {
+                if (!done) tick(server);
+            } catch (Exception e) {
+                throw new IllegalStateException("Pair failed at " + phase, e);
+            }
+        });
+    }
+
+    private void tick(MinecraftServer server) throws Exception {
+        var level = server.overworld();
+        if (phase == null) {
+            level.setChunkForced(0, 0, true);
+            level.setBlockAndUpdate(SITE.below(), Blocks.SLIME_BLOCK.defaultBlockState());
+            level.setBlockAndUpdate(SITE, Blocks.BARREL.defaultBlockState());
+            for (int x : new int[]{-1, 1}) {
+                level.setBlockAndUpdate(SITE.offset(x, -3, 3), Blocks.STONE.defaultBlockState());
+            }
+            expect(Phase.TERRAIN);
+            return;
+        }
+        var players = server.getPlayerList().getPlayers();
+        for (var player : players) {
+            String name = player.getGameProfile().name();
+            if (joined.add(name)) {
+                if (!name.equals("PairFirst") && !name.equals("PairLate")) throw new AssertionError(name);
+                var view = SITE.offset(name.equals("PairFirst") ? -1 : 1, -2, 3);
+                player.teleportTo(view.getX() + 0.5, view.getY(), view.getZ() + 0.5);
+            }
+        }
+        if (joined.size() != players.size()) throw new AssertionError("Disconnect at " + phase);
+        boolean both = phase.bothObservers();
+        if (players.size() != (both ? 2 : 1) || !Files.exists(SYNC.resolve("PairFirst-" + phase))
+                || (both && !Files.exists(SYNC.resolve("PairLate-" + phase)))) return;
+        if (!Pair.matches(level, phase, pair)) throw new AssertionError("Server mismatch at " + phase);
+        switch (phase) {
+            case TERRAIN -> assemble(level);
+            case ASSEMBLED -> expect(Phase.BOTH);
+            case BOTH -> {
+                level.setBlockAndUpdate(pair.plot().above(), Blocks.GOLD_BLOCK.defaultBlockState());
+                expect(Phase.ADDED);
+            }
+            case ADDED -> {
+                level.setBlockAndUpdate(pair.plot().above(), Blocks.DIAMOND_BLOCK.defaultBlockState());
+                expect(Phase.REPLACED);
+            }
+            case REPLACED -> {
+                var body = Sable.HELPER.getContaining(level, pair.plot());
+                SimAssemblyHelper.disassembleSubLevel(level, body, pair.plot(), SITE, Rotation.NONE, false);
+                expect(Phase.RESTORED);
+            }
+            case RESTORED -> {
+                done = true;
+                System.out.println("TETO_PAIR_OK " + joined + " " + pair);
+                Files.createFile(SYNC.resolve("done"));
+                server.halt(false);
+            }
+        }
+    }
+
+    private void assemble(ServerLevel level) throws Exception {
+        var result = SimAssemblyHelper.assembleFromSingleBlock(level, SITE, SITE.below(), true, true);
+        if (result == null || !(result.subLevel() instanceof ServerSubLevel body)) {
+            throw new AssertionError("Assembly failed");
+        }
+        PhysicsStaffServerHandler.get(level).toggleLock(body.getUniqueId());
+        pair = new Pair(body.getUniqueId(), SITE.offset(result.offset()));
+        pair.publish();
+        expect(Phase.ASSEMBLED);
+    }
+
+    private void expect(Phase next) throws IOException {
+        phase = next;
+        System.out.println("TETO_PAIR_WAIT " + phase + " " + pair);
+        Files.createFile(SYNC.resolve(phase.name()));
+    }
+}

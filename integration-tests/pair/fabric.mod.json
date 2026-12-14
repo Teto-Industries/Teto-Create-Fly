@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "teto-pair-probe",
+  "version": "1.0.0",
+  "entrypoints": {
+    "server": ["dev.teto.pair.PairServer"],
+    "client": ["dev.teto.pair.PairClient"]
+  },
+  "depends": {"create": "*", "simulated": "*", "aeronautics": "*", "sable": "*", "offroad": "*"}
+}
