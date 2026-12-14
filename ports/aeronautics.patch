@@ -101,6 +101,21 @@ index c9f053d..3418b01 100644
              if (cow == null) {
                  throw new AssertionError("Could not create a cow for the non-player entity sync test");
              }
+diff --git a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientPhysicsCollisionGameTest.java b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientPhysicsCollisionGameTest.java
+index a16e723..ee11db5 100644
+--- a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientPhysicsCollisionGameTest.java
++++ b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientPhysicsCollisionGameTest.java
+@@ -222,7 +222,9 @@ public final class ClientPhysicsCollisionGameTest implements FabricClientGameTes
+             player.getAbilities().flying = false;
+             player.setDeltaMovement(Vec3.ZERO);
+             player.setOnGround(false);
+-            player.teleportTo(globalSurface.x, globalSurface.y + 2.0, globalSurface.z);
++            // teleportTo preserves client velocity from the preceding walk off the edge.
++            player.connection.teleport(globalSurface.x, globalSurface.y + 2.0, globalSurface.z,
++                    player.getYRot(), player.getXRot());
+         });
+
+         context.runOnClient(client -> {
 diff --git a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientSkullRenderGameTest.java b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientSkullRenderGameTest.java
 index cacc470..ed06975 100644
 --- a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientSkullRenderGameTest.java
