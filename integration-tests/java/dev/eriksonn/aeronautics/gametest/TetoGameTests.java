@@ -12,6 +12,7 @@ import dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBloc
 import dev.eriksonn.aeronautics.index.AeroBlocks;
 import dev.ryanhcode.offroad.index.OffroadBlocks;
 import dev.ryanhcode.sable.api.physics.mass.MassTracker;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import dev.simulated_team.simulated.content.blocks.altitude_sensor.AltitudeSensorBlockEntity;
@@ -48,6 +49,37 @@ import net.minecraft.world.phys.Vec3;
 public final class TetoGameTests {
     private static final BlockState SHAFT = AllBlocks.SHAFT.defaultBlockState()
             .setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+
+    @GameTest
+    public void pausedRemovalReleasesBuoyancyState(final GameTestHelper helper) throws Exception {
+        final var level = helper.getLevel();
+        final var physics = SubLevelPhysicsSystem.get(level);
+        final var container = SubLevelContainer.getContainer(level);
+        final var source = helper.absolutePos(new BlockPos(2, 2, 2));
+        level.setBlockAndUpdate(source, SHAFT);
+        final var assembly = SimAssemblyHelper.assembleFromSingleBlock(level, source, source, true, true);
+        if (assembly == null || !(assembly.subLevel() instanceof ServerSubLevel body)) {
+            throw helper.assertionException("Expected a moving shaft");
+        }
+        // Observe retention without adding a test-only API to the shipping physics mod.
+        final var field = SubLevelPhysicsSystem.class.getDeclaredField("buoyancyGuards");
+        field.setAccessible(true);
+        final var guards = (java.util.Map<?, ?>) field.get(physics);
+        helper.runAfterDelay(5, () -> {
+            final boolean paused = physics.getPaused();
+            try {
+                if (!guards.containsKey(body)) throw helper.assertionException("Buoyancy guard never ran");
+                physics.setPaused(true);
+                body.markRemoved();
+                container.processSubLevelRemovals();
+                if (guards.containsKey(body)) throw helper.assertionException("Removed body retained by buoyancy guard");
+            } finally {
+                physics.setPaused(paused);
+                body.markRemoved();
+            }
+            helper.succeed();
+        });
+    }
 
     @GameTest
     public void addonsRegisterKineticStress(final GameTestHelper helper) {

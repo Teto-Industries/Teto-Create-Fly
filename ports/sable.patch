@@ -156,3 +156,28 @@ index ba81f64..8362900 100644
          this.processChanges();
 
          for (final GlobalSavedSubLevelPointer deletion : this.queuedDeletion) {
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/system/SubLevelPhysicsSystem.java b/src/main/java/dev/ryanhcode/sable/sublevel/system/SubLevelPhysicsSystem.java
+index 1e44fa6..b2d9237 100644
+--- a/src/main/java/dev/ryanhcode/sable/sublevel/system/SubLevelPhysicsSystem.java
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/system/SubLevelPhysicsSystem.java
+@@ -240,6 +240,7 @@ public class SubLevelPhysicsSystem implements SubLevelObserver {
+     @Override
+     public void onSubLevelRemoved(final SubLevel subLevel, final SubLevelRemovalReason reason) {
+         if (subLevel instanceof final ServerSubLevel serverSubLevel) {
++            this.buoyancyGuards.remove(serverSubLevel);
+             this.pipeline.remove(serverSubLevel);
+         } else {
+             throw new UnsupportedOperationException("Client sub-levels are not supported by the physics system");
+@@ -368,12 +369,8 @@ public class SubLevelPhysicsSystem implements SubLevelObserver {
+     }
+
+     private void updateAllPoses(final ServerSubLevelContainer container) {
+-        // Drop guard state of sub-levels that are gone so the maps cannot grow unbounded
+-        this.buoyancyGuards.keySet().removeIf(ServerSubLevel::isRemoved);
+-
+         for (final ServerSubLevel subLevel : container.getAllSubLevels()) {
+             if (subLevel.isRemoved()) continue;
+-
+             this.updatePose(subLevel);
+         }
+     }
