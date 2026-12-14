@@ -150,11 +150,6 @@ def stage(args):
                 register(path, installed, args.side)
         if args.side == 'server':
             (target / 'server.properties').write_text(SERVER_PROPERTIES)
-            if 'vmp' in installed:
-                # VMP replaces ChunkMap.tick, removing Sable's entity ticking hook.
-                config = target / 'config'
-                config.mkdir()
-                (config / 'vmp.properties').write_text('use_optimized_entity_tracking=false\n')
         else:
             config = target / 'config'
             if 'presencefootsteps' in installed:

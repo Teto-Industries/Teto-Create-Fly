@@ -116,8 +116,7 @@ class StageTest(unittest.TestCase):
         self.assertNotIn('low.jar', names)
         properties = (self.output / 'server.properties').read_text()
         self.assertIn('level-name=cumcraft-staging\n', properties)
-        self.assertEqual((self.output / 'config/vmp.properties').read_text(),
-                         'use_optimized_entity_tracking=false\n')
+        self.assertFalse((self.output / 'config/vmp.properties').exists())
         self.assertIn('server-ip=127.0.0.1\n', properties)
         world = self.output / 'cumcraft-staging'
         self.assertFalse(world.exists())
