@@ -19,6 +19,7 @@ record Pair(UUID id, BlockPos plot) {
     static final BlockPos SITE = new BlockPos(8, 300, 8);
     static final BlockPos REMOTE = SITE.east(512);
     static final int SPAN = 16;
+    static final boolean FLEET = Boolean.getBoolean("teto.fleet");
     static final boolean SOAK = Boolean.getBoolean("teto.soak");
     static final Path SYNC = Path.of(System.getProperty("teto.pair"));
 

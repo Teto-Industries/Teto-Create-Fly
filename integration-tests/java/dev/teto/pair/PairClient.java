@@ -17,6 +17,9 @@ import net.minecraft.world.phys.Vec3;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
 
 import static dev.teto.pair.Pair.*;
 
@@ -27,6 +30,7 @@ public final class PairClient implements ClientModInitializer {
     private int stable;
     private int waiting;
     private Phase input;
+    private final Set<UUID> airborne = new HashSet<>();
     private static Pair observedPair;
     private static final int[] changes = new int[2];
 
@@ -60,6 +64,13 @@ public final class PairClient implements ClientModInitializer {
         if (client.level == null || client.player == null) return;
         var name = client.player.getGameProfile().name();
         if (phase == null) phase = name.equals("PairFirst") ? Phase.TERRAIN : Phase.BOTH;
+        if (FLEET && phase == Phase.SAMPLED) {
+            for (var body : SubLevelContainer.getContainer(client.level).getAllSubLevels()) {
+                if (!body.getUniqueId().equals(pair.id()) && body.logicalPose().position().y > 162) {
+                    airborne.add(body.getUniqueId());
+                }
+            }
+        }
         if (!Files.exists(SYNC.resolve(phase.name())) || stable == STABLE_TICKS) return;
         if (pair == null && phase != Phase.TERRAIN) pair = Pair.read();
         if ((phase == Phase.RIGHT || phase == Phase.LEFT) && input != phase && name.equals("PairFirst")) {
@@ -100,6 +111,11 @@ public final class PairClient implements ClientModInitializer {
         if (phase == Phase.SAMPLED) {
             observedPair = null;
             int expected = PairSoak.WARMUP + PairSoak.SAMPLES;
+            if (FLEET) {
+                int flights = expected / PairFleet.PERIOD * PairFleet.SIZE;
+                System.out.println("TETO_PAIR_FLIGHTS " + name + " " + airborne.size() + "/" + flights);
+                if (airborne.size() != flights) throw new AssertionError("Missing flight on " + name);
+            }
             System.out.println("TETO_PAIR_CHANGES " + name + " " + changes[0] + "/" + changes[1]);
             if (changes[0] != expected || changes[1] != expected) {
                 throw new AssertionError("Expected " + expected + " transitions per chunk for " + name);

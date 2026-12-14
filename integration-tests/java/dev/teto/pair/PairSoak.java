@@ -20,12 +20,13 @@ final class PairSoak {
     static final int WARMUP = Pair.SOAK ? 2400 : 20;
     static final int SAMPLES = Pair.SOAK ? 6000 : 100;
     private final long[] work = new long[SAMPLES];
+    private final PairFleet fleet = Pair.FLEET ? new PairFleet() : null;
     private final AtomicLong bytes = new AtomicLong();
     private long initialBytes;
     private int tick = -WARMUP;
     private long start;
 
-    boolean finished(MinecraftServer server, Pair pair, long tickStart) throws ReflectiveOperationException {
+    boolean finished(MinecraftServer server, Pair pair, long tickStart) throws Exception {
         var level = server.overworld();
         if (tick == -WARMUP) {
             for (Connection connection : server.getConnection().getConnections()) countBytes(connection);
@@ -36,6 +37,7 @@ final class PairSoak {
             start = tickStart;
         }
         if (tick == work.length) {
+            if (fleet != null) fleet.checkGround(level);
             double seconds = (tickStart - start) / 1e9;
             long sent = bytes.get() - initialBytes;
             if (sent == 0) throw new AssertionError("No outbound traffic recorded");
@@ -47,6 +49,7 @@ final class PairSoak {
             if (Pair.SOAK && ms(95) > 50) throw new AssertionError("p95 exceeded one tick");
             return true;
         }
+        if (fleet != null) fleet.tick(level, tick + WARMUP);
         var body = (ServerSubLevel) Sable.HELPER.getContaining(level, pair.plot());
         if (body.getTrackingPlayers().size() != 2) throw new AssertionError("Lost observer at " + tick);
         var state = ((tick & 1) == 0 ? Blocks.GOLD_BLOCK : Blocks.IRON_BLOCK).defaultBlockState();
