@@ -3,6 +3,7 @@ package dev.teto.restart;
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.AllItems;
 import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
+import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlockEntity;
@@ -30,10 +31,12 @@ public final class RestartProbe implements ModInitializer {
     private static final BlockPos SOURCE = new BlockPos(7, 300, 7);
     private static final BlockPos GOAL = SOURCE.below(3);
     private static final BlockPos SWIVEL = SOURCE.east(5);
+    private static final BlockPos MOVING = new BlockPos(2, 300, 2);
     private static final Path RECORD = Path.of("assembly.txt");
     private int ticks;
     private ServerSubLevel body;
     private BlockPos plot;
+    private BlockPos movingBase;
 
     @Override
     public void onInitialize() {
@@ -54,8 +57,10 @@ public final class RestartProbe implements ModInitializer {
                     case "disassemble" -> disassemble(level);
                     case "verify" -> {
                         checkCargo(level, GOAL);
-                        if (bearing(level).isAssembled() || !level.getBlockState(SWIVEL.above()).is(Blocks.OAK_PLANKS)) {
-                            throw new AssertionError("Swivel did not stay disassembled");
+                        for (var base : new BlockPos[]{SWIVEL, MOVING}) {
+                            if (bearing(level, base).isAssembled() || !level.getBlockState(base.above()).is(Blocks.OAK_PLANKS)) {
+                                throw new AssertionError("Swivel did not stay disassembled at " + base);
+                            }
                         }
                         if (!SubLevelContainer.getContainer(level).getAllSubLevels().isEmpty()) {
                             throw new AssertionError("Orphaned assembly after second restart");
@@ -91,26 +96,44 @@ public final class RestartProbe implements ModInitializer {
         level.setBlockAndUpdate(SWIVEL, SimBlocks.SWIVEL_BEARING.getDefaultState()
                 .setValue(BlockStateProperties.FACING, Direction.UP));
         level.setBlockAndUpdate(SWIVEL.above(), Blocks.OAK_PLANKS.defaultBlockState());
-        bearing(level).assembleNextTick = true;
+        bearing(level, SWIVEL).assembleNextTick = true;
+
+        level.setBlockAndUpdate(MOVING.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(MOVING, SimBlocks.SWIVEL_BEARING.getDefaultState()
+                .setValue(BlockStateProperties.FACING, Direction.UP));
+        var parent = SimAssemblyHelper.assembleFromSingleBlock(level, MOVING, MOVING, true, true);
+        if (parent == null) throw new AssertionError("Moving parent assembly failed");
+        movingBase = MOVING.offset(parent.offset());
+        level.setBlockAndUpdate(movingBase.above(), Blocks.OAK_PLANKS.defaultBlockState());
+        bearing(level, movingBase).assembleNextTick = true;
     }
 
     private void saveIdentity(ServerLevel level) throws Exception {
         checkCargo(level, plot);
         checkLanding();
-        Files.writeString(RECORD, body.getUniqueId() + "\n" + plot.asLong() + "\n" + checkSwivel(level));
+        var parent = Sable.HELPER.getContaining(level, movingBase);
+        Files.writeString(RECORD, String.join("\n", body.getUniqueId().toString(), Long.toString(plot.asLong()),
+                checkSwivel(level, SWIVEL, SWIVEL), parent.getUniqueId().toString(), Long.toString(movingBase.asLong()),
+                checkSwivel(level, movingBase, MOVING)));
     }
 
     private void disassemble(ServerLevel level) throws Exception {
         var record = Files.readAllLines(RECORD);
         var container = SubLevelContainer.getContainer(level);
         body = (ServerSubLevel) container.getSubLevel(UUID.fromString(record.getFirst()));
-        if (body == null || container.getAllSubLevels().size() != 2) {
+        if (body == null || container.getAllSubLevels().size() != 4) {
             throw new AssertionError("Missing or duplicated sub-level " + record.getFirst());
         }
-        if (!checkSwivel(level).equals(record.getLast())) {
+        movingBase = BlockPos.of(Long.parseLong(record.get(4)));
+        var parent = Sable.HELPER.getContaining(level, movingBase);
+        if (parent == null || !parent.getUniqueId().toString().equals(record.get(3))
+                || !checkSwivel(level, SWIVEL, SWIVEL).equals(record.get(2))
+                || !checkSwivel(level, movingBase, MOVING).equals(record.getLast())) {
             throw new AssertionError("Swivel plate or body identity changed");
         }
-        bearing(level).disassemble();
+        bearing(level, SWIVEL).disassemble();
+        bearing(level, movingBase).disassemble();
+        SimAssemblyHelper.disassembleSubLevel(level, parent, movingBase, MOVING, Rotation.NONE, false);
         plot = BlockPos.of(Long.parseLong(record.get(1)));
         checkCargo(level, plot);
         checkLanding();
@@ -121,12 +144,12 @@ public final class RestartProbe implements ModInitializer {
         }
     }
 
-    private static SwivelBearingBlockEntity bearing(ServerLevel level) {
-        return (SwivelBearingBlockEntity) level.getBlockEntity(SWIVEL);
+    private static SwivelBearingBlockEntity bearing(ServerLevel level, BlockPos base) {
+        return (SwivelBearingBlockEntity) level.getBlockEntity(base);
     }
 
-    private static String checkSwivel(ServerLevel level) {
-        var bearing = bearing(level);
+    private static String checkSwivel(ServerLevel level, BlockPos base, BlockPos expected) {
+        var bearing = bearing(level, base);
         var pos = bearing.getPlatePos();
         if (!bearing.isAssembled() || pos == null || bearing.getSubLevelID() == null
                 || !(level.getBlockEntity(pos) instanceof SwivelBearingPlateBlockEntity plate)
@@ -136,7 +159,7 @@ public final class RestartProbe implements ModInitializer {
         }
         var attached = SubLevelContainer.getContainer(level).getSubLevel(bearing.getSubLevelID());
         var center = attached.logicalPose().transformPosition(Vec3.atCenterOf(pos));
-        if (!BlockPos.containing(center).equals(SWIVEL)) {
+        if (!BlockPos.containing(center).equals(expected)) {
             throw new AssertionError("Swivel dropped its plate: " + center);
         }
         return attached.getUniqueId() + ":" + pos.asLong();
