@@ -2,8 +2,6 @@ name: Cumcraft build
 
 on:
   push:
-    branches:
-      - cumcraft/26.3
     tags:
       - cumcraft-26.3-*
 
@@ -12,6 +10,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event.created
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +29,6 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/cumcraft-26.3-')
     needs: build
     runs-on: ubuntu-latest
     permissions:
