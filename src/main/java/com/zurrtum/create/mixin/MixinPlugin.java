@@ -1,6 +1,7 @@
 package com.zurrtum.create.mixin;
 
 import com.zurrtum.create.Create;
+import net.fabricmc.api.EnvType;
 import net.fabricmc.loader.api.FabricLoader;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 
@@ -18,6 +19,10 @@ public class MixinPlugin implements IMixinConfigPlugin {
         //        if (FabricLoader.getInstance().isModLoaded("architectury")) {
         //            mixins.add("ArchitecturyMixin");
         //        }
+        if (loader.getEnvironmentType() == EnvType.SERVER && loader.getModContainer("roughlyenoughitems")
+            .filter(mod -> mod.getMetadata().getVersion().getFriendlyString().equals("26.3.824")).isPresent()) {
+            mixins.add("ReiBrewingDisplayMixin");
+        }
         if (loader.isModLoaded("fabric-registry-sync-v0")) {
             mixins.add("RegistriesMixin");
         }
