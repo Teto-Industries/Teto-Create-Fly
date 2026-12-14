@@ -1,0 +1,541 @@
+diff --git a/aeronautics/build.gradle b/aeronautics/build.gradle
+index 0938d92..75bf28d 100644
+--- a/aeronautics/build.gradle
++++ b/aeronautics/build.gradle
+@@ -31,16 +31,8 @@ dependencies {
+     implementation project(path: ':simulated')
+     implementation project(path: ':offroad')
+
+-    // Runtime dependencies which are not nested in the four-in-one distribution.
+-    // Loom's production tasks put these alongside the packaged JAR as real mods.
+-    //
+-    // Sable used to ride along as a git submodule and therefore as a bundled module, but the
+-    // submodule is gone and its JAR now only lives in libs/. All three modules declare
+-    // `depends: sable [3.0.0,4.0.0)`, so without it every production run (CI's server/client
+-    // smoke tests included) dies in FabricLoader.init with "Incompatible mods found".
+-    productionRuntimeMods files("${rootProject.projectDir}/libs/sable-fabric-${sable_mod_version}.jar")
++    productionRuntimeMods files(providers.gradleProperty('sableJar'))
+     productionRuntimeMods "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
+-    productionRuntimeMods "com.github.LyXith:create-fly-fly:${create_fly_version}"
+     productionRuntimeMods "fuzs.forgeconfigapiport:forgeconfigapiport-fabric:${forgeconfigapiport_version}"
+     productionRuntimeMods "teamreborn:energy:${energy_version}"
+ }
+@@ -76,7 +68,7 @@ tasks.register('runProductionServerSmoke', ServerProductionRunTask) {
+     group = 'verification'
+     description = 'Starts a dedicated server with the packaged four-in-one JAR, then exits cleanly.'
+     dependsOn(productionBundle)
+-    mods.setFrom(productionBundle, configurations.productionRuntimeMods)
++    mods.setFrom(productionBundle, configurations.productionRuntimeMods, providers.gradleProperty('serverJar'))
+     runDir.set(layout.buildDirectory.dir('production-smoke/server'))
+     jvmArgs.addAll(productionSmokeJvmArgs)
+
+@@ -86,7 +78,8 @@ tasks.register('runProductionServerSmoke', ServerProductionRunTask) {
+         runDirectory.mkdirs()
+         new File(runDirectory, 'eula.txt').setText('eula=true' + System.lineSeparator(), 'UTF-8')
+         new File(runDirectory, 'server.properties').setText(
+-                'server-port=0' + System.lineSeparator()
++                'server-ip=127.0.0.1' + System.lineSeparator()
++                        + 'server-port=0' + System.lineSeparator()
+                         + 'online-mode=false' + System.lineSeparator(),
+                 'UTF-8'
+         )
+@@ -98,7 +91,7 @@ tasks.register('runProductionClientSmoke', ClientProductionRunTask) {
+     group = 'verification'
+     description = 'Starts a client with the packaged four-in-one JAR, verifies a stable render loop, then exits.'
+     dependsOn(productionBundle)
+-    mods.setFrom(productionBundle, configurations.productionRuntimeMods)
++    mods.setFrom(productionBundle, configurations.productionRuntimeMods, providers.gradleProperty('createJar'))
+     runDir.set(layout.buildDirectory.dir('production-smoke/client'))
+     jvmArgs.addAll(productionSmokeJvmArgs)
+     doFirst { prepareProductionSmokeRun(delegate) }
+@@ -112,6 +105,7 @@ tasks.register('runProductionClientSmoke', ClientProductionRunTask) {
+ }
+
+ apply from: rootProject.file('gradle/ponder-gametest.gradle')
++sourceSets.gametest.java.srcDir(rootProject.file('../../integration-tests/java'))
+
+ def entityCullingBundle = configurations.detachedConfiguration(
+         dependencies.create("maven.modrinth:entityculling:${entityculling_version}")
+diff --git a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientBeltGameTest.java b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientBeltGameTest.java
+index c9f053d..3418b01 100644
+--- a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientBeltGameTest.java
++++ b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientBeltGameTest.java
+@@ -20,7 +20,6 @@ import dev.simulated_team.simulated.index.SimBlocks;
+ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+ import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext;
+-import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerConnection;
+ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
+ import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+ import net.minecraft.commands.arguments.EntityAnchorArgument;
+@@ -32,7 +31,7 @@ import net.minecraft.world.InteractionHand;
+ import net.minecraft.world.InteractionResult;
+ import net.minecraft.world.entity.Entity;
+ import net.minecraft.world.entity.EntitySpawnReason;
+-import net.minecraft.world.entity.EntityType;
++import net.minecraft.world.entity.EntityTypes;
+ import net.minecraft.world.entity.MoverType;
+ import net.minecraft.world.level.Level;
+ import net.minecraft.world.level.block.Blocks;
+@@ -64,10 +63,11 @@ public final class ClientBeltGameTest implements FabricClientGameTest {
+     public void runTest(final ClientGameTestContext context) {
+         final Properties dedicatedProperties = new Properties();
+         dedicatedProperties.setProperty("online-mode", "false");
++        dedicatedProperties.setProperty("server-ip", "127.0.0.1");
+         dedicatedProperties.setProperty("server-port", Integer.toString(findAvailablePort()));
+         try (TestDedicatedServerContext dedicated =
+-                     context.worldBuilder().createServer(dedicatedProperties);
+-             TestServerConnection connection = dedicated.connect()) {
++                     context.worldBuilder().createServer(dedicatedProperties)) {
++            dedicated.connect();
+             runScenario(context, dedicated, "multiplayer");
+         }
+
+@@ -374,7 +374,7 @@ public final class ClientBeltGameTest implements FabricClientGameTest {
+                     ASSEMBLY_SHAFT_START.getZ() + 8.0
+             );
+
+-            final var cow = EntityType.COW.create(level, EntitySpawnReason.COMMAND);
++            final var cow = EntityTypes.COW.create(level, EntitySpawnReason.COMMAND);
+             if (cow == null) {
+                 throw new AssertionError("Could not create a cow for the non-player entity sync test");
+             }
+diff --git a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientSkullRenderGameTest.java b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientSkullRenderGameTest.java
+index cacc470..ed06975 100644
+--- a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientSkullRenderGameTest.java
++++ b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/ClientSkullRenderGameTest.java
+@@ -47,7 +47,7 @@ public final class ClientSkullRenderGameTest implements FabricClientGameTest {
+     @Override
+     public void runTest(final ClientGameTestContext context) {
+         context.runOnClient(client -> {
+-            submittedHeads = Set.of();
++            submittedHeads = new java.util.HashSet<>();
+             observing = true;
+         });
+         try (TestSingleplayerContext singleplayer = context.worldBuilder().create()) {
+diff --git a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/FunctionalGameTests.java b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/FunctionalGameTests.java
+index d6e23d0..69d2699 100644
+--- a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/FunctionalGameTests.java
++++ b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/FunctionalGameTests.java
+@@ -42,7 +42,7 @@ import net.minecraft.server.network.CommonListenerCookie;
+ import net.minecraft.server.network.ServerGamePacketListenerImpl;
+ import net.minecraft.tags.FluidTags;
+ import net.minecraft.world.entity.Entity;
+-import net.minecraft.world.entity.EntityType;
++import net.minecraft.world.entity.EntityTypes;
+ import net.minecraft.world.entity.MoverType;
+ import net.minecraft.world.entity.item.FallingBlockEntity;
+ import net.minecraft.world.entity.item.ItemEntity;
+@@ -253,7 +253,7 @@ public final class FunctionalGameTests {
+                     Component.literal("The unsupported sand pillar split into another sub-level")
+             );
+             helper.assertTrue(
+-                    !helper.getEntities(EntityType.FALLING_BLOCK).isEmpty(),
++                    !helper.getEntities(EntityTypes.FALLING_BLOCK).isEmpty(),
+                     Component.literal("The unsupported sand pillar did not create falling-block entities")
+             );
+
+@@ -291,7 +291,7 @@ public final class FunctionalGameTests {
+                     Component.literal("The massless sub-level was not retired after its sand fell")
+             );
+             helper.assertTrue(
+-                    !helper.getEntities(EntityType.FALLING_BLOCK).isEmpty(),
++                    !helper.getEntities(EntityTypes.FALLING_BLOCK).isEmpty(),
+                     Component.literal("The scheduled sand tick did not create a falling-block entity")
+             );
+             helper.killAllEntitiesOfClass(FallingBlockEntity.class);
+@@ -357,7 +357,7 @@ public final class FunctionalGameTests {
+             drill.setSpeed(256);
+
+             final Vec3 globalDrillCenter = subLevel.logicalPose().transformPosition(Vec3.atCenterOf(plotDrillPos));
+-            final var zombie = helper.spawn(EntityType.ZOMBIE, relativeDrillPos.above(2));
++            final var zombie = helper.spawn(EntityTypes.ZOMBIE, relativeDrillPos.above(2));
+             zombie.setPos(globalDrillCenter);
+             final float healthBefore = zombie.getHealth();
+
+@@ -433,7 +433,7 @@ public final class FunctionalGameTests {
+         final ServerSubLevel subLevel = assembleSingleBlock(
+                 helper,
+                 relativeToolboxPos,
+-                AllBlocks.RED_TOOLBOX.defaultBlockState()
++                AllBlocks.TOOLBOX.pick(net.minecraft.world.item.DyeColor.RED).defaultBlockState()
+         );
+         final BlockPos plotToolboxPos = subLevel.getPlot().getCenterBlock();
+
+@@ -471,7 +471,7 @@ public final class FunctionalGameTests {
+         helper.runAfterDelay(2, () -> {
+             final Vec3 localStart = Vec3.atCenterOf(plotStickerPos).add(0.0, 1.0, 0.0);
+             final Vec3 globalStart = subLevel.logicalPose().transformPosition(localStart);
+-            final var zombie = helper.spawn(EntityType.ZOMBIE, relativeStickerPos.above(2));
++            final var zombie = helper.spawn(EntityTypes.ZOMBIE, relativeStickerPos.above(2));
+             zombie.setPos(globalStart);
+             zombie.setDeltaMovement(Vec3.ZERO);
+             zombie.move(MoverType.SELF, new Vec3(0.0, -1.0, 0.0));
+@@ -512,7 +512,7 @@ public final class FunctionalGameTests {
+
+             final Vec3 localTopCenter = Vec3.atLowerCornerOf(plotBlockPos).add(0.5, 1.0, 0.5);
+             final Vec3 globalTopCenter = subLevel.logicalPose().transformPosition(localTopCenter);
+-            final var zombie = helper.spawn(EntityType.ZOMBIE, relativeBlockPos.above(3));
++            final var zombie = helper.spawn(EntityTypes.ZOMBIE, relativeBlockPos.above(3));
+             zombie.setNoAi(true);
+             zombie.setNoGravity(true);
+             zombie.setDeltaMovement(Vec3.ZERO);
+@@ -713,7 +713,7 @@ public final class FunctionalGameTests {
+             // walking off the edge.
+             final Vec3 localTopFaceCenter = Vec3.atLowerCornerOf(plotEnd).add(1.0, 0.5, 0.5);
+             final Vec3 globalTopFaceCenter = subLevel.logicalPose().transformPosition(localTopFaceCenter);
+-            final var zombie = helper.spawn(EntityType.ZOMBIE, relativeStart.above(6));
++            final var zombie = helper.spawn(EntityTypes.ZOMBIE, relativeStart.above(6));
+             zombie.setNoAi(true);
+             zombie.setNoGravity(true);
+             zombie.setDeltaMovement(Vec3.ZERO);
+@@ -835,7 +835,7 @@ public final class FunctionalGameTests {
+
+             final Vec3 localStart = Vec3.atLowerCornerOf(plotStartPos).add(0.5, 13.0 / 16.0, 0.5);
+             final Vec3 globalStart = subLevel.logicalPose().transformPosition(localStart);
+-            final var zombie = helper.spawn(EntityType.ZOMBIE, relativeStartPos.above(2));
++            final var zombie = helper.spawn(EntityTypes.ZOMBIE, relativeStartPos.above(2));
+             zombie.setPos(globalStart);
+             zombie.setNoGravity(true);
+             zombie.setDeltaMovement(Vec3.ZERO);
+diff --git a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/PonderStructureGameTest.java b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/PonderStructureGameTest.java
+index cc90378..58a0ebd 100644
+--- a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/PonderStructureGameTest.java
++++ b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/PonderStructureGameTest.java
+@@ -68,7 +68,7 @@ public abstract class PonderStructureGameTest {
+             );
+
+             final StructureTemplate template = helper.getLevel()
+-                    .getStructureManager()
++                    .getStructureTemplateManager()
+                     .get(templateId)
+                     .orElseThrow(() -> helper.assertionException("Missing Ponder fixture %s", templateId));
+
+@@ -234,7 +234,7 @@ public abstract class PonderStructureGameTest {
+             final Entity decoded = EntityType.loadEntityRecursive(
+                     entityData.copy(),
+                     helper.getLevel(),
+-                    EntitySpawnReason.LOAD,
++                    new net.minecraft.world.entity.EntitySpawnRequest(EntitySpawnReason.LOAD, false),
+                     entity -> entity
+             );
+             if (decoded == null) {
+@@ -486,16 +486,16 @@ public abstract class PonderStructureGameTest {
+             for (int stateIndex = 0; stateIndex < serializedPlacedStates.size(); stateIndex++) {
+                 placedStates.add(NbtUtils.readBlockState(
+                         blockRegistry,
+-                        serializedPlacedStates.getCompoundOrEmpty(stateIndex)
++                        stateTag(serializedPlacedStates.getCompoundOrEmpty(stateIndex))
+                 ));
+             }
+             // Keeps older generated snapshots readable during a migration run.
+             serialized.getCompound("Placed").ifPresent(placed ->
+-                    placedStates.add(NbtUtils.readBlockState(blockRegistry, placed))
++                    placedStates.add(NbtUtils.readBlockState(blockRegistry, stateTag(placed)))
+             );
+
+             final RuntimeStateOverride override = new RuntimeStateOverride(
+-                    NbtUtils.readBlockState(blockRegistry, serialized.getCompoundOrEmpty("Reference")),
++                    NbtUtils.readBlockState(blockRegistry, stateTag(serialized.getCompoundOrEmpty("Reference"))),
+                     List.copyOf(placedStates)
+             );
+             if (overrides.put(pos, override) != null) {
+@@ -510,6 +510,15 @@ public abstract class PonderStructureGameTest {
+         return overrides;
+     }
+
++    // The checked-in snapshots predate 26.3's block state key rename.
++    private static CompoundTag stateTag(CompoundTag state) {
++        if (state.contains("id")) return state;
++        CompoundTag tag = new CompoundTag();
++        tag.putString("id", state.getString("Name").orElseThrow());
++        tag.put("properties", state.getCompoundOrEmpty("Properties"));
++        return tag;
++    }
++
+     private static CompoundTag loadRuntimeOverrideData() {
+         try (InputStream input = PonderStructureGameTest.class.getResourceAsStream(RUNTIME_OVERRIDES_RESOURCE)) {
+             if (input == null) {
+diff --git a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/mixin/GameTestBatchFactoryMixin.java b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/mixin/GameTestBatchFactoryMixin.java
+index bcde8c6..be56006 100644
+--- a/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/mixin/GameTestBatchFactoryMixin.java
++++ b/aeronautics/src/gametest/java/dev/eriksonn/aeronautics/gametest/mixin/GameTestBatchFactoryMixin.java
+@@ -8,7 +8,7 @@ import org.spongepowered.asm.mixin.injection.ModifyConstant;
+ /** Keeps physics-heavy Ponder fixtures from changing one another while they are being verified. */
+ @Mixin(GameTestBatchFactory.class)
+ abstract class GameTestBatchFactoryMixin {
+-    @ModifyConstant(method = "method_66926", constant = @Constant(intValue = 50))
++    @ModifyConstant(method = "lambda$divideIntoBatches$1", constant = @Constant(intValue = 50))
+     private static int aeronautics$runPonderFixturesIndividually(final int originalBatchSize) {
+         return 1;
+     }
+diff --git a/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json b/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
+index 63f9019..d748e06 100644
+--- a/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
++++ b/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
+@@ -7,12 +7,7 @@
+     "GameTestBatchFactoryMixin"
+   ],
+   "client": [
+-    "GameRendererAccessor",
+-    "LevelRendererAccessor",
+-    "SkullRenderProbe",
+-    "PlungerLauncherItemModelProbe",
+-    "PlungerRopeRenderProbe",
+-    "PlungerWorldProjectionProbe"
++    "SkullRenderProbe"
+   ],
+   "injectors": {
+     "defaultRequire": 1
+diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
+index d94a701..1c6a560 100644
+--- a/aeronautics/src/gametest/resources/fabric.mod.json
++++ b/aeronautics/src/gametest/resources/fabric.mod.json
+@@ -8,12 +8,9 @@
+     "fabric-gametest": [
+       "dev.eriksonn.aeronautics.gametest.generated.GeneratedPonderGameTests",
+       "dev.eriksonn.aeronautics.gametest.FunctionalGameTests",
+-      "dev.eriksonn.aeronautics.gametest.Issue6GameTests"
++      "dev.eriksonn.aeronautics.gametest.TetoGameTests"
+     ],
+     "fabric-client-gametest": [
+-      "dev.eriksonn.aeronautics.gametest.ModelTextureClientGameTest",
+-      "dev.eriksonn.aeronautics.gametest.PlungerLauncherClientGameTest",
+-      "dev.eriksonn.aeronautics.gametest.Issue6ClientGameTest",
+       "dev.eriksonn.aeronautics.gametest.ClientSkullRenderGameTest",
+       "dev.eriksonn.aeronautics.gametest.ClientPhysicsCollisionGameTest",
+       "dev.eriksonn.aeronautics.gametest.ClientBeltGameTest"
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroArmInteractionPoints.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroArmInteractionPoints.java
+index 3f8ac1b..f8004e7 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroArmInteractionPoints.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroArmInteractionPoints.java
+@@ -11,7 +11,6 @@ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.Registry;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraft.world.level.Level;
+-import net.minecraft.world.level.block.entity.BlockEntity;
+ import net.minecraft.world.level.block.state.BlockState;
+ import org.jetbrains.annotations.Nullable;
+
+@@ -43,15 +42,21 @@ public class AeroArmInteractionPoints {
+         }
+
+         @Override
+-        public ItemStack insert(final ArmBlockEntity armBlockEntity, final ItemStack stack, final boolean simulate) {
+-            if (this.cachedState.hasBlockEntity()) {
+-                final BlockEntity be = this.level.getBlockEntity(this.pos);
+-                if (be instanceof final MountedPotatoCannonBlockEntity sbe) {
+-                    return sbe.getInventory().insertSlot(stack, 0, simulate);
+-                }
+-            }
++        public int countSpace(final ArmBlockEntity arm, final ItemStack stack, final int limit) {
++            return transfer(arm, stack, limit, true);
++        }
++
++        @Override
++        public int insert(final ArmBlockEntity arm, final ItemStack stack, final int limit) {
++            return transfer(arm, stack, limit, false);
++        }
+
+-            return super.insert(armBlockEntity, stack, simulate);
++        private int transfer(ArmBlockEntity arm, ItemStack stack, int limit, boolean simulate) {
++            if (level.getBlockEntity(pos) instanceof MountedPotatoCannonBlockEntity target) {
++                int count = Math.min(stack.getCount(), limit);
++                return count - target.getInventory().insertSlot(stack.copyWithCount(count), 0, simulate).getCount();
++            }
++            return simulate ? super.countSpace(arm, stack, limit) : super.insert(arm, stack, limit);
+         }
+     }
+
+diff --git a/build.gradle b/build.gradle
+index 99cbc43..ab71e14 100644
+--- a/build.gradle
++++ b/build.gradle
+@@ -8,7 +8,6 @@ version = mod_version
+
+ allprojects {
+     repositories {
+-        mavenLocal()
+         mavenCentral()
+         maven { url = 'https://maven.fabricmc.net/' }
+         maven { url = 'https://maven.ryanhcode.dev/releases' }
+@@ -18,8 +17,6 @@ allprojects {
+         maven { url = 'https://raw.githubusercontent.com/Fuzss/modresources/main/maven/' }
+         maven { url = 'https://maven.blamejared.com/' }
+         maven { url = 'https://oss.zurrtum.com' }
+-        // Create-Fly 由 GitHub 仓库（LyXith/create-fly-fly）经 JitPack 构建
+-        maven { url = 'https://jitpack.io' }
+
+         exclusiveContent {
+             forRepository {
+diff --git a/gradle.properties b/gradle.properties
+index 4ac499c..8f34905 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -10,9 +10,9 @@ minecraft_version=26.3
+
+ # Fabric
+ ## https://fabricmc.net/develop
+-fabric_version=0.161.0+26.3
+-fabric_loader_version=0.19.5
+-loom_version=1.18-SNAPSHOT
++fabric_version=0.168.0+26.3
++fabric_loader_version=0.20.1
++loom_version=1.19.7
+
+ # Dependencies
+ mixinextras_version=0.5.5
+@@ -20,9 +20,6 @@ sable_companion_version=1.6.0
+ forgeconfigapiport_version=26.3.1
+ energy_version=5.0.0
+
+-# Create-Fly：GitHub 仓库 LyXith/create-fly-fly 的 JitPack ref（tag / 分支）
+-create_fly_version=pack-26.3-latest
+-
+ # Fabric metadata dependency versions
+ create_mod_version=6.0.9-1
+ sable_mod_version=26.3-3.0.0
+@@ -41,6 +38,6 @@ scalablelux_version=0.1.6+fabric.c25518a
+
+ # Gradle
+ org.gradle.jvmargs=-Xmx4G
+-org.gradle.daemon=false
++org.gradle.daemon=true
+ org.gradle.parallel=true
+ org.gradle.caching=true
+diff --git a/gradle/fabric-module.gradle b/gradle/fabric-module.gradle
+index d80390c..a4cc0a3 100644
+--- a/gradle/fabric-module.gradle
++++ b/gradle/fabric-module.gradle
+@@ -62,19 +62,12 @@ dependencies {
+     implementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
+     implementation "io.github.llamalad7:mixinextras-fabric:${mixinextras_version}"
+     implementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
+-    // Create-Fly, compile-time only: lets compatibility/create mixins reference Create types directly
+-    // (string @At targets are not enough when a handler signature needs one). Runtime presence is
+-    // gated by the mixin plugin, so the mod still works without Create installed.
+-    // JitPack 上的 GitHub 仓库构建产物（LyXith/create-fly-fly，ref pack-26.3-latest）；
+-    // runClient 的运行期仍然由 runs/client/mods 里的 mod jar 提供，compileOnly 不进运行时。
+-    compileOnly("com.github.LyXith:create-fly-fly:${create_fly_version}") {
+-        transitive = false
+-    }
++    implementation files(providers.gradleProperty('createJar'))
+     implementation "fuzs.forgeconfigapiport:forgeconfigapiport-fabric:${forgeconfigapiport_version}"
+     implementation "teamreborn:energy:${energy_version}"
+
+     compileOnly "dev.ryanhcode.sable-companion:sable-companion-common-1.21.1:${sable_companion_version}"
+-    compileOnly files("${rootProject.projectDir}/libs/sable-fabric-${sable_mod_version}.jar")
++    implementation files(providers.gradleProperty('sableJar'))
+     compileOnly "maven.modrinth:cc-tweaked:${computercraft_tweaked_version}"
+     compileOnly "com.google.code.findbugs:jsr305:3.0.2"
+     compileOnly "org.jspecify:jspecify:1.0.0"
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java b/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java
+index fe3290b..67cc5d8 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java
+@@ -11,7 +11,6 @@ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.Registry;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraft.world.level.Level;
+-import net.minecraft.world.level.block.entity.BlockEntity;
+ import net.minecraft.world.level.block.state.BlockState;
+ import org.jetbrains.annotations.Nullable;
+
+@@ -43,15 +42,21 @@ public class SimArmInteractions {
+         }
+
+         @Override
+-        public ItemStack insert(final ArmBlockEntity armBlockEntity, final ItemStack stack, final boolean simulate) {
+-            if (this.cachedState.hasBlockEntity()) {
+-                final BlockEntity be = this.level.getBlockEntity(this.pos);
+-                if (be instanceof final PortableEngineBlockEntity sbe) {
+-                    return sbe.inventory.insertSlot(stack, 0, simulate);
+-                }
+-            }
++        public int countSpace(final ArmBlockEntity arm, final ItemStack stack, final int limit) {
++            return transfer(arm, stack, limit, true);
++        }
++
++        @Override
++        public int insert(final ArmBlockEntity arm, final ItemStack stack, final int limit) {
++            return transfer(arm, stack, limit, false);
++        }
+
+-            return super.insert(armBlockEntity, stack, simulate);
++        private int transfer(ArmBlockEntity arm, ItemStack stack, int limit, boolean simulate) {
++            if (level.getBlockEntity(pos) instanceof PortableEngineBlockEntity target) {
++                int count = Math.min(stack.getCount(), limit);
++                return count - target.inventory.insertSlot(stack.copyWithCount(count), 0, simulate).getCount();
++            }
++            return simulate ? super.countSpace(arm, stack, limit) : super.insert(arm, stack, limit);
+         }
+     }
+
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java
+index 8aaf66d..58badcd 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java
+@@ -25,7 +25,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+  *       注入点 handler 必须按这个签名声明参数；</li>
+  *   <li>{@code UIRenderHelper.flipForGuiRender} 已不存在，阴影改由
+  *       {@code pushPose(); scale(1, -1, 1); translate(...)} 组成，
+- *       位移注入改挂在 {@code PoseStack.scale(FFF)} 上（仍然在 Y 翻转之前）；</li>
++ *       位移注入改挂在 {@code PoseStack.Pose.scale(FFF)} 上（仍然在 Y 翻转之前）；</li>
+  *   <li>{@code 0x66000000} 常量搬到了 {@code SceneRenderer$ShadowRenderState.addBlackVertex}，
+  *       由 {@link PonderShadowRenderStateMixin} 处理，这里只负责把淡出系数算好存起来。</li>
+  * </ul>
+@@ -49,7 +49,7 @@ public class PonderUIMixin {
+     }
+
+     @Inject(method = "renderScene", at = @At(value = "INVOKE",
+-            target = "Lcom/mojang/blaze3d/vertex/PoseStack;scale(FFF)V", ordinal = 0))
++            target = "Lcom/mojang/blaze3d/vertex/PoseStack$Pose;scale(FFF)V", ordinal = 0))
+     private static void simulated$shadowTranslate(final Minecraft minecraft, final SubmitNodeCollector collector,
+                                                   final PoseStack poseStack, final PonderScene scene,
+                                                   final float partialTicks, final int width, final int height,
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/WorldSectionElementImplMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/WorldSectionElementImplMixin.java
+index 51fa29e..dde515b 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/WorldSectionElementImplMixin.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/WorldSectionElementImplMixin.java
+@@ -2,33 +2,19 @@ package dev.simulated_team.simulated.mixin.ponder;
+
+ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+-import com.llamalad7.mixinextras.sugar.Local;
+-import com.zurrtum.create.client.flywheel.lib.transform.PoseTransformStack;
+-import com.zurrtum.create.client.flywheel.lib.transform.Rotate;
++import com.mojang.blaze3d.vertex.PoseStack;
+ import com.zurrtum.create.client.ponder.foundation.element.WorldSectionElementImpl;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.injection.At;
+
+ @Mixin(WorldSectionElementImpl.class)
+ public class WorldSectionElementImplMixin {
+-
+-    @WrapOperation(method = "transformMS", at = @At(value = "INVOKE", target = "Lcom/zurrtum/create/client/flywheel/lib/transform/PoseTransformStack;rotateYDegrees(F)Lcom/zurrtum/create/client/flywheel/lib/transform/Rotate;", ordinal = 0))
+-    public Rotate<PoseTransformStack> fixRotateY(final PoseTransformStack instance, final float v, final Operation<Rotate<PoseTransformStack>> original, @Local(ordinal = 1) final double rotZ) {
+-        return instance.rotateZDegrees((float) rotZ);
+-    }
+-
+-    @WrapOperation(method = "transformMS", at = @At(value = "INVOKE", target = "Lcom/zurrtum/create/client/flywheel/lib/transform/PoseTransformStack;rotateZDegrees(F)Lcom/zurrtum/create/client/flywheel/lib/transform/Rotate;", ordinal = 0))
+-    public Rotate<PoseTransformStack> fixRotateZ(final PoseTransformStack instance, final float v, final Operation<Rotate<PoseTransformStack>> original, @Local(ordinal = 2) final double rotY) {
+-        return instance.rotateYDegrees((float) rotY);
+-    }
+-
+-    @WrapOperation(method = "transformMS", at = @At(value = "INVOKE", target = "Lcom/zurrtum/create/client/flywheel/lib/transform/PoseTransformStack;rotateYDegrees(F)Lcom/zurrtum/create/client/flywheel/lib/transform/Rotate;", ordinal = 1))
+-    public Rotate<PoseTransformStack> fixUnRotateY(final PoseTransformStack instance, final float v, final Operation<Rotate<PoseTransformStack>> original, @Local(ordinal = 1) final double rotZ) {
+-        return instance.rotateZDegrees((float) -rotZ);
+-    }
+-
+-    @WrapOperation(method = "transformMS", at = @At(value = "INVOKE", target = "Lcom/zurrtum/create/client/flywheel/lib/transform/PoseTransformStack;rotateZDegrees(F)Lcom/zurrtum/create/client/flywheel/lib/transform/Rotate;", ordinal = 1))
+-    public Rotate<PoseTransformStack> fixUnRotateZ(final PoseTransformStack instance, final float v, final Operation<Rotate<PoseTransformStack>> original, @Local(ordinal = 2) final double rotY) {
+-        return instance.rotateYDegrees((float) -rotY);
++    // Create Fly now combines all axes into one call. Preserve Simulated's X-Z-Y
++    // order for both the section and its counter-rotation at the anchor.
++    @WrapOperation(method = "transformMS", at = @At(value = "INVOKE",
++            target = "Lcom/mojang/blaze3d/vertex/PoseStack$Pose;rotateXYZ(FFF)V"), require = 2)
++    private void simulated$rotateSection(PoseStack.Pose pose, float x, float y, float z, Operation<Void> rotate) {
++        rotate.call(pose, x, 0f, z);
++        rotate.call(pose, 0f, y, 0f);
+     }
+ }

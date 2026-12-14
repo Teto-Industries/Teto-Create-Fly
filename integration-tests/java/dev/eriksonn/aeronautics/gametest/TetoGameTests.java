@@ -1,0 +1,90 @@
+package dev.eriksonn.aeronautics.gametest;
+
+import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.AllItems;
+import com.zurrtum.create.content.contraptions.AssemblyException;
+import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
+import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import dev.simulated_team.simulated.util.SimAssemblyHelper;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.Vec3;
+
+public final class TetoGameTests {
+    private static final BlockState SHAFT = AllBlocks.SHAFT.defaultBlockState()
+            .setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+
+    @GameTest(maxTicks = 20, skyAccess = true)
+    public void gluedBarrelAndShaftSurviveRelocation(final GameTestHelper helper) throws AssemblyException {
+        final var level = helper.getLevel();
+        final BlockPos source = helper.absolutePos(new BlockPos(1, 2, 1));
+        level.setBlockAndUpdate(source, Blocks.BARREL.defaultBlockState());
+        level.setBlockAndUpdate(source.above(), SHAFT);
+        level.addFreshEntity(new SuperGlueEntity(level, SuperGlueEntity.span(source, source.above())));
+        final ItemStack cargo = new ItemStack(AllItems.ANDESITE_ALLOY, 17);
+        ((BarrelBlockEntity) level.getBlockEntity(source)).setItem(7, cargo.copy());
+
+        final var assembly = SimAssemblyHelper.assembleFromSingleBlock(level, source, source, true, true);
+        if (assembly == null || !(assembly.subLevel() instanceof ServerSubLevel subLevel)) {
+            throw helper.assertionException("Simulated did not assemble a server sub-level");
+        }
+        try {
+            final BlockPos plot = source.offset(assembly.offset());
+            assertCleared(helper, source);
+            assertCargo(helper, plot, cargo);
+
+            final var physics = SubLevelPhysicsSystem.get(level);
+            if (physics == null) {
+                throw helper.assertionException("Missing Sable physics system");
+            }
+            final var pose = subLevel.logicalPose();
+            pose.position().add(2, 0, 0);
+            physics.getPipeline().teleport(subLevel, pose.position(), pose.orientation());
+            subLevel.updateLastPose();
+            subLevel.updateBoundingBox();
+
+            final BlockPos goal = BlockPos.containing(pose.transformPosition(Vec3.atCenterOf(plot)));
+            if (!goal.equals(source.east(2))) {
+                throw helper.assertionException("Unexpected relocated barrel position: " + goal);
+            }
+            SimAssemblyHelper.disassembleSubLevel(level, subLevel, plot, goal, Rotation.NONE, false);
+            assertCleared(helper, plot);
+            assertCargo(helper, goal, cargo);
+        } finally {
+            subLevel.markRemoved();
+        }
+        helper.succeed();
+    }
+
+    private static void assertCleared(final GameTestHelper helper, final BlockPos pos) {
+        final var level = helper.getLevel();
+        if (!level.isEmptyBlock(pos) || !level.isEmptyBlock(pos.above()) || level.getBlockEntity(pos) != null) {
+            throw helper.assertionException("Assembly left blocks or inventory behind at " + pos);
+        }
+    }
+
+    private static void assertCargo(final GameTestHelper helper, final BlockPos pos, final ItemStack cargo) {
+        final var level = helper.getLevel();
+        if (!(level.getBlockEntity(pos) instanceof BarrelBlockEntity barrel)
+                || !ItemStack.matches(barrel.getItem(7), cargo)) {
+            throw helper.assertionException("Barrel or slot 7 cargo changed at " + pos);
+        }
+        if (level.getBlockState(pos.above()) != SHAFT
+                || !(level.getBlockEntity(pos.above()) instanceof KineticBlockEntity)) {
+            throw helper.assertionException("Expected an X-axis kinetic shaft above " + pos);
+        }
+        if (!SuperGlueEntity.isGlued(level, pos, Direction.UP, null)) {
+            throw helper.assertionException("Lost super glue above " + pos);
+        }
+    }
+}

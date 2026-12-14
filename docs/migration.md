@@ -1,0 +1,36 @@
+# Cumcraft → Create Fly + Sable suite
+
+**Prefer a new world.** Create Fly warns that loading old saves can lose data. This is a staging procedure, not a save converter or a compatibility guarantee.
+
+## Disposable instances
+
+From the Create-Fly checkout, use Python 3.9+ and a trusted, flat `$SUITE` directory of standalone Fabric release jars: Sable, Simulated, Aeronautics, Offroad and any unbundled dependencies. No sources, combined bundle, second Create or duplicates of manifest mods. Use matching Create builds on both sides; the server classifier lacks client classes even though its metadata says `*`.
+
+```sh
+stage=$(mktemp -d)
+base=build/libs/create-fly-26.3-6.0.9-3
+python3 scripts/cumcraft.py --side server --create "$base-server.jar" \
+  --suite "$SUITE" --output "$stage/server"
+python3 scripts/cumcraft.py --side client --profile low --create "$base.jar" \
+  --suite "$SUITE" --output "$stage/client"
+```
+
+- Default `--manifest ../cumcraft/mods.json`. Both pinned `create-fly-*` variants are skipped. Downloads must match size, SRI SHA-256, SHA-512 and SHA-1. Local jars are trusted; record their hashes and source revisions. Only top-level active Fabric IDs are checked for duplicates, not nested dependencies or version ranges.
+- Clients require `low`, `dh-opengl` or `voxy-opengl`; disabled entries retain `.jar.disabled`. Server defaults to all server entries like Nix with BlueMap enabled (both DH and Voxy bridges); `--profile` narrows this for isolated tests. No Nix hooks, managed configs, BlueMap extras, client defaults, resources or shaders are installed.
+- Each output must be new. Use it as the actual working/game directory with Fabric's default `mods/`, **not** production's `-Dfabric.modsFolder=.cumcraft-mods`. Supply the launcher separately; review the EULA yourself. No world is copied. First server start generates `cumcraft-staging`; whitelist test accounts via console and connect to `127.0.0.1:25575`. Isolate mod ports, credentials, databases and map paths too; loopback properties cover Minecraft only.
+
+## Compatibility gates
+
+Pin Minecraft **26.3**, Fabric Loader **0.20.1**, Java **25**. Cumcraft provides Fabric API **0.168.0+26.3** and Forge Config API Port **26.3.1**. The suite targets Create ≥6.0.9-1 and Sable 3.x; Simulated needs Team Reborn Energy ≥5.0.0 (normally nested). Check packaged metadata and Loader logs. Matching `create` IDs and versions do not prove mixin/API compatibility; Cumcraft currently pins different client/server revisions (3.2/3.1).
+
+**Server config change required:** Cumcraft's `config/vmp.properties` enables optimized entity tracking. This replaces the tick call that Sable intercepts in ChunkMap and prevents startup. Staging writes `use_optimized_entity_tracking=false` with VMP installed; carry that setting into the managed config and measure the performance impact. Leave other VMP settings unchanged. The staging world must be fresh after a failed first boot. Do not retry on a half-written save.
+
+**Voxy profile blocker:** Sable 3.0.0 declares Sodium <0.9.3-alpha.1 incompatible; `voxy-opengl` pins 0.9.2. Don't bypass Loader checks. Test `low` (0.9.4) first, then `dh-opengl` (0.9.3); verify rendering with and without shaders. Test dedicated join/rejoin, two observers, minecart rotation, train travel, assembly/disassembly, physics across chunk unload, save/stop/restart and recovery. Reject missing registries, mixin failures, desync, lost blocks or inventory. Rehearse production config and integration differences separately before rollout.
+
+## Existing world: clone only, then cut over
+
+1. Record launcher flags, exact mod/config hashes and deployment generation. Resolve the real save from server working directory, `level-name` and any launcher overrides. Inventory dimensions, players, train networks, contraptions and known coordinates. Park trains and disassemble moving builds where feasible under the **old** stack.
+2. Close access, disable automatic restarts, issue `save-all flush`, then `stop`; wait for process exit. Take an immutable, checksummed snapshot of the **entire** save (including all dimensions, datapacks, player and mod data), server state/config, external mod stores and old binaries. Verify a separate restore boots with the old stack; never boot the snapshot itself.
+3. After fresh-world tests pass, generate another unused server instance. Before first launch restore a writable **independent copy** of the snapshot save at `server/cumcraft-staging/` with `level.dat` directly inside. No hard links, links back to production, shared databases or merging with a generated save. Restore isolated copies of required config/state. Keep the same authentication and UUID mapping.
+4. Repeat the gates above on the clone. Compare inventories, dimensions, machines, storage, schedules and train graphs against baseline before and after restart. Stop on discrepancies or missing-data prompts; never force-load. If production resumed during rehearsal, freeze again and repeat from a fresh snapshot.
+5. Promote only a validated independent instance with matching deployment mods/config and intended save path. Keep ingress closed through smoke checks. Retain the stopped original and snapshot. **Rollback:** close access, stop the candidate, quarantine its entire state, switch back to the untouched old instance or restore the complete matching snapshot and old deployment into empty paths. Verify hashes, UUIDs, builds and logs before reopening. Never downgrade an upgraded save or just remove the suite. Post-cutover progress will be lost on rollback.

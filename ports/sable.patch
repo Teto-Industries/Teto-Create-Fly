@@ -1,0 +1,111 @@
+diff --git a/build.gradle b/build.gradle
+index bd83ab1..a83e436 100644
+--- a/build.gradle
++++ b/build.gradle
+@@ -1,6 +1,6 @@
+ plugins {
+     id 'java-library'
+-    id 'net.fabricmc.fabric-loom' version '1.18-SNAPSHOT'
++    id 'net.fabricmc.fabric-loom' version '1.19.7'
+ }
+
+ repositories {
+@@ -9,8 +9,6 @@ repositories {
+     maven { url = 'https://maven.fabricmc.net/' }
+     maven { url = 'https://maven.ryanhcode.dev/releases' }
+     maven { url = 'https://maven.ryanhcode.dev/snapshots' }
+-    // Create-Fly 由 GitHub 仓库（LyXith/create-fly-fly）经 JitPack 构建，不再依赖仓库根目录的本地 jar
+-    maven { url = 'https://jitpack.io' }
+     maven { url = 'https://raw.githubusercontent.com/Fuzss/modresources/main/maven/' }
+     maven {
+         name = 'Modrinth'
+@@ -118,14 +116,7 @@ dependencies {
+     compileOnly("maven.modrinth:scalablelux:${scalablelux_version}") {
+         transitive = false
+     }
+-    // Create-Fly, compile-time only: lets compatibility/create mixins reference Create types directly
+-    // (string @At targets are not enough when a handler signature needs one). Runtime presence is
+-    // gated by AbstractSableMixinPlugin, so sable still works without Create installed.
+-    // JitPack 上的 GitHub 仓库构建产物（LyXith/create-fly-fly，ref pack-26.3-latest）；
+-    // runClient 的运行期仍然由 runs/client/mods 里的 mod jar 提供，compileOnly 不进运行时。
+-    compileOnly("com.github.LyXith:create-fly-fly:${create_fly_version}") {
+-        transitive = false
+-    }
++    compileOnly files(providers.gradleProperty('createJar'))
+     if (project.findProperty('scalablelux_runtime') == 'true') {
+         modLocalRuntime("maven.modrinth:scalablelux:${scalablelux_version}") {
+             transitive = false
+@@ -173,7 +164,6 @@ tasks.withType(JavaCompile).configureEach {
+ }
+
+ jar {
+-    from(rootProject.file('LICENSE.md')) { rename { 'LICENSE-aeronautics.md' } }
+     from(project.file('LICENSE.md')) { rename { 'LICENSE-sable.md' } }
+     from({ configurations.sableCompanionRuntimeCompat.collect { zipTree(it) } }) {
+         exclude 'META-INF/MANIFEST.MF'
+diff --git a/gradle.properties b/gradle.properties
+index 8e462d7..c590f11 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -9,12 +9,10 @@ description=Interactive moving block structures with physics, ported for Fabric
+ issues=https://github.com/ryanhcode/sable/issues
+ minecraft_version=26.3
+ java_version=25
+-fabric_loader_version=0.19.5
+-fabric_version=0.161.0+26.3
++fabric_loader_version=0.20.1
++fabric_version=0.168.0+26.3
+ sodium_version=mc26.3-0.9.3-alpha.1-fabric
+ sodium_mod_version=0.9.3-alpha.1
+ scalablelux_version=0.3.0-alpha.0.6+26.3
+ forgeconfigapiport_version=26.3.1
+ sable_companion_version=1.6.0
+-# Create-Fly：GitHub 仓库 LyXith/create-fly-fly 的 JitPack ref（tag / 分支）
+-create_fly_version=pack-26.3-latest
+\ No newline at end of file
+diff --git a/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java b/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java
+index a734d81..b2996e3 100644
+--- a/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java
++++ b/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java
+@@ -38,6 +38,7 @@ import net.minecraft.world.level.Level;
+ import net.minecraft.world.level.block.BellBlock;
+ import net.minecraft.world.level.block.Block;
+ import net.minecraft.world.level.block.Blocks;
++import net.minecraft.world.level.block.FallingBlock;
+ import net.minecraft.world.level.block.Rotation;
+ import net.minecraft.world.level.block.entity.BlockEntity;
+ import net.minecraft.world.level.block.state.BlockState;
+@@ -368,6 +369,7 @@ public class SubLevelAssemblyHelper {
+         }
+
+         final SubLevel subLevel = Sable.HELPER.getContaining(level, transform.apply(firstBlock));
++        final boolean assemblingFromWorld = subLevel != null && Sable.HELPER.getContaining(level, firstBlock) == null;
+         if (subLevel != null) {
+             final LevelPlot plot = subLevel.getPlot();
+
+@@ -478,12 +480,24 @@ public class SubLevelAssemblyHelper {
+                 final LevelChunk chunk = accelerator.getChunk(SectionPos.blockToSectionCoord(block.getX()),
+                         SectionPos.blockToSectionCoord(block.getZ()));
+
++                // Sand schedules a support check on placement. Replaying that world check in
++                // a fresh plot would drop supported sand or uproot an assembled cane base.
++                // Keep pending falls for independently unsupported sand and all later plot ticks.
++                final BlockPos target = transform.apply(block);
++                final TickContainerAccess<Block> blockTicks = chunk.getBlockTicks();
++                if (assemblingFromWorld && chunk.getBlockState(block).is(Blocks.SAND)
++                        && (!FallingBlock.isFree(chunk.getBlockState(block.below()))
++                            || resultingLevel.getBlockState(target.above()).is(Blocks.SUGAR_CANE))
++                        && blockTicks instanceof final LevelChunkTicks<?> ticks) {
++                    ticks.removeIf(tick -> tick.type() == Blocks.SAND && tick.pos().equals(block));
++                }
++
+                 // Pending block/fluid ticks live in the source chunk and are NOT moved with the
+                 // block itself. Without re-targeting them they fire on the air left behind, so the
+                 // relocated block keeps its pending tick forever - Create's large water wheel
+                 // schedules a 1-tick removal of its placeholder blocks and would leave them behind
+                 // as invisible, collidable ghosts whenever a split relocates them mid-schedule.
+-                movePendingTicks(chunk, level, resultingLevel, block, transform.apply(block));
++                movePendingTicks(chunk, level, resultingLevel, block, target);
+
+                 level.updatePOIOnBlockStateChange(block, chunk.getBlockState(block), airState);
+                 chunk.setBlockState(block, airState, Block.UPDATE_MOVE_BY_PISTON);

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+prepare() {
+    local name=$1 repo=$2 rev=$3 dir=.suite/$1 patch=$PWD/ports/$1.patch
+    if [[ ! -d $dir/.git ]]; then
+        git init -q "$dir"
+        git -C "$dir" fetch --depth=1 "https://github.com/LyXith/$repo.git" "$rev"
+        git -C "$dir" checkout --detach FETCH_HEAD
+    fi
+    if [[ $(git -C "$dir" rev-parse HEAD) != "$rev" ]]; then
+        echo "Expected $dir at $rev. Move old checkout aside first." >&2
+        exit 1
+    fi
+    if git -C "$dir" diff --quiet HEAD; then
+        git -C "$dir" apply "$patch"
+    fi
+    if ! git -C "$dir" -c diff.suppressBlankEmpty=true diff --no-color HEAD | cmp -s - "$patch"; then
+        echo "Patch mismatch in $dir. Inspect git diff before replacing the checkout." >&2
+        exit 1
+    fi
+}
+
+cmd=${1:-build}
+case "$cmd" in
+    prepare|build) tasks=() ;;
+    server) tasks=(:aeronautics:runGameTest) ;;
+    client) tasks=(:aeronautics:runClientGameTest) ;;
+    smoke) tasks=(:aeronautics:runProductionServerSmoke) ;;
+    client-smoke) tasks=(:aeronautics:runProductionClientSmoke) ;;
+    *) echo "Usage: scripts/dev [prepare|build|server|client|smoke|client-smoke] [gradle options]" >&2; exit 2 ;;
+esac
+shift || true
+prepare sable sable-port 113035f369cf737b4c8a8c2262c609939d5dab22
+prepare aeronautics create-aeronautics-fly 943753a38209dde0f24eaeacc89240772d9e5581
+[[ $cmd != prepare ]] || exit 0
+
+create=$PWD/build/libs/create-fly-26.3-6.0.9-3
+sable=$PWD/.suite/sable/build/libs/sable-fabric-26.3-3.0.0.jar
+bash gradlew build
+bash gradlew -p .suite/sable -PcreateJar="$create.jar" jar
+bash gradlew -p .suite/aeronautics -PcreateJar="$create.jar" -PserverJar="$create-server.jar" \
+    -PsableJar="$sable" -PvanillaClientGameTest=true build4In1Jar :aeronautics:compileGametestJava \
+    "${tasks[@]}" "$@"

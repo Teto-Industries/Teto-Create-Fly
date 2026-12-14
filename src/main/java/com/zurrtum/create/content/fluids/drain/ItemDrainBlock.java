@@ -109,12 +109,23 @@ public class ItemDrainBlock extends Block implements IWrenchable, IBE<ItemDrainB
 
     @Override
     public void onEntityMovement(Level level, Entity entity) {
+        tryInsertItem(level, entity.blockPosition(), entity);
+    }
+
+    @Override
+    public void stepOn(Level level, BlockPos pos, BlockState state, Entity entity) {
+        super.stepOn(level, pos, state, entity);
+        // On a moving sub-level, the contact position identifies the drain in the plot.
+        tryInsertItem(level, pos, entity);
+    }
+
+    private void tryInsertItem(Level level, BlockPos pos, Entity entity) {
         if (level.isClientSide() || !(entity instanceof ItemEntity itemEntity) || !entity.isAlive()) {
             return;
         }
         DirectBeltInputBehaviour inputBehaviour = BlockEntityBehaviour.get(
             level,
-            entity.blockPosition(),
+            pos,
             DirectBeltInputBehaviour.TYPE
         );
         if (inputBehaviour == null) {

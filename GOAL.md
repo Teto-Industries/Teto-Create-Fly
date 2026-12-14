@@ -1,0 +1,48 @@
+# Teto Create Fly
+
+This is the long-lived Teto-Industries fork, not a feature branch to merge wholesale into Create Fly. Maintain `aeronautics/26.3` as the integration line. Start at Cumcraft `4d0655d0` (including cart tracking, experimental minecart and deployer fixes). Backport isolated fixes in both directions. Keep unrelated upstream changes out of physics fixes.
+
+## What counts as done
+
+A Cumcraft player can build, control, crash, repair, save and recover the same machines as in Create and Create Aeronautics, alone and on a dedicated server. No item loss, duplication, ghost blocks, stuck passengers or orphan physics bodies. Compare mechanics, not just registries. A successful build, a menu and intact Ponder NBT do not prove gameplay parity.
+
+Target: Minecraft 26.3, Java 25, Fabric Loader 0.20.1, Fabric API 0.168.0+26.3. Production inputs come from `/Users/sleroq/develop/cumcraft` (initial manifest revision `2c7984e9`), not a guessed list of mods. Keep the existing `create` ID, namespaces, save formats and separate full and server artifacts. Release the two from the same commit.
+
+## Ownership
+
+- Root Gradle project: Create Fly. Common logic lives in `src/main`, rendering, Ponder and Flywheel in `src/client`. Never load client types on dedicated servers. Do not introduce a hard dependency on Sable here.
+- `ports/sable.patch`: moving plots, coordinate transforms, collision, physics synchronization and persistence. The port carries prebuilt Rapier natives; building the Java jar does not rebuild or certify those binaries.
+- `ports/aeronautics.patch`: Simulated assembly, controls, connectors and Create interactions; Aeronautics propulsion and lift; Offroad ground vehicles. Use the actual fork's arm, inventory and kinetic contracts. Server owns movement and inventory; clients interpolate. A plot position addresses a block, not necessarily its location for reach, sound, rendering or forces.
+- `scripts/dev` pins the port repositories and builds them sequentially against local artifacts. Only the deltas are versioned here. `.suite/` is disposable **after saving changes**. The upstream `libs/` binaries are not inputs. `build4In1Jar` is a historical name: it nests Simulated and Offroad in Aeronautics, not Sable. Use either that bundle plus Sable or four individual jars, never both. Cumcraft staging uses individual jars.
+- `integration-tests/java` is compiled into the Fabric GameTest mod only. Keep regressions here or in the owning port. `scripts/cumcraft.py` assembles an isolated mod directory; the Cumcraft repo owns actual deployment.
+
+## Development loop
+
+Run on `desktop` over SSH, in a separate checkout. The host's login shell is Nu; invoke Bash explicitly. Review Minecraft's EULA before running: the port's test tasks set the acceptance flag. Start from an empty run directory for clean-world results. Don't point test launchers at production.
+
+```bash
+scripts/dev prepare
+scripts/dev build
+scripts/dev smoke                       # packaged dedicated server + Create server jar
+scripts/dev server                      # real Fabric GameTests, including Ponder structures
+scripts/dev client-smoke                # packaged render loop, needs a display
+scripts/dev client                      # client scenarios, including belt multiplayer
+python3 -m unittest discover -s tests
+```
+
+Run a focused scenario with `scripts/dev server -PponderGameTestFilter=aeronautics-gametest:teto_game_tests_glued_barrel_and_shaft_survive_relocation`. Verify the log shows the expected number of completed tests. For hangs, use an outer `timeout`, preserve crash reports and collect `jcmd <pid> Thread.print`. Look under `.suite/aeronautics/aeronautics/build/{run,production-smoke}`. Do not regenerate snapshots to hide mismatches. Reproduce the smallest failure, compare the pinned reference, fix the owning layer, rerun focused and full tests, then verify the packaged artifacts.
+
+For upstream edits, work inside `.suite/<name>` and export `git -C .suite/<name> -c diff.suppressBlankEmpty=true diff HEAD > ports/<name>.patch` before the next build. Use `git add -N` for new source files first. Review every hunk. Never include third-party assets, binaries, generated runs or credentials. If pins or patches change, move stale checkouts aside and run `prepare` again.
+
+## Release gates
+
+[Behavior matrix and reference builds](docs/parity.md) · [Cumcraft staging, migration and rollback](docs/migration.md)
+
+1. Run the same fixtures on the reference and candidate; record hashes, environment, inputs, state transitions and exceptions. Investigate differences rather than assuming either implementation is correct. Keep observations separate from expected behavior.
+2. Verify Create alone, then Sable, then the suite. Cover physical aircraft and ground vehicles, mounted machinery, two real clients, late join, chunk unload and full restart. Check worst-case tick time, memory and frame times over repeated assembly cycles.
+3. Test the dedicated Cumcraft pack and each client profile (`low`, `dh-opengl`, `voxy-opengl`) with actual configs and resources. Resolve the Voxy profile's Sodium 0.9.2 conflict with Sable before rollout. Do not bypass Fabric's compatibility checks.
+4. Rehearse on an independent offline copy of the old world. Verify the old snapshot restores. Never in-place downgrade a modified save. No automatic deployment from this repo.
+
+## Sources and distribution
+
+[Create Fly](https://github.com/ZurrTum/Create-Fly) and [bundled notices](licenses); [Sable port](https://github.com/LyXith/sable-port) and [PolyForm Shield terms](https://github.com/ryanhcode/sable/blob/main/LICENSE.md); [Aeronautics port](https://github.com/LyXith/create-aeronautics-fly) and [official terms](https://github.com/Creators-of-Aeronautics/Simulated-Project/blob/main/LICENSE.md). The Simulated Team's code is MIT; the original assets are reserved. Keep release publication disabled for the suite until distribution permissions, native provenance and license obligations are resolved. This repository's root license does not relicense third-party work.
