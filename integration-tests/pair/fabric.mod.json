@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "teto-pair-probe",
   "version": "1.0.0",
+  "mixins": [{"config": "teto-pair.mixins.json", "environment": "client"}],
   "entrypoints": {
     "server": ["dev.teto.pair.PairServer"],
     "client": ["dev.teto.pair.PairClient"]

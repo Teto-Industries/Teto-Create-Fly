@@ -4,6 +4,7 @@ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.BlockHitResult;
@@ -22,9 +23,19 @@ public final class PairClient implements ClientModInitializer {
     private Pair pair;
     private int stable;
     private int waiting;
-    private int changes;
-    private int silentTicks;
-    private boolean gold;
+    private static Pair observedPair;
+    private static final int[] changes = new int[2];
+
+    // The render loop may process two alternating server updates before a single client tick.
+    public static void onPlotPacket(ClientLevel level, int x, int z) {
+        if (observedPair == null) return;
+        for (int i = 0; i < changes.length; i++) {
+            var pos = observedPair.plot().east(i == 0 ? 1 : SPAN - 1);
+            if (pos.getX() >> 4 != x || pos.getZ() >> 4 != z) continue;
+            var next = (changes[i] & 1) == 0 ? Blocks.GOLD_BLOCK : Blocks.IRON_BLOCK;
+            if (level.getBlockState(pos).is(next)) changes[i]++;
+        }
+    }
 
     @Override
     public void onInitializeClient() {
@@ -45,19 +56,6 @@ public final class PairClient implements ClientModInitializer {
         if (client.level == null || client.player == null) return;
         var name = client.player.getGameProfile().name();
         if (phase == null) phase = name.equals("PairFirst") ? Phase.TERRAIN : Phase.BOTH;
-        if (phase == Phase.SAMPLED && !Files.exists(SYNC.resolve(phase.name()))) {
-            // Client ticks can coalesce updates. Both chunks must still keep changing together.
-            var next = gold ? Blocks.IRON_BLOCK : Blocks.GOLD_BLOCK;
-            if (client.level.getBlockState(pair.plot().east()).is(next)
-                    && client.level.getBlockState(pair.plot().east(SPAN - 1)).is(next)) {
-                gold = !gold;
-                changes++;
-                silentTicks = 0;
-            } else if (++silentTicks > 100) {
-                throw new AssertionError("No matching plot updates for five seconds: " + name);
-            }
-            return;
-        }
         if (!Files.exists(SYNC.resolve(phase.name())) || stable == STABLE_TICKS) return;
         if (pair == null && phase != Phase.TERRAIN) pair = Pair.read();
         client.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(SITE));
@@ -79,9 +77,14 @@ public final class PairClient implements ClientModInitializer {
             return;
         }
         if (++stable < STABLE_TICKS) return;
+        if (phase == Phase.RETURNED) observedPair = pair;
         if (phase == Phase.SAMPLED) {
-            if (changes < 2) throw new AssertionError("Missing plot transitions for " + name);
-            System.out.println("TETO_PAIR_CHANGES " + name + " " + changes);
+            observedPair = null;
+            int expected = PairSoak.WARMUP + PairSoak.SAMPLES;
+            System.out.println("TETO_PAIR_CHANGES " + name + " " + changes[0] + "/" + changes[1]);
+            if (changes[0] != expected || changes[1] != expected) {
+                throw new AssertionError("Expected " + expected + " transitions per chunk for " + name);
+            }
         }
         System.out.println("TETO_PAIR_SEEN " + name + " " + phase + " " + pair);
         Files.createFile(SYNC.resolve(name + "-" + phase));

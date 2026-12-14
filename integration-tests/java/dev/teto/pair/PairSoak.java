@@ -17,8 +17,9 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /** Continuous edits in both plot chunks with two observers. Excludes the TPS limiter. */
 final class PairSoak {
-    private static final int WARMUP = Pair.SOAK ? 2400 : 20;
-    private final long[] work = new long[Pair.SOAK ? 6000 : 100];
+    static final int WARMUP = Pair.SOAK ? 2400 : 20;
+    static final int SAMPLES = Pair.SOAK ? 6000 : 100;
+    private final long[] work = new long[SAMPLES];
     private final AtomicLong bytes = new AtomicLong();
     private long initialBytes;
     private int tick = -WARMUP;
