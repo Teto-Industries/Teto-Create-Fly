@@ -21,12 +21,16 @@ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import dev.simulated_team.simulated.content.blocks.altitude_sensor.AltitudeSensorBlockEntity;
+import dev.simulated_team.simulated.content.blocks.steering_wheel.SteeringWheelBlockEntity;
+import dev.simulated_team.simulated.content.blocks.throttle_lever.ThrottleLeverBlockEntity;
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlock;
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlockEntity;
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.link_block.SwivelBearingPlateBlockEntity;
 import dev.simulated_team.simulated.content.entities.honey_glue.HoneyGlueEntity;
 import dev.simulated_team.simulated.index.SimBlocks;
 import dev.simulated_team.simulated.network.packets.ConfigureAltitudeSensorPacket;
+import dev.simulated_team.simulated.network.packets.SteeringWheelPacket;
+import dev.simulated_team.simulated.network.packets.ThrottleLeverSignalPacket;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import foundry.veil.api.network.handler.ServerPacketContext;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -160,6 +164,83 @@ public final class TetoGameTests {
         helper.succeed();
     }
 
+    private static ServerPacketContext context(ServerPlayer player) {
+        return new ServerPacketContext() {
+            public ServerPlayer player() { return player; }
+            public Packet<?> createPacket(CustomPacketPayload payload) { throw new AssertionError(payload); }
+            public void sendPacket(Packet<?> packet, PacketSendListener callback) { throw new AssertionError(packet); }
+            public void disconnect(Component reason) { throw new AssertionError(reason); }
+        };
+    }
+
+    @GameTest
+    public void steeringReleasesWhenPilotLeaves(final GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(2, 1, 2));
+        var pilot = helper.makeMockServerPlayerInLevel();
+        var other = helper.makeMockServerPlayerInLevel();
+        try {
+            pilot.setPos(Vec3.atCenterOf(pos.south()));
+            other.setPos(pilot.position());
+            level.setBlockAndUpdate(pos, SimBlocks.STEERING_WHEEL.getDefaultState());
+            var wheel = (SteeringWheelBlockEntity) level.getBlockEntity(pos);
+            new SteeringWheelPacket(false, 45, pos).handle(context(pilot));
+            new SteeringWheelPacket(true, -45, pos).handle(context(other));
+            boolean stolen = !wheel.held || wheel.targetAngleToUpdate != 45;
+            new SteeringWheelPacket(false, 45, pos).handle(context(pilot));
+            pilot.setPos(Vec3.atCenterOf(pos.south(32)));
+            new SteeringWheelPacket(true, -90, pos).handle(context(pilot));
+            if (stolen || wheel.held || wheel.targetAngleToUpdate != 45) {
+                throw helper.assertionException("Wrong steering release: stolen=" + stolen + ", held=" + wheel.held
+                        + ", angle=" + wheel.targetAngleToUpdate);
+            }
+            new SteeringWheelPacket(false, 999, pos).handle(context(other));
+            if (!wheel.held || wheel.targetAngleToUpdate != wheel.angleInput.getValue()) {
+                throw helper.assertionException("Second pilot could not grab wheel at the configured limit");
+            }
+            other.setPos(pilot.position());
+            wheel.tick();
+            if (wheel.held) throw helper.assertionException("Lost pilot still holds the wheel");
+        } finally {
+            level.getServer().getPlayerList().remove(pilot);
+            level.getServer().getPlayerList().remove(other);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void vehicleControlsRespectPilotReachAndLimits(final GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(2, 1, 2));
+        var player = helper.makeMockServerPlayerInLevel();
+        try {
+            player.setPos(Vec3.atCenterOf(pos.south()));
+            var context = context(player);
+            level.setBlockAndUpdate(pos, SimBlocks.STEERING_WHEEL.getDefaultState());
+            var wheel = (SteeringWheelBlockEntity) level.getBlockEntity(pos);
+            new SteeringWheelPacket(false, 45, pos).handle(context);
+            if (wheel.targetAngleToUpdate != 45 || !wheel.held) throw helper.assertionException("Wheel not held");
+            player.setPos(Vec3.atCenterOf(pos.south(32)));
+            new SteeringWheelPacket(false, -45, pos).handle(context);
+            boolean remote = wheel.targetAngleToUpdate != 45;
+            player.setPos(Vec3.atCenterOf(pos.south()));
+            new SteeringWheelPacket(false, Float.NaN, pos).handle(context);
+            boolean invalid = !Float.isFinite(wheel.targetAngleToUpdate);
+            level.setBlockAndUpdate(pos, SimBlocks.THROTTLE_LEVER.getDefaultState());
+            var throttle = (ThrottleLeverBlockEntity) level.getBlockEntity(pos);
+            new ThrottleLeverSignalPacket(pos, 12).handle(context);
+            if (throttle.getState() != 12) throw helper.assertionException("Throttle did not accept valid input");
+            new ThrottleLeverSignalPacket(pos, 16).handle(context);
+            if (remote || invalid || throttle.getState() != 12) {
+                throw helper.assertionException("Invalid control accepted: remote=" + remote + ", nonfinite=" + invalid
+                        + ", throttle=" + throttle.getState());
+            }
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+        helper.succeed();
+    }
+
     @GameTest
     public void staleAltitudeSettingsIgnoreReplacement(final GameTestHelper helper) {
         final var level = helper.getLevel();
@@ -167,12 +248,7 @@ public final class TetoGameTests {
         final var player = helper.makeMockServerPlayerInLevel();
         try {
             player.setPos(Vec3.atCenterOf(pos.above()));
-            final var context = new ServerPacketContext() {
-                public ServerPlayer player() { return player; }
-                public Packet<?> createPacket(CustomPacketPayload payload) { throw new AssertionError(payload); }
-                public void sendPacket(Packet<?> packet, PacketSendListener callback) { throw new AssertionError(packet); }
-                public void disconnect(Component reason) { throw new AssertionError(reason); }
-            };
+            final var context = context(player);
             level.setBlockAndUpdate(pos, SimBlocks.ALTITUDE_SENSOR.getDefaultState());
             final var settings = new ConfigureAltitudeSensorPacket(pos, 0.75f, 0.25f);
             settings.handle(context);

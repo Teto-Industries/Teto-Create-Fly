@@ -757,6 +757,74 @@ index 47cf4e7..93d622c 100644
              this.level.destroyBlock(this.partnerPosition, true);
          }
      }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
+index 5f83112..9c68078 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
+@@ -21,6 +21,7 @@ import dev.simulated_team.simulated.content.blocks.behaviour.HoldTipBehaviour;
+ import dev.simulated_team.simulated.data.SimLang;
+ import dev.simulated_team.simulated.index.SimBlocks;
+ import dev.simulated_team.simulated.index.SimClickInteractions;
++import dev.simulated_team.simulated.util.hold_interaction.BlockHoldInteraction;
+ import com.zurrtum.create.catnip.math.AngleHelper;
+ import com.zurrtum.create.catnip.math.VecHelper;
+ import net.minecraft.ChatFormatting;
+@@ -50,11 +51,13 @@ import net.minecraft.world.phys.BlockHitResult;
+ import net.minecraft.world.phys.Vec3;
+
+ import java.util.List;
++import java.util.UUID;
+
+ public class SteeringWheelBlockEntity extends LegacyGeneratingKineticBlockEntity {
+     public static final int RPM = 16;
+
+     public boolean held = false;
++    private UUID pilot;
+     private int inUse = 0;
+
+     public ScrollValueBehaviour angleInput;
+@@ -97,12 +100,32 @@ public class SteeringWheelBlockEntity extends LegacyGeneratingKineticBlockEntity
+         return null;
+     }
+
+-    public void startHolding() {
++    public boolean applyInput(Player player, float angle, boolean release) {
++        if (this.pilot != null && !this.pilot.equals(player.getUUID())) return false;
++        if (!canReach(player)) {
++            if (release && this.held) stopHolding();
++            return false;
++        }
++        if (release && !this.held) return false;
++        final int limit = this.angleInput.getValue();
++        this.targetAngleToUpdate = Math.clamp(angle, -limit, limit);
++        if (release) {
++            stopHolding();
++            return false;
++        }
++        this.pilot = player.getUUID();
+         this.held = true;
+         this.notifyUpdate();
++        return true;
++    }
++
++    private boolean canReach(Player player) {
++        return player != null && player.isAlive() && BlockHoldInteraction.inInteractionRange(
++                player, Vec3.atCenterOf(this.getBlockPos()), 1);
+     }
+
+     public void stopHolding() {
++        this.pilot = null;
+         this.held = false;
+         this.notifyUpdate();
+     }
+@@ -164,6 +187,7 @@ public class SteeringWheelBlockEntity extends LegacyGeneratingKineticBlockEntity
+     public void tick() {
+         super.tick();
+
++        if (this.pilot != null && !canReach(this.level.getPlayerByUUID(this.pilot))) stopHolding();
+         if (this.level.isClientSide()) {
+             this.tickAudio();
+             this.oldClientAngle = this.clientAngle;
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java
 index d885651..870bcfc 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java
@@ -1116,6 +1184,44 @@ index d07c660..4d4048a 100644
 +        be.notifyUpdate();
      }
  }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/SteeringWheelPacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/SteeringWheelPacket.java
+index 1934956..1ed8c40 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/SteeringWheelPacket.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/SteeringWheelPacket.java
+@@ -25,16 +25,11 @@ public record SteeringWheelPacket(boolean shouldStop, float targetAngle, BlockPo
+     public void handle(final ServerPacketContext context) {
+         final ServerPlayer player = context.player();
+
+-        if (player.level().getBlockEntity(this.pos) instanceof final SteeringWheelBlockEntity be) {
+-            be.targetAngleToUpdate = this.targetAngle();
+-
+-            if (this.shouldStop()) {
+-                be.stopHolding();
+-            } else {
+-                be.startHolding();
+-                SimStats.INTERACT_WITH_STEERING_WHEEL.awardTo(player);
+-                SimAdvancements.UNPOWERED_STEERING.awardTo(player);
+-            }
++        if (!Float.isFinite(this.targetAngle) || !player.level().isLoaded(this.pos)) return;
++        if (player.level().getBlockEntity(this.pos) instanceof final SteeringWheelBlockEntity be
++                && be.applyInput(player, this.targetAngle, this.shouldStop)) {
++            SimStats.INTERACT_WITH_STEERING_WHEEL.awardTo(player);
++            SimAdvancements.UNPOWERED_STEERING.awardTo(player);
+         }
+     }
+
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ThrottleLeverSignalPacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ThrottleLeverSignalPacket.java
+index 8406e9e..dcd1788 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ThrottleLeverSignalPacket.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ThrottleLeverSignalPacket.java
+@@ -32,6 +32,7 @@ public record ThrottleLeverSignalPacket(BlockPos pos, int signal) implements Cus
+         final ServerPlayer player = context.player();
+         final ServerLevel level = (ServerLevel) player.level();
+
++        if (this.signal < 0 || this.signal > 15 || !level.isLoaded(this.pos)) return;
+         final BlockEntity blockEntity = level.getBlockEntity(this.pos);
+
+         if (blockEntity instanceof final ThrottleLeverBlockEntity throttleLever) {
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/helpers/SimBlockEntityConfigurationPacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/helpers/SimBlockEntityConfigurationPacket.java
 index d553aa8..4de863a 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/helpers/SimBlockEntityConfigurationPacket.java
