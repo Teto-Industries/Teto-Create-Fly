@@ -1,0 +1,32 @@
+name: Aeronautics build
+
+on:
+  push:
+    branches: [aeronautics/26.3]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Build Create Fly and the physics stack
+        run: scripts/dev build
+      # The physics bundle contains reserved assets. Only distribute standalone Create Fly.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: create-fly-26.3-${{ github.sha }}
+          path: |
+            build/libs/create-fly-*.jar
+            !build/libs/*-sources.jar
+          if-no-files-found: error
