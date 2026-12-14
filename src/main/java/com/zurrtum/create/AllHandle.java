@@ -1840,7 +1840,7 @@ public class AllHandle {
             if (!world.isLoaded(targetedBlock)) {
                 return;
             }
-            if (!targetedBlock.closerThan(sender.blockPosition(), 20)) {
+            if (!sender.isWithinBlockInteractionRange(targetedBlock, 20)) {
                 return;
             }
             if (world.getBlockEntity(targetedBlock) instanceof ClipboardBlockEntity cbe) {
