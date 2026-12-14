@@ -181,3 +181,28 @@ index 1e44fa6..b2d9237 100644
              this.updatePose(subLevel);
          }
      }
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/system/SubLevelTrackingSystem.java b/src/main/java/dev/ryanhcode/sable/sublevel/system/SubLevelTrackingSystem.java
+index 2efd8bd..0a6bb33 100644
+--- a/src/main/java/dev/ryanhcode/sable/sublevel/system/SubLevelTrackingSystem.java
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/system/SubLevelTrackingSystem.java
+@@ -286,13 +286,16 @@ public class SubLevelTrackingSystem implements SubLevelObserver {
+                 holder.clearNetworkDirty();
+             }
+
+-            // 清理已经不再加载的区块，避免集合无限增长
+-            synced.retainAll(this.collectLoadedChunkKeys(plot));
++            // Every loaded holder now has a synced key. Only an excess key
++            // can indicate an eviction; avoid a second scan on stable plots.
++            if (synced.size() > plot.getLoadedChunks().size()) {
++                synced.retainAll(collectLoadedChunkKeys(plot));
++            }
+         }
+     }
+
+-    private LongOpenHashSet collectLoadedChunkKeys(final LevelPlot plot) {
+-        final LongOpenHashSet keys = new LongOpenHashSet();
++    private static LongOpenHashSet collectLoadedChunkKeys(final LevelPlot plot) {
++        final LongOpenHashSet keys = new LongOpenHashSet(plot.getLoadedChunks().size());
+         for (final PlotChunkHolder holder : plot.getLoadedChunks()) {
+             final LevelChunk chunk = holder.getChunk();
+             if (chunk != null) {

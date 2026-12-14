@@ -2,10 +2,15 @@ package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.content.contraptions.AssemblyException;
 import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
+import dev.ryanhcode.sable.sublevel.system.SubLevelTrackingSystem;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
+import it.unimi.dsi.fastutil.longs.LongCollection;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerConnection;
@@ -22,6 +27,7 @@ import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 
@@ -50,6 +56,7 @@ public final class LateJoinClientGameTest implements FabricClientGameTest {
                         EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(CARGO)));
                 awaitTarget(context, cargo.plot());
                 context.takeScreenshot("late-join-assembled-barrel");
+                checkTracking(context, dedicated, cargo);
 
                 dedicated.runOnServer(server -> disassemble(server.overworld(), cargo));
                 context.waitFor(client -> client.level != null
@@ -61,6 +68,49 @@ public final class LateJoinClientGameTest implements FabricClientGameTest {
                 context.takeScreenshot("late-join-disassembled-barrel");
                 System.out.println("AERONAUTICS_LATE_JOIN client tracked disassembly: " + cargo);
             }
+        }
+    }
+
+    private static void checkTracking(ClientGameTestContext context, TestDedicatedServerContext dedicated, CargoBody cargo) {
+        final var keys = dedicated.computeOnServer(server -> watchTracking(server.overworld(), cargo));
+        context.waitTicks(10);
+        dedicated.runOnServer(server -> {
+            if (keys.scans != 0) throw new AssertionError("Rescanned a stable plot " + keys.scans + " times");
+            // Simulate one stale key without removing a real chunk from under the physics engine.
+            if (!keys.add(Long.MIN_VALUE)) throw new AssertionError("Expected an unused tracking key");
+        });
+        context.waitTicks(10);
+        dedicated.runOnServer(server -> {
+            if (keys.scans != 1 || keys.contains(Long.MIN_VALUE)) {
+                throw new AssertionError("Expected one reconciliation after plot shrink, got " + keys.scans);
+            }
+        });
+    }
+
+    private static TrackingKeys watchTracking(ServerLevel level, CargoBody cargo) {
+        var container = (ServerSubLevelContainer) SubLevelContainer.getContainer(level);
+        var plot = container.getSubLevel(cargo.id()).getPlot();
+        try {
+            var field = SubLevelTrackingSystem.class.getDeclaredField("syncedChunks");
+            field.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            var synced = (Map<LevelPlot, LongOpenHashSet>) field.get(container.trackingSystem());
+            var keys = new TrackingKeys();
+            keys.addAll(synced.get(plot));
+            synced.put(plot, keys);
+            return keys;
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
+    }
+
+    private static final class TrackingKeys extends LongOpenHashSet {
+        private int scans;
+
+        @Override
+        public boolean retainAll(LongCollection keys) {
+            scans++;
+            return super.retainAll(keys);
         }
     }
 
