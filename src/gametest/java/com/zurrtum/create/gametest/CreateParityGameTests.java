@@ -2,9 +2,12 @@ package com.zurrtum.create.gametest;
 
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.AllItems;
+import com.zurrtum.create.AllSynchedDatas;
 import com.zurrtum.create.api.behaviour.BlockEntityBehaviour;
 import com.zurrtum.create.api.packager.InventoryIdentifier;
 import com.zurrtum.create.content.contraptions.MountedStorageManager;
+import com.zurrtum.create.content.equipment.toolbox.ToolboxBlockEntity;
+import com.zurrtum.create.content.equipment.toolbox.ToolboxMenu;
 import com.zurrtum.create.content.fluids.spout.FillingBySpout;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
@@ -18,6 +21,7 @@ import com.zurrtum.create.foundation.blockEntity.behaviour.animatedContainer.Ani
 import com.zurrtum.create.foundation.blockEntity.behaviour.filtering.ServerFilteringBehaviour;
 import com.zurrtum.create.infrastructure.fluids.FluidStack;
 import com.zurrtum.create.infrastructure.packet.c2s.ConfigureThresholdSwitchPacket;
+import com.zurrtum.create.infrastructure.packet.c2s.ToolboxEquipPacket;
 import com.zurrtum.create.infrastructure.packet.s2c.ContraptionSeatMappingPacket;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -26,6 +30,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
@@ -38,10 +43,62 @@ import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 public final class CreateParityGameTests {
+    @GameTest
+    public void toolboxReturnsBothPlayersItems(GameTestHelper helper) {
+        checkSharedToolbox(helper, 10, 0, false);
+    }
+
+    @GameTest
+    public void openToolboxCancelsBothRefills(GameTestHelper helper) {
+        checkSharedToolbox(helper, 0, 64, true);
+    }
+
+    @GameTest
+    public void openToolboxCancelsBothDeposits(GameTestHelper helper) {
+        checkSharedToolbox(helper, 64, 0, true);
+    }
+
+    private static void checkSharedToolbox(GameTestHelper helper, int carried, int stored, boolean open) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlockAndUpdate(pos, AllBlocks.TOOLBOX.pick(DyeColor.BROWN).defaultBlockState());
+        var box = (ToolboxBlockEntity) level.getBlockEntity(pos);
+        box.inventory.filters.set(0, new ItemStack(Items.IRON_INGOT));
+        if (stored > 0) box.inventory.setItem(0, new ItemStack(Items.IRON_INGOT, stored));
+        var players = List.of(helper.makeMockServerPlayerInLevel(), helper.makeMockServerPlayerInLevel());
+        try {
+            for (var player : players) {
+                player.setPos(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
+                var inventory = player.getInventory();
+                if (carried > 0) inventory.setItem(0, new ItemStack(Items.IRON_INGOT, carried));
+                new ToolboxEquipPacket(pos, 0, 0).handle(player.connection);
+                if (!AllSynchedDatas.TOOLBOX.get(player).contains("0")) {
+                    throw helper.assertionException("Did not link shared toolbox");
+                }
+                if (open) player.containerMenu = new ToolboxMenu(1, inventory, box);
+            }
+            if (open) box.tick();
+            else box.unequipTracked();
+            for (var player : players) {
+                if (AllSynchedDatas.TOOLBOX.get(player).contains("0")
+                        || player.getInventory().getItem(0).getCount() != (open ? carried : 0)) {
+                    throw helper.assertionException("Wrong link or hotbar after unlink");
+                }
+            }
+            if (box.inventory.getItem(0).getCount() != (open ? stored : 2 * carried)) {
+                throw helper.assertionException("Wrong shared toolbox balance");
+            }
+        } finally {
+            for (var player : players) level.getServer().getPlayerList().remove(player);
+        }
+        helper.succeed();
+    }
+
     @GameTest(maxTicks = 80)
     public void meshedCogsReverseMotorSpeed(GameTestHelper helper) {
         var level = helper.getLevel();
