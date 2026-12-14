@@ -30,6 +30,7 @@ public final class PairServer implements DedicatedServerModInitializer {
     private boolean done;
     private final PairSoak soak = new PairSoak();
     private long tickStart;
+    private PairRide ride;
 
     @Override
     public void onInitializeServer() {
@@ -68,7 +69,7 @@ public final class PairServer implements DedicatedServerModInitializer {
         boolean both = phase.bothObservers();
         if (players.size() != (both ? 2 : 1) || !Files.exists(SYNC.resolve("PairFirst-" + phase))
                 || (both && !Files.exists(SYNC.resolve("PairLate-" + phase)))) return;
-        if (!Pair.matches(level, phase, pair)) throw new AssertionError("Server mismatch at " + phase);
+        if (ride == null && !Pair.matches(level, phase, pair)) throw new AssertionError("Server mismatch at " + phase);
         switch (phase) {
             case TERRAIN -> assemble(level);
             case ASSEMBLED -> expect(Phase.BOTH);
@@ -133,6 +134,10 @@ public final class PairServer implements DedicatedServerModInitializer {
                 expect(Phase.RESTORED);
             }
             case RESTORED -> {
+                if (RIDE) {
+                    if (ride == null) ride = new PairRide();
+                    if (!ride.finished(level)) return;
+                }
                 done = true;
                 System.out.println("TETO_PAIR_OK " + joined + " " + pair);
                 Files.createFile(SYNC.resolve("done"));

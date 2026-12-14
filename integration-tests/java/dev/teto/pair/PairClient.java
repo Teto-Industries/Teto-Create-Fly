@@ -27,6 +27,8 @@ public final class PairClient implements ClientModInitializer {
     private int stable;
     private int waiting;
     private Phase input;
+    private Pair aircraft;
+    private int flightStage;
     private final PairFlights flights = new PairFlights();
     private static Pair observedPair;
     private static final int[] changes = new int[2];
@@ -53,6 +55,25 @@ public final class PairClient implements ClientModInitializer {
         });
     }
 
+    private void fly(Minecraft client, String name) throws IOException {
+        if (aircraft == null) aircraft = Pair.read();
+        var body = SubLevelContainer.getContainer(client.level).getSubLevel(aircraft.id());
+        if (body == null || client.level.players().size() != 2 || flightStage == 2) return;
+        for (var player : client.level.players()) {
+            if (!PairRide.aboard(body, aircraft.plot(), player)) return;
+        }
+        double y = body.logicalPose().transformPosition(Vec3.atCenterOf(aircraft.plot())).y;
+        if (flightStage == 1 && y < 165) return;
+        if (name.equals("PairFirst")) {
+            var throttle = SimClickInteractions.THROTTLE_LEVER_MANAGER;
+            throttle.startHold(client.level, client.player, aircraft.plot());
+            throttle.activeOnMouseMove(0, flightStage == 0 ? -180 : 180);
+            HoldInteractionManager.stop();
+        }
+        System.out.println("TETO_PAIR_RIDER " + name + " stage=" + flightStage + " y=" + y);
+        if (++flightStage == 2) Files.createFile(SYNC.resolve(name + "-flight"));
+    }
+
     private void tick(Minecraft client) throws IOException {
         if (Files.exists(SYNC.resolve("done"))) {
             client.stop();
@@ -61,6 +82,10 @@ public final class PairClient implements ClientModInitializer {
         if (client.level == null || client.player == null) return;
         var name = client.player.getGameProfile().name();
         if (phase == null) phase = name.equals("PairFirst") ? Phase.TERRAIN : Phase.BOTH;
+        if (RIDE && phase == Phase.RESTORED && stable == STABLE_TICKS && Files.exists(SYNC.resolve("boarded"))) {
+            fly(client, name);
+            return;
+        }
         if (FLEET && phase == Phase.SAMPLED) {
             for (var body : SubLevelContainer.getContainer(client.level).getAllSubLevels()) {
                 if (!body.getUniqueId().equals(pair.id())) flights.sample(body);

@@ -3,12 +3,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fleet=false
+ride=false
 case ${1-} in
     '') soak=false; limit=270s;;
     soak) soak=true; limit=750s;;
+    ride) ride=true; soak=false; limit=270s;;
     fleet) fleet=true; soak=false; limit=270s;;
     fleet-soak) fleet=true; soak=true; limit=750s;;
-    *) echo "Usage: scripts/pair [soak|fleet|fleet-soak]" >&2; exit 2;;
+    *) echo "Usage: scripts/pair [soak|ride|fleet|fleet-soak]" >&2; exit 2;;
 esac
 scripts/dev smoke -I "$PWD/scripts/pair.gradle" :aeronautics:stagePair
 build=$PWD/.suite/aeronautics/aeronautics/build
@@ -39,7 +41,7 @@ cleanup() {
 trap cleanup EXIT
 launch() {
     local role=$1; shift
-    (cd "$role" && exec timeout -k 15s "$limit" java -Dteto.soak="$soak" -Dteto.fleet="$fleet" -XX:ActiveProcessorCount=3 -Xmx2G \
+    (cd "$role" && exec timeout -k 15s "$limit" java -Dteto.soak="$soak" -Dteto.fleet="$fleet" -Dteto.ride="$ride" -XX:ActiveProcessorCount=3 -Xmx2G \
         -Dteto.pair="$work/sync" "$@") > "$role.log" 2>&1 &
     pids+=("$!")
 }
@@ -85,5 +87,6 @@ for role in PairFirst PairLate; do
     grep -q "TETO_PAIR_SEEN $role RESTORED" "$role.log"
 done
 grep -q TETO_PAIR_OK server.log
+if $ride; then grep -q TETO_PAIR_RIDE_OK server.log; fi
 if $soak; then samples=6000; else samples=100; fi
 grep -q "TETO_PAIR_SOAK ticks=$samples " server.log
