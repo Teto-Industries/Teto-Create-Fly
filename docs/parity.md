@@ -17,6 +17,12 @@ Use distinct instances, clients and saves. Compare *behavior* across Minecraft v
 
 Use [1.3.1](https://api.modrinth.com/v2/version/Vzp221Un), [1.3.2](https://api.modrinth.com/v2/version/44pLdPGg), [1.3.3](https://api.modrinth.com/v2/version/demX2roU) and [Sable 2.0.6](https://api.modrinth.com/v2/version/fg9dTRz9) as separate **later-fix leads**, not silently upgraded oracles. In particular retest swivel reload, honey glue lag, envelope dyes, shader effects and invalid interactions. Consult [Simulated issues](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues), [Sable issues](https://github.com/ryanhcode/sable/issues), [Create issues](https://github.com/Creators-of-Create/Create/issues) and [Fly issues](https://github.com/ZurrTum/Create-Fly/issues) for reproductions; confirm on the pinned build before classifying a defect as inherited.
 
+## Shared Create target
+
+Target [Create 6.0.10](https://github.com/Creators-of-Create/Create/releases/tag/mc1.21.1-6.0.10) behavior for both Fly alone and the physics stack. [Aeronautics 1.3.3 source](https://github.com/Creators-of-Aeronautics/Simulated-Project/blob/1080f2a98658bd4444586c5b8fd2d7776eadb4ab/gradle.properties) also uses Create 6.0.10-280. Keep A as the 1.3.0 control; compare 1.3.3 separately. Do not mix NeoForge jars into Fabric or change the advertised Create version just to satisfy an addon.
+
+Audit the release notes against Fly before porting code. Mark each difference already present, needs port, or not applicable with evidence. Start with enchanted mounted storage (#9788), belt unload (#9882), postboxes (#8759) and double-counted stock (#9627), then collision, seat packets (#7919), reach and rendering. Include stock keeper sync modes, modifier keys, seat and plough tags. Run each case on Fly alone and with physics. Record actual changes in [the fix list](fixes.md).
+
 ## Generate the checklist offline
 
 Run `scripts/inventory.py` with Python 3.9+ (standard library). Supply trusted local inputs; no downloads, build, extraction to disk or class loading. These commands start at the Fly root; `REF` is a directory of independently obtained, publisher-hash-checked releases. Use separate output files outside the source trees.
