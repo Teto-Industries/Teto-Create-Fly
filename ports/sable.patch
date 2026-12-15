@@ -1,5 +1,5 @@
 diff --git a/build.gradle b/build.gradle
-index bd83ab1..411c127 100644
+index bd83ab1..b39d551 100644
 --- a/build.gradle
 +++ b/build.gradle
 @@ -1,6 +1,6 @@
@@ -19,15 +19,16 @@ index bd83ab1..411c127 100644
      maven { url = 'https://raw.githubusercontent.com/Fuzss/modresources/main/maven/' }
      maven {
          name = 'Modrinth'
-@@ -48,7 +46,6 @@ sourceSets {
+@@ -47,8 +45,6 @@ sourceSets {
+             exclude 'dev/ryanhcode/sable/mixin/udp/**'
              exclude 'dev/ryanhcode/sable/mixin/particle/TerrainParticleMixin.java'
              exclude 'dev/ryanhcode/sable/mixin/plot/container/**'
-             exclude 'dev/ryanhcode/sable/mixin/stop_lightning/**'
+-            exclude 'dev/ryanhcode/sable/mixin/stop_lightning/**'
 -            exclude 'dev/ryanhcode/sable/mixin/player_freezing/LocalPlayerMixin.java'
              exclude '**/mixin/loaded_chunk_debug/**'
              exclude '**/mixin/udp/**'
              // mc26.3 renderpearl rewrite: the legacy Sodium immediate block-model
-@@ -118,14 +115,7 @@ dependencies {
+@@ -118,14 +114,7 @@ dependencies {
      compileOnly("maven.modrinth:scalablelux:${scalablelux_version}") {
          transitive = false
      }
@@ -43,7 +44,7 @@ index bd83ab1..411c127 100644
      if (project.findProperty('scalablelux_runtime') == 'true') {
          modLocalRuntime("maven.modrinth:scalablelux:${scalablelux_version}") {
              transitive = false
-@@ -173,7 +163,6 @@ tasks.withType(JavaCompile).configureEach {
+@@ -173,7 +162,6 @@ tasks.withType(JavaCompile).configureEach {
  }
 
  jar {
@@ -447,6 +448,69 @@ index 1fcd1a6..b427a22 100644
 +        return loaded;
      }
  }
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/stop_lightning/ServerLevelMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/stop_lightning/ServerLevelMixin.java
+index 1828759..774d4c8 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/stop_lightning/ServerLevelMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/stop_lightning/ServerLevelMixin.java
+@@ -1,47 +1,21 @@
+ package dev.ryanhcode.sable.mixin.stop_lightning;
+
+-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+-import com.llamalad7.mixinextras.sugar.Local;
+ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+-import net.minecraft.core.Holder;
+-import net.minecraft.core.RegistryAccess;
+-import net.minecraft.resources.ResourceKey;
+ import net.minecraft.server.level.ServerLevel;
+-import net.minecraft.util.Util.profiling.ProfilerFiller;
+-import net.minecraft.world.level.Level;
+ import net.minecraft.world.level.chunk.LevelChunk;
+-import net.minecraft.world.level.dimension.DimensionType;
+-import net.minecraft.world.level.storage.WritableLevelData;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.injection.At;
+-import java.util.function.Supplier;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+-/**
+- * Prevents lightning or skeleton traps from spawning inside plots to avoid inflating spawn rates
+- */
+ @Mixin(ServerLevel.class)
+-public abstract class ServerLevelMixin extends Level {
+-
+-    protected ServerLevelMixin(
+-            final WritableLevelData levelData,
+-            final ResourceKey<Level> dimension,
+-            final RegistryAccess registryAccess,
+-            final Holder<DimensionType> dimensionTypeRegistration,
+-            final Supplier<ProfilerFiller> profiler,
+-            final boolean isClientSide,
+-            final boolean isDebug,
+-            final long biomeZoomSeed,
+-            final int maxChainedNeighborUpdates) {
+-        super(levelData, dimension, registryAccess, dimensionTypeRegistration, profiler, isClientSide, isDebug, biomeZoomSeed, maxChainedNeighborUpdates);
+-    }
+-
+-    @WrapOperation(method = "tickChunk", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerLevel;isThundering()Z"))
+-    private boolean sable$preventLightningInPlot(final ServerLevel instance, final Operation<Boolean> original, @Local(argsOnly = true) final LevelChunk chunk) {
+-        final SubLevelContainer plotContainer = SubLevelContainer.getContainer(this);
+-        if (plotContainer != null && plotContainer.inBounds(chunk.getPos())) {
+-            return false;
++public abstract class ServerLevelMixin {
++    // In 26.3 the lightning and skeleton trap roll has its own tick, separate from precipitation.
++    @Inject(method = "tickThunder", at = @At("HEAD"), cancellable = true)
++    private void sable$preventLightningInPlot(final LevelChunk chunk, final CallbackInfo ci) {
++        final var plots = SubLevelContainer.getContainer((ServerLevel) (Object) this);
++        if (plots != null && plots.inBounds(chunk.getPos())) {
++            ci.cancel();
+         }
+-        return original.call(instance);
+     }
+-}
+\ No newline at end of file
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
 index b42abe2..6d4f5a3 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
@@ -697,7 +761,7 @@ index be4563d..c5533d5 100644
        "mixin.entity.collisions.unpushable_cramming": false,
        "mixin.world.chunk_access": false,
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..2f2021c 100644
+index 039132e..7792bd8 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -51,6 +51,7 @@
@@ -708,3 +772,11 @@ index 039132e..2f2021c 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
+@@ -203,6 +204,7 @@
+     "sculk_vibrations.VibrationSystemListenerMixin",
+     "sculk_vibrations.VibrationSystemTickerMixin",
+     "sign_interaction.SignBlockEntityMixin",
++    "stop_lightning.ServerLevelMixin",
+     "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
+     "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
+     "sublevel_render.dynamic_lighting.LightEngineMixin",
