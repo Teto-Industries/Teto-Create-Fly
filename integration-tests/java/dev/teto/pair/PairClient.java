@@ -1,5 +1,6 @@
 package dev.teto.pair;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.simulated_team.simulated.content.blocks.steering_wheel.SteeringWheelBlockEntity;
 import dev.simulated_team.simulated.index.SimClickInteractions;
@@ -41,6 +42,16 @@ public final class PairClient implements ClientModInitializer {
     private static final int[] changes = new int[2];
     private static BlockPos edited;
     private static Block submitted;
+    private static BlockPos chest;
+    private static boolean submittedChest;
+
+    public static void onBlockEntity(BlockPos pos, PoseStack pose) {
+        if (chest == null || !chest.equals(pos)) return;
+        var matrix = pose.last().pose();
+        if (Math.abs(matrix.m30()) < 10 && Math.abs(matrix.m31()) < 10 && Math.abs(matrix.m32()) < 10) {
+            submittedChest = true;
+        }
+    }
 
     public static void onPlotBlock(MovingBlockRenderState state) {
         if (edited != null && edited.equals(state.blockPos)) submitted = state.blockState.getBlock();
@@ -154,6 +165,7 @@ public final class PairClient implements ClientModInitializer {
             }
             return;
         }
+        if (phase == Phase.BOTH) chest = target.west();
         if (stable == 0 && phase == Phase.BOTH && net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("sodium")) {
             edited = target.above();
         }
@@ -163,6 +175,10 @@ public final class PairClient implements ClientModInitializer {
             if (submitted != expected) throw new AssertionError("Expected plot submission " + expected + ", got " + submitted);
             System.out.println("TETO_PAIR_TERRAIN " + name + " " + submitted);
             if (phase == Phase.REPLACED) edited = null;
+        }
+        if (phase == Phase.REPLACED) {
+            if (!submittedChest) throw new AssertionError("No nearby plot chest submitted for " + name);
+            chest = null;
         }
         if (phase == Phase.DRIVE) {
             observedPair = pair;

@@ -277,6 +277,34 @@ index 71c284f..71b1a4c 100644
 
          poseStack.pushPose();
 
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
+index b42abe2..6d4f5a3 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
+@@ -12,6 +12,7 @@ import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+ import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
+ import dev.ryanhcode.sable.sublevel.render.SubLevelRenderData;
+ import net.minecraft.client.Camera;
++import net.minecraft.client.DeltaTracker;
+ import net.minecraft.client.Minecraft;
+ import net.minecraft.client.multiplayer.ClientLevel;
+ import net.minecraft.client.renderer.LevelRenderer;
+@@ -50,11 +51,13 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+     @Final
+     private LevelRenderState levelRenderState;
+
+-    @Inject(method = "extractVisibleBlockEntities", at = @At("RETURN"))
++    // Sodium cancels the vanilla method at HEAD. Run after either renderer has finished.
++    @Inject(method = "extract", at = @At(value = "INVOKE", shift = At.Shift.AFTER,
++            target = "Lnet/minecraft/client/renderer/extract/LevelExtractor;extractVisibleBlockEntities(Lnet/minecraft/client/Camera;FLnet/minecraft/client/renderer/state/level/LevelRenderState;)V"))
+     private void sable$extractBlockEntities(
++            final DeltaTracker deltaTracker,
+             final Camera camera,
+             final float partialTick,
+-            final LevelRenderState levelRenderState,
+             final CallbackInfo ci
+     ) {
+         this.sable$extractSubLevelBlockEntities(camera, partialTick, levelRenderState);
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
 index 3143252..4b65f1b 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java

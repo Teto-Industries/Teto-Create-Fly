@@ -75,6 +75,7 @@ public final class PairServer implements DedicatedServerModInitializer {
             case ASSEMBLED -> expect(Phase.BOTH);
             case BOTH -> {
                 level.setBlockAndUpdate(pair.plot().above(), Blocks.GOLD_BLOCK.defaultBlockState());
+                level.setBlockAndUpdate(pair.plot().west(), Blocks.CHEST.defaultBlockState());
                 expect(Phase.ADDED);
             }
             case ADDED -> {
