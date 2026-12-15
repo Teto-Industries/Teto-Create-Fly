@@ -137,6 +137,7 @@ public final class PairClient implements ClientModInitializer {
                 throw new AssertionError("Expected " + expected + " transitions per chunk for " + name);
             }
         }
+        if (phase == Phase.RESTORED || (away && phase == Phase.AWAY)) checkUnloaded(client.level);
         System.out.println("TETO_PAIR_SEEN " + name + " " + phase + " " + pair);
         Files.createFile(SYNC.resolve(name + "-" + phase));
         if (phase != Phase.RESTORED) {

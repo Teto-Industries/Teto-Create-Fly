@@ -134,6 +134,7 @@ public final class PairServer implements DedicatedServerModInitializer {
                 expect(Phase.RESTORED);
             }
             case RESTORED -> {
+                if (ride == null) checkUnloaded(level);
                 if (RIDE) {
                     if (ride == null) ride = new PairRide();
                     if (!ride.finished(level)) return;

@@ -4,6 +4,7 @@ import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.simulated_team.simulated.content.blocks.steering_wheel.SteeringWheelBlockEntity;
 import dev.simulated_team.simulated.content.blocks.throttle_lever.ThrottleLeverBlockEntity;
+import net.fabricmc.fabric.impl.event.lifecycle.LoadedChunksCache;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -49,6 +50,14 @@ record Pair(UUID id, BlockPos plot) {
         return new Pair(UUID.fromString(lines.getFirst()), BlockPos.of(Long.parseLong(lines.getLast())));
     }
 
+    static void checkUnloaded(Level level) {
+        var container = SubLevelContainer.getContainer(level);
+        var loaded = ((LoadedChunksCache) level).fabric_getLoadedChunks();
+        long stale = loaded.stream().filter(chunk -> container.inBounds(chunk.getPos())).count();
+        System.out.println("TETO_PAIR_PLOT_CHUNKS " + stale);
+        if (stale != 0) throw new AssertionError("Fabric retained " + stale + " plot chunks after disassembly");
+    }
+
     static boolean matches(Level level, Phase phase, Pair pair) {
         var pos = phase.barrel(pair);
         if (!level.getBlockState(pos).is(Blocks.BARREL)
@@ -84,6 +93,9 @@ record Pair(UUID id, BlockPos plot) {
                 && (!level.getBlockState(pos.east()).is(Blocks.IRON_BLOCK)
                 || !level.getBlockState(pos.east(SPAN - 1)).is(Blocks.IRON_BLOCK))) return false;
         if (phase != Phase.RESTORED) {
+            if (phase == Phase.ASSEMBLED && !((LoadedChunksCache) level).fabric_getLoadedChunks().contains(level.getChunkAt(pos))) {
+                throw new AssertionError("Fabric did not see the active plot chunk");
+            }
             return body != null && pair.id.equals(body.getUniqueId()) && container.getSubLevel(pair.id) == body
                     && level.isEmptyBlock(SITE) && level.isEmptyBlock(SITE.below()) && level.isEmptyBlock(SITE.above())
                     && level.getBlockEntity(SITE) == null;
