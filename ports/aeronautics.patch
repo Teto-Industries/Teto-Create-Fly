@@ -743,10 +743,18 @@ index 4ac499c..8f34905 100644
  org.gradle.parallel=true
  org.gradle.caching=true
 diff --git a/gradle/fabric-module.gradle b/gradle/fabric-module.gradle
-index d80390c..a4cc0a3 100644
+index d80390c..65e358c 100644
 --- a/gradle/fabric-module.gradle
 +++ b/gradle/fabric-module.gradle
-@@ -62,19 +62,12 @@ dependencies {
+@@ -14,7 +14,6 @@ sourceSets {
+         java {
+             exclude 'dev/simulated_team/simulated/mixin/diagram/VanillaSubLevelRenderDispatcherMixin.java'
+             exclude 'dev/simulated_team/simulated/mixin/end_sea/VanillaSubLevelRenderDispatcherMixin.java'
+-            exclude 'dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java'
+             exclude 'dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemPropertyFunctionMixin.java'
+             exclude 'dev/eriksonn/aeronautics/mixin/levitite/VanillaChunkedSubLevelRenderDataMixin.java'
+             exclude 'dev/eriksonn/aeronautics/mixin/render/vanilla/LevelRendererMixin.java'
+@@ -62,19 +61,12 @@ dependencies {
      implementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
      implementation "io.github.llamalad7:mixinextras-fabric:${mixinextras_version}"
      implementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
@@ -1776,6 +1784,58 @@ index 0000000..be9237e
 +        load.call(target, input);
 +    }
 +}
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java
+index f3c5cac..3246a8d 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java
+@@ -1,33 +1,27 @@
+ package dev.simulated_team.simulated.mixin.hold_interaction;
+
+-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+-import com.mojang.authlib.GameProfile;
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+ import dev.simulated_team.simulated.util.hold_interaction.HoldInteractionManager;
+-import net.minecraft.client.multiplayer.ClientLevel;
+-import net.minecraft.client.player.AbstractClientPlayer;
+-import net.minecraft.world.entity.player.Input;
+ import net.minecraft.client.player.LocalPlayer;
++import net.minecraft.world.entity.player.Input;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.Inject;
+-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+ @Mixin(LocalPlayer.class)
+-public abstract class LocalPlayerMixin extends AbstractClientPlayer {
+-    public LocalPlayerMixin(final ClientLevel clientLevel, final GameProfile gameProfile) {
+-        super(clientLevel, gameProfile);
++public abstract class LocalPlayerMixin {
++    @ModifyExpressionValue(method = {"isShiftKeyDown", "aiStep", "shouldStopSwimSprinting"},
++            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/player/Input;shift()Z"))
++    private boolean simulated$allowShift(final boolean shift) {
++        return shift && HoldInteractionManager.canCrouch();
+     }
+
+-    @Inject(method = "isShiftKeyDown", at = @At("RETURN"), cancellable = true)
+-    private void simulated$handlerShiftBlock(final CallbackInfoReturnable<Boolean> cir) {
+-        if (cir.getReturnValue() && !HoldInteractionManager.canCrouch()) {
+-            cir.setReturnValue(false);
++    // Filter the comparison, packet and last-sent cache alike. Cockpit controls still need the raw key.
++    @ModifyExpressionValue(method = "sendChanges", at = @At(value = "FIELD",
++            target = "Lnet/minecraft/client/player/ClientInput;keyPresses:Lnet/minecraft/world/entity/player/Input;"))
++    private Input simulated$filterSentInput(final Input keys) {
++        if (!keys.shift() || HoldInteractionManager.canCrouch()) {
++            return keys;
+         }
+-    }
+-
+-    @WrapOperation(method = "tick", at = @At(value = "FIELD", target = "Lnet/minecraft/client/player/Input;shiftKeyDown:Z"))
+-    private boolean simulated$shhhhDontTellTheServer(final Input instance, final Operation<Boolean> original) {
+-        return original.call(instance) && HoldInteractionManager.canCrouch();
++        return new Input(keys.forward(), keys.backward(), keys.left(), keys.right(), keys.jump(), false, keys.sprint());
+     }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java
 index 8aaf66d..58badcd 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java
@@ -2090,10 +2150,18 @@ index bfc548f..225684d 100644
              if (controller.allowsEditing() && NameplateBlockEntity.canPlayerReach(controller, context.player())) {
                  controller.setName(this.name, true, context.player());
 diff --git a/simulated/src/main/resources/simulated.mixins.json b/simulated/src/main/resources/simulated.mixins.json
-index f39d27a..38ad9a8 100644
+index f39d27a..81410aa 100644
 --- a/simulated/src/main/resources/simulated.mixins.json
 +++ b/simulated/src/main/resources/simulated.mixins.json
-@@ -67,6 +67,7 @@
+@@ -24,6 +24,7 @@
+     "hold_interaction.GoggleOverlayRendererMixin",
+     "hold_interaction.KeyboardHandlerMixin",
+     "hold_interaction.KeyMappingInvoker",
++    "hold_interaction.LocalPlayerMixin",
+     "hold_interaction.MouseHandlerMixin",
+     "linked_typewriter.PonderTooltipHandlerMixin",
+     "new_ponder.PonderSceneRegistryMixin",
+@@ -67,6 +68,7 @@
      "create_assembly.ElevatorPulleyBlockEntityMixin",
      "create_assembly.LinearActuatorBlockEntityMixin",
      "create_assembly.MechanicalBearingBlockEntityMixin",
