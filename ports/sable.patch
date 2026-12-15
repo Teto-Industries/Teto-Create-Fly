@@ -978,6 +978,110 @@ index 2df2641..856f486 100644
      }
 
      @Inject(method = "isSectionCompiledAndVisible", at = @At("HEAD"), cancellable = true)
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/vanilla/ViewAreaMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/vanilla/ViewAreaMixin.java
+index 43a3134..e7f6a1e 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/vanilla/ViewAreaMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/vanilla/ViewAreaMixin.java
+@@ -1,37 +1,78 @@
+ package dev.ryanhcode.sable.mixin.sublevel_render.impl.vanilla;
+
+ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+-import dev.ryanhcode.sable.mixinterface.plot.SubLevelContainerHolder;
+-import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+-import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
+-import dev.ryanhcode.sable.sublevel.render.SubLevelRenderData;
+-import net.minecraft.client.Minecraft;
++import net.minecraft.client.multiplayer.ClientLevel;
+ import net.minecraft.client.renderer.extract.LevelExtractor;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.block.state.BlockState;
+ import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
+ import org.spongepowered.asm.mixin.injection.At;
+ import org.spongepowered.asm.mixin.injection.Inject;
+ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+-/**
+- * Makes view area calls redirect to data renderers
+- */
+-// mc26.3: ViewArea#setDirty moved to LevelExtractor#setSectionDirty.
+-@Mixin(LevelExtractor.class)
++import static net.minecraft.core.SectionPos.blockToSectionCoord;
++
++// Sodium overwrites the block and neighbor paths to bypass setSectionDirty(IIIZ).
++@Mixin(value = LevelExtractor.class, priority = 1002)
+ public class ViewAreaMixin {
++    @Shadow private ClientLevel level;
++
++    @Inject(method = "setBlockDirty(Lnet/minecraft/core/BlockPos;Z)V", at = @At("HEAD"), cancellable = true)
++    private void sable$dirtyBlock(BlockPos pos, boolean playerChanged, CallbackInfo ci) {
++        sable$dirtyBlocks(pos.getX(), pos.getY(), pos.getZ(), pos.getX(), pos.getY(), pos.getZ(), ci);
++    }
++
++    // The state overload normally exits early for identical states, even for BE redraws.
++    @Inject(method = "setBlockDirty(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/block/state/BlockState;)V",
++            at = @At("HEAD"), cancellable = true)
++    private void sable$dirtyState(BlockPos pos, BlockState before, BlockState after, CallbackInfo ci) {
++        if (before == after) sable$dirtyBlock(pos, false, ci);
++    }
++
++    @Inject(method = "setBlocksDirty(IIIIII)V", at = @At("HEAD"), cancellable = true)
++    private void sable$dirtyBlockRange(int x, int y, int z, int maxX, int maxY, int maxZ, CallbackInfo ci) {
++        sable$dirtyBlocks(x, y, z, maxX, maxY, maxZ, ci);
++    }
+
++    @Unique
++    private void sable$dirtyBlocks(int x, int y, int z, int maxX, int maxY, int maxZ, CallbackInfo ci) {
++        // Include faces, lighting and AO sampled from across a section boundary.
++        sable$dirtySections(blockToSectionCoord(x - 1), blockToSectionCoord(y - 1), blockToSectionCoord(z - 1),
++                blockToSectionCoord(maxX + 1), blockToSectionCoord(maxY + 1), blockToSectionCoord(maxZ + 1), ci);
++    }
++
++    @Inject(method = "setSectionDirtyWithNeighbors(III)V", at = @At("HEAD"), cancellable = true)
++    private void sable$dirtyNeighbors(int x, int y, int z, CallbackInfo ci) {
++        sable$dirtySections(x - 1, y - 1, z - 1, x + 1, y + 1, z + 1, ci);
++    }
++
++    // Both setSectionRangeDirty and the public three-argument overload funnel here.
+     @Inject(method = "setSectionDirty(IIIZ)V", at = @At("HEAD"), cancellable = true)
+-    private void sable$setDirty(final int x, final int y, final int z, final boolean playerChanged, final CallbackInfo ci) {
+-        final SubLevelContainer plotContainer = ((SubLevelContainerHolder) Minecraft.getInstance().level).sable$getPlotContainer();
+-        final LevelPlot plot = plotContainer.getPlot(x, z);
+-
+-        if (plot != null) {
+-            // Null until the sub-level's render data exists (vanilla's section dispatcher
+-            // may not be built yet); dirty marking resumes on its own once it does.
+-            final SubLevelRenderData renderData = ((ClientSubLevel) plot.getSubLevel()).getRenderData();
+-            if (renderData != null) {
+-                renderData.setDirty(x, y, z, playerChanged);
++    private void sable$setDirty(int x, int y, int z, boolean playerChanged, CallbackInfo ci) {
++        sable$dirtySections(x, y, z, x, y, z, ci);
++    }
++
++    @Unique
++    private void sable$dirtySections(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, CallbackInfo ci) {
++        var container = SubLevelContainer.getContainer(this.level);
++        if (container == null) return;
++
++        boolean plotsOnly = true;
++        for (int x = minX; x <= maxX; x++) {
++            for (int z = minZ; z <= maxZ; z++) {
++                var plot = container.getPlot(x, z);
++                if (plot == null) {
++                    plotsOnly = false;
++                    continue;
++                }
++                for (int y = minY; y <= maxY; y++) {
++                    plot.sable$invalidateSection(x, y, z);
++                }
+             }
+-            ci.cancel();
+         }
++        // Mixed ranges still need the world renderer for their non-plot sections.
++        if (plotsOnly) ci.cancel();
+     }
+ }
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
 index 3143252..4b65f1b 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
@@ -1083,10 +1187,23 @@ index ed22a72..f79f3d3 100644
              this.interpolator.getSampleAt(state.lastInterpolationTick, this.lastPose);
          }
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java b/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java
-index bbb0332..69207bf 100644
+index bbb0332..29171e8 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java
-@@ -387,8 +387,10 @@ public abstract class LevelPlot {
+@@ -102,6 +102,12 @@ public abstract class LevelPlot {
+     public int sable$getRenderRevision(final long sectionNode) {
+         return this.sable$renderRevisions.getOrDefault(sectionNode, 0);
+     }
++
++    @ApiStatus.Internal
++    public void sable$invalidateSection(int x, int y, int z) {
++        this.sable$renderRevisions.mergeInt(SectionPos.asLong(x, y, z), 1, Integer::sum);
++    }
++
+     /**
+      * If the plot should expand and add new chunks when blocks reach the edge of existing chunks.
+      */
+@@ -387,8 +393,10 @@ public abstract class LevelPlot {
              final LevelChunk levelChunk = chunk.getChunk();
              assert levelChunk != null;
 
@@ -1098,7 +1215,7 @@ index bbb0332..69207bf 100644
 
              this.onRemoveChunkHolder(levelChunk);
          }
-@@ -479,8 +481,16 @@ public abstract class LevelPlot {
+@@ -479,8 +487,16 @@ public abstract class LevelPlot {
                  serverSubLevel.getReactionWheelManager().wheelChanged(pos, reactionWheel, false);
          }
 
@@ -1109,7 +1226,7 @@ index bbb0332..69207bf 100644
 +            for (int x = (pos.getX() - 1) >> 4; x <= (pos.getX() + 1) >> 4; x++) {
 +                for (int y = (pos.getY() - 1) >> 4; y <= (pos.getY() + 1) >> 4; y++) {
 +                    for (int z = (pos.getZ() - 1) >> 4; z <= (pos.getZ() + 1) >> 4; z++) {
-+                        this.sable$renderRevisions.mergeInt(SectionPos.asLong(x, y, z), 1, Integer::sum);
++                        this.sable$invalidateSection(x, y, z);
 +                    }
 +                }
 +            }

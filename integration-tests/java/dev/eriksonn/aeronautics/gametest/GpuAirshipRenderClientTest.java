@@ -1,6 +1,7 @@
 package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.content.decoration.copycat.CopycatBlockEntity;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import dev.eriksonn.aeronautics.index.AeroBlocks;
@@ -22,6 +23,7 @@ import net.minecraft.client.Options;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
@@ -85,6 +87,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             flight(context, server, ship);
             edit(context, server, ship);
             if (context.computeOnClient(client -> liveBuffers()) != -1) {
+                redraw(context, server, ship);
                 reload(context);
                 fog(context, server);
             }
@@ -240,6 +243,44 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
         pipeline.resetVelocity(body);
         pipeline.teleport(body, pose.position(), pose.orientation());
         body.updateBoundingBox();
+    }
+
+    private static void redraw(ClientGameTestContext context, TestServerContext server, Ship ship) {
+        var pos = ship.plot.offset(-4, 3, 5);
+        var panel = AllBlocks.COPYCAT_PANEL.defaultBlockState();
+        server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(pos, panel));
+        context.waitFor(client -> client.level.getBlockEntity(pos) instanceof CopycatBlockEntity);
+        context.waitTicks(10);
+        context.runOnClient(client -> {
+            var plot = SubLevelContainer.getContainer(client.level).getSubLevel(ship.id).getPlot();
+            var node = SectionPos.asLong(pos);
+            int revision = plot.sable$getRenderRevision(node);
+            client.levelExtractor.setBlockDirty(pos, panel, panel);
+            if (revision == plot.sable$getRenderRevision(node)) throw new AssertionError("Same-state redraw missed");
+            revision = plot.sable$getRenderRevision(node);
+            client.level.setSectionDirtyWithNeighbors(SectionPos.x(node), SectionPos.y(node), SectionPos.z(node));
+            if (revision == plot.sable$getRenderRevision(node)) throw new AssertionError("Light-only redraw missed");
+            ((CopycatBlockEntity) client.level.getBlockEntity(pos)).setMaterial(Blocks.WOOL.red().defaultBlockState());
+        });
+        var red = read(screenshot(context, "copycat-red"));
+        // Client-only material change: no replacement snapshot can mask a missed dirty hook.
+        context.runOnClient(client -> {
+            ((CopycatBlockEntity) client.level.getBlockEntity(pos)).setMaterial(Blocks.WOOL.lime().defaultBlockState());
+            if (client.level.getBlockState(pos) != panel) throw new AssertionError("Copycat wrapper changed");
+        });
+        var lime = read(screenshot(context, "copycat-lime"));
+        int changed = 0;
+        for (int y = red.getHeight() / 3; y < red.getHeight() * 3 / 4; y++) {
+            for (int x = red.getWidth() / 4; x < red.getWidth() * 3 / 4; x++) {
+                int a = red.getRGB(x, y), b = lime.getRGB(x, y);
+                if (red(a) > green(a) + 35 && green(b) > red(b) + 20) changed++;
+            }
+        }
+        System.out.println("TETO_GPU copycatPixels=" + changed);
+        if (changed < 40) throw new AssertionError("Copycat material not redrawn");
+        server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState()));
+        context.waitFor(client -> client.level.isEmptyBlock(pos));
+        context.waitTicks(5);
     }
 
     private static void reload(ClientGameTestContext context) {
