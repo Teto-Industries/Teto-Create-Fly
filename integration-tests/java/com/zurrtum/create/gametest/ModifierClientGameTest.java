@@ -1,9 +1,13 @@
 package com.zurrtum.create.gametest;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.client.AllKeys;
+import com.zurrtum.create.client.content.kinetics.turntable.TurntableHandler;
+import com.zurrtum.create.content.kinetics.turntable.TurntableBlockEntity;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.KeyMapping;
 
 public final class ModifierClientGameTest implements FabricClientGameTest {
@@ -34,5 +38,34 @@ public final class ModifierClientGameTest implements FabricClientGameTest {
                 KeyMapping.resetMapping();
             }
         });
+        try (var world = context.worldBuilder().create()) {
+            context.waitFor(client -> client.player != null && client.gui.screen() == null);
+            context.runOnClient(client -> {
+                var player = client.player;
+                var pos = player.blockPosition();
+                client.level.setBlockAndUpdate(pos, AllBlocks.TURNTABLE.defaultBlockState());
+                var table = (TurntableBlockEntity) client.level.getBlockEntity(pos);
+                table.setSpeed(30);
+                player.setPos(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+                player.setOnGround(true);
+                float yaw = player.getYRot();
+                float body = player.yBodyRot;
+                TurntableHandler.gameRenderFrame(client, DeltaTracker.ONE);
+                if (Math.abs(player.getYRot() - yaw + 20) > 0.001f || Math.abs(player.yBodyRot - body + 20) > 0.001f) {
+                    throw new AssertionError("Turntable yaw/body deltas: " + (player.getYRot() - yaw)
+                            + "/" + (player.yBodyRot - body));
+                }
+                player.setPos(player.getX() + 0.375, player.getY(), player.getZ());
+                TurntableHandler.gameRenderFrame(client, DeltaTracker.ONE);
+                if (Math.abs(player.getYRot() - yaw + 25) > 0.001f) {
+                    throw new AssertionError("Turntable did not attenuate rotation near the edge");
+                }
+                player.setOnGround(false);
+                TurntableHandler.gameRenderFrame(client, DeltaTracker.ONE);
+                if (Math.abs(player.getYRot() - yaw + 25) > 0.001f) {
+                    throw new AssertionError("Turntable rotated an airborne player");
+                }
+            });
+        }
     }
 }

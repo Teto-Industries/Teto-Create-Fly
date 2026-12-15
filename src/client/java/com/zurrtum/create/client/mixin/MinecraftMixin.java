@@ -148,6 +148,12 @@ public abstract class MinecraftMixin {
         RendererReloadCache.onReloadLevelRenderer();
     }
 
+    @Inject(method = "renderFrame(Z)V", at = @At("HEAD"))
+    private void rotateOnTurntable(boolean renderLevel, CallbackInfo ci) {
+        Minecraft mc = (Minecraft) (Object) this;
+        TurntableHandler.gameRenderFrame(mc, mc.getDeltaTracker());
+    }
+
     @Inject(method = "tick()V", at = @At("HEAD"))
     private void tickPre(CallbackInfo ci) {
         Minecraft mc = (Minecraft) (Object) this;
@@ -211,7 +217,6 @@ public abstract class MinecraftMixin {
         Create.VALUE_SETTINGS_HANDLER.tick(mc);
         ScrollValueHandler.tick(mc);
         ContraptionPlayerPassengerRotation.tick(mc);
-        TurntableHandler.tick(mc);
         ChainConveyorInteractionHandler.clientTick(mc);
         ChainConveyorRidingHandler.clientTick(mc);
         ChainConveyorConnectionHandler.clientTick(mc);
