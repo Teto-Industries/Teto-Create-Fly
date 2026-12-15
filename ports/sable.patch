@@ -583,6 +583,29 @@ index 0000000..c801358
 +        return plot != null && ((ServerSubLevel) plot.getSubLevel()).getTrackingPlayers().contains(player.getUUID());
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rendering/EntityRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rendering/EntityRendererMixin.java
+index 57f6eb4..8fdfe3b 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rendering/EntityRendererMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rendering/EntityRendererMixin.java
+@@ -118,10 +118,14 @@ public abstract class EntityRendererMixin {
+         final ClientSubLevel subLevel = Sable.HELPER.getContainingClient(entity);
+
+         if (subLevel != null) {
+-            final Vec3 globalPos = subLevel.renderPose().transformPosition(entity.position());
+-            final AABB aabb = new AABB(globalPos.x - 2.0D, globalPos.y - 2.0D, globalPos.z - 2.0D, globalPos.x + 2.0D, globalPos.y + 2.0D, globalPos.z + 2.0D);
+-
+-            cir.setReturnValue(culler.isVisible(aabb));
++            final AABB local = this.getBoundingBoxForCulling(entity, partialTicks);
++            if (!Double.isFinite(local.getSize()) || local.getSize() == 0.0) {
++                cir.setReturnValue(true);
++                return;
++            }
++            // Enclose all eight transformed corners, including e.g. a bearing's swept blades.
++            final AABB world = new BoundingBox3d(local).transform(subLevel.renderPose(partialTicks)).toMojang();
++            cir.setReturnValue(culler.isVisible(world.inflate(0.5)));
+
+             return;
+         }
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderDispatcherMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderDispatcherMixin.java
 index 01189d3..f240364 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderDispatcherMixin.java

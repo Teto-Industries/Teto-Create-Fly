@@ -31,6 +31,7 @@ public final class RotorClientGameTest implements FabricClientGameTest {
     public void runTest(ClientGameTestContext context) {
         checkRotation(context, PropellerBearingContraptionEntity.class, "rotor");
         checkRotation(context, ControlledContraptionEntity.class, "sail");
+        new PlotSailClientGameTest().runTest(context);
     }
 
     private static void checkRotation(ClientGameTestContext context, Class<? extends ControlledContraptionEntity> type,
