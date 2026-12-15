@@ -4746,10 +4746,10 @@ index 8aceee3..de8267a 100644
  }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/PlotKinetics.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/PlotKinetics.java
 new file mode 100644
-index 0000000..fab72fb
+index 0000000..79282df
 --- /dev/null
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/PlotKinetics.java
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,307 @@
 +// Keep the runtime helper outside the reserved mixin package.
 +package dev.simulated_team.simulated.compat.create;
 +
@@ -4759,6 +4759,7 @@ index 0000000..fab72fb
 +import com.zurrtum.create.client.flywheel.api.visual.BlockEntityVisual;
 +import com.zurrtum.create.client.flywheel.api.visual.Effect;
 +import com.zurrtum.create.client.flywheel.api.visual.EffectVisual;
++import com.zurrtum.create.client.flywheel.api.visual.LightUpdatedVisual;
 +import com.zurrtum.create.client.flywheel.api.visual.ShaderLightVisual;
 +import com.zurrtum.create.client.flywheel.api.visual.TickableVisual;
 +import com.zurrtum.create.client.flywheel.api.visual.DynamicVisual;
@@ -4800,23 +4801,25 @@ index 0000000..fab72fb
 +    }
 +
 +    public void include(ClientSubLevel body, KineticBlockEntity entity) {
-+        plots.computeIfAbsent(body, Plot::new).visible.put(entity, Boolean.TRUE);
++        Plot plot = plots.computeIfAbsent(body, Plot::new);
++        plot.samples.computeIfAbsent(entity, ignored -> new Sample()).visible = true;
++        plot.visible = true;
 +    }
 +
 +    public boolean prepare(VisualizationManagerImpl manager, float partialTick) {
 +        if (plots.isEmpty()) return false;
 +        boolean changed = false;
++        boolean createsInstances = false;
 +        var iterator = plots.values().iterator();
 +        while (iterator.hasNext()) {
 +            Plot plot = iterator.next();
-+            if (plot.visible.isEmpty()) {
-+                plot.lights.clear();
++            if (!plot.visible) {
 +                manager.effects().queueRemove(plot);
 +                changed = true;
 +                iterator.remove();
 +                continue;
 +            }
-+            plot.capture(partialTick);
++            createsInstances |= plot.capture(partialTick);
 +            if (!plot.queued) {
 +                manager.effects().queueAdd(plot);
 +                plot.queued = true;
@@ -4827,7 +4830,11 @@ index 0000000..fab72fb
 +        if (changed && manager.getEngineImpl() != null && manager.effects() instanceof VisualManagerImpl<?, ?> effects) {
 +            effects.processQueue(manager.getEngineImpl().createVisualizationContext(), partialTick);
 +        }
-+        return true;
++        return createsInstances;
++    }
++
++    public boolean hasPlots() {
++        return !plots.isEmpty();
 +    }
 +
 +    public int instanceCount() {
@@ -4838,11 +4845,21 @@ index 0000000..fab72fb
 +        plots.clear();
 +    }
 +
++    private static final class Sample {
++        final BlockPos.MutableBlockPos world = new BlockPos.MutableBlockPos();
++        BlockState state;
++        boolean visible;
++        int light = -1;
++    }
++
 +    private static final class Plot implements Effect {
 +        final ClientSubLevel body;
 +        final BlockPos origin;
-+        final Map<KineticBlockEntity, Boolean> visible = new IdentityHashMap<>();
-+        final Map<KineticBlockEntity, Integer> lights = new IdentityHashMap<>();
++        final Map<KineticBlockEntity, Sample> samples = new IdentityHashMap<>();
++        final Vector3d center = new Vector3d();
++        final BlockPos.MutableBlockPos world = new BlockPos.MutableBlockPos();
++        boolean visible;
++        volatile boolean lightDirty;
 +        final Vector3d position = new Vector3d();
 +        final Matrix4f transform = new Matrix4f();
 +        final BlockPos.MutableBlockPos min = new BlockPos.MutableBlockPos();
@@ -4861,7 +4878,7 @@ index 0000000..fab72fb
 +        }
 +
 +        // Read Sable's mutable interpolated pose and parent lighting on the client thread.
-+        void capture(float partialTick) {
++        boolean capture(float partialTick) {
 +            var pose = body.renderPose(partialTick);
 +            var pivot = pose.rotationPoint();
 +            var scale = pose.scale();
@@ -4870,22 +4887,40 @@ index 0000000..fab72fb
 +                    .scale((float) scale.x(), (float) scale.y(), (float) scale.z())
 +                    .translate((float) (origin.getX() - pivot.x()), (float) (origin.getY() - pivot.y()),
 +                            (float) (origin.getZ() - pivot.z()));
-+            lights.clear();
++            visible = false;
++            boolean createsInstances = false;
++            boolean relight = lightDirty;
++            lightDirty = false;
 +            min.set(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE);
 +            max.set(Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE);
-+            var center = new Vector3d();
-+            for (var entity : visible.keySet()) {
++            var iterator = samples.entrySet().iterator();
++            while (iterator.hasNext()) {
++                var entry = iterator.next();
++                var sample = entry.getValue();
++                if (!sample.visible) {
++                    iterator.remove();
++                    continue;
++                }
++                sample.visible = false;
++                var entity = entry.getKey();
++                if (sample.state != entity.getBlockState()) {
++                    sample.state = entity.getBlockState();
++                    createsInstances = true;
++                }
 +                var pos = entity.getBlockPos();
 +                pose.transformPosition(center.set(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5));
-+                var world = BlockPos.containing(center.x, center.y, center.z);
-+                lights.put(entity, LightCoordsUtil.getLightCoords(level(), world));
++                world.set(center.x, center.y, center.z);
++                if (relight || sample.light == -1 || !sample.world.equals(world)) {
++                    sample.world.set(world);
++                    sample.light = LightCoordsUtil.getLightCoords(level(), world);
++                }
 +                // Include the rotating geometry and one block for smooth light sampling.
 +                min.set(Math.min(min.getX(), (world.getX() - 2) >> 4), Math.min(min.getY(), (world.getY() - 2) >> 4),
 +                        Math.min(min.getZ(), (world.getZ() - 2) >> 4));
 +                max.set(Math.max(max.getX(), (world.getX() + 2) >> 4), Math.max(max.getY(), (world.getY() + 2) >> 4),
 +                        Math.max(max.getZ(), (world.getZ() + 2) >> 4));
 +            }
-+            visible.clear();
++            return createsInstances;
 +        }
 +
 +        @Override
@@ -4895,7 +4930,7 @@ index 0000000..fab72fb
 +    }
 +
 +    private static final class Machinery implements EffectVisual<Plot>, SimpleDynamicVisual,
-+            SimpleTickableVisual, ShaderLightVisual {
++            SimpleTickableVisual, ShaderLightVisual, LightUpdatedVisual {
 +        SectionCollector collector;
 +        long minSection, maxSection;
 +        final Plot plot;
@@ -4915,6 +4950,12 @@ index 0000000..fab72fb
 +                delete();
 +                throw failure;
 +            }
++        }
++
++        @Override
++        public void updateLight(float partialTick) {
++            // Light callbacks can run alongside beginFrame. Only capture reads the world.
++            plot.lightDirty = true;
 +        }
 +
 +        @Override
@@ -4962,18 +5003,19 @@ index 0000000..fab72fb
 +            while (iterator.hasNext()) {
 +                var entry = iterator.next();
 +                var entity = entry.getKey();
-+                if (!plot.lights.containsKey(entity) || entity.getBlockState() != entry.getValue().state) {
++                var sample = plot.samples.get(entity);
++                if (sample == null || sample.state != entry.getValue().state) {
 +                    entry.getValue().visual.delete();
 +                    iterator.remove();
 +                }
 +            }
-+            plot.lights.forEach((entity, light) -> {
++            plot.samples.forEach((entity, sample) -> {
 +                Part part = parts.get(entity);
 +                if (part == null) {
 +                    part = new Part(embedding, entity, partialTick);
 +                    parts.put(entity, part);
 +                }
-+                part.update(entity, light, partialTick);
++                part.update(entity, sample.light, partialTick);
 +            });
 +            plot.instances = parts.size();
 +        }
@@ -5016,10 +5058,10 @@ index 0000000..fab72fb
 +    }
 +}
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/VisualizationManagerImplMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/VisualizationManagerImplMixin.java
-index 45adfc1..09a6515 100644
+index 45adfc1..d3547e2 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/VisualizationManagerImplMixin.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/VisualizationManagerImplMixin.java
-@@ -1,7 +1,15 @@
+@@ -1,7 +1,16 @@
  package dev.simulated_team.simulated.mixin.sable_render;
 
  import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
@@ -5032,10 +5074,11 @@ index 45adfc1..09a6515 100644
 +import org.spongepowered.asm.mixin.Shadow;
 +import org.spongepowered.asm.mixin.Unique;
 +import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++import net.minecraft.core.Vec3i;
  import net.minecraft.world.level.LevelAccessor;
  import org.spongepowered.asm.mixin.Mixin;
  import org.spongepowered.asm.mixin.injection.At;
-@@ -9,7 +17,36 @@ import org.spongepowered.asm.mixin.injection.Inject;
+@@ -9,7 +18,43 @@ import org.spongepowered.asm.mixin.injection.Inject;
  import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
  @Mixin(value = VisualizationManagerImpl.class, remap = false)
@@ -5043,7 +5086,8 @@ index 45adfc1..09a6515 100644
 +public class VisualizationManagerImplMixin implements PlotKinetics.Owner {
 +    @Shadow @Final private TaskExecutorImpl taskExecutor;
 +    @Shadow @Final private Flag frameFlag;
-+    @Unique private boolean simulated$plotFrame;
++    @Unique private boolean simulated$createsInstances;
++    @Unique private Vec3i simulated$origin;
 +    @Unique private final PlotKinetics simulated$plots = new PlotKinetics();
 +
 +    @Override
@@ -5054,7 +5098,9 @@ index 45adfc1..09a6515 100644
 +    @Inject(method = "beginFrame", at = @At(value = "INVOKE",
 +            target = "Lcom/zurrtum/create/client/flywheel/api/task/Plan;execute(Lcom/zurrtum/create/client/flywheel/api/task/TaskExecutor;Ljava/lang/Object;)V"))
 +    private void simulated$preparePlots(RenderContext context, CallbackInfo ci) {
-+        simulated$plotFrame = simulated$plots.prepare((VisualizationManagerImpl) (Object) this, context.partialTick());
++        var manager = (VisualizationManagerImpl) (Object) this;
++        simulated$origin = manager.renderOrigin();
++        simulated$createsInstances = simulated$plots.prepare(manager, context.partialTick());
 +    }
 +
 +    // DrawManager.flush drains the instancer creation queue. The regular render
@@ -5062,7 +5108,11 @@ index 45adfc1..09a6515 100644
 +    @Inject(method = "beginFrame", at = @At(value = "INVOKE",
 +            target = "Lcom/zurrtum/create/client/flywheel/api/backend/Engine;flush(Lcom/zurrtum/create/client/flywheel/backend/engine/CrumblingBlockManager;Lcom/zurrtum/create/client/flywheel/api/backend/RenderContext;)V"))
 +    private void simulated$finishPlots(RenderContext context, CallbackInfo ci) {
-+        if (simulated$plotFrame) taskExecutor.syncUntil(frameFlag::isRaised);
++        // The frame plan chooses its recreation branch synchronously before dispatching workers.
++        if (simulated$createsInstances || (simulated$plots.hasPlots()
++                && !simulated$origin.equals(((VisualizationManagerImpl) (Object) this).renderOrigin()))) {
++            taskExecutor.syncUntil(frameFlag::isRaised);
++        }
 +    }
 +
 +    @Inject(method = "delete", at = @At("RETURN"))
