@@ -1075,10 +1075,10 @@ index bbb0332..69207bf 100644
      /**
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java
 new file mode 100644
-index 0000000..d9696d0
+index 0000000..0976536
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,199 @@
 +package dev.ryanhcode.sable.sublevel.render;
 +
 +import com.mojang.blaze3d.systems.RenderSystem;
@@ -1180,6 +1180,7 @@ index 0000000..d9696d0
 +        if (geometry.sort != null && geometry.lastEye.distanceToSqr(eye) >= 1.0) {
 +            geometry.resort(eye);
 +        }
++        PlotSprites.activate(geometry.sprites);
 +        return geometry.draw;
 +    }
 +
@@ -1209,12 +1210,14 @@ index 0000000..d9696d0
 +
 +    private static final class Layer implements AutoCloseable {
 +        final MeshData.SortState sort;
++        final net.minecraft.client.renderer.texture.TextureAtlasSprite[] sprites;
 +        StagedVertexBuffer.ExecuteInfo draw;
 +        Vec3 lastEye;
 +
 +        Layer(MeshData data, ByteBufferBuilder storage, BlockPos offset, boolean translucent, Vec3 eye) {
 +            // FluidRenderer emits section-relative positions. Rebase both sources once so all
 +            // sections share the body's transform even when its centre of mass changes.
++            sprites = PlotSprites.collect(data);
 +            var state = data.drawState();
 +            var format = state.format();
 +            var vertices = data.vertexBuffer();
@@ -1272,6 +1275,72 @@ index 0000000..d9696d0
 +        public void close() {
 +            release(draw.vertexBuffer());
 +            release(draw.customIndexBuffer());
++        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSprites.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSprites.java
+new file mode 100644
+index 0000000..5f85a6f
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSprites.java
+@@ -0,0 +1,60 @@
++package dev.ryanhcode.sable.sublevel.render;
++
++import com.mojang.blaze3d.vertex.DefaultVertexFormat;
++import com.mojang.blaze3d.vertex.MeshData;
++import dev.ryanhcode.sable.platform.SableLoaderPlatform;
++import net.fabricmc.fabric.api.client.renderer.v1.sprite.FabricTextureAtlas;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.renderer.texture.TextureAtlasSprite;
++import net.minecraft.data.AtlasIds;
++
++import java.lang.invoke.MethodHandle;
++import java.lang.invoke.MethodHandles;
++import java.lang.invoke.MethodType;
++import java.util.HashSet;
++
++final class PlotSprites {
++    private static final MethodHandle MARK_ACTIVE = lookup();
++    private static final TextureAtlasSprite[] NONE = {};
++
++    private static MethodHandle lookup() {
++        if (!SableLoaderPlatform.INSTANCE.isModLoaded("sodium")) return null;
++        try {
++            var api = Class.forName("net.caffeinemc.mods.sodium.api.texture.SpriteUtil");
++            return MethodHandles.publicLookup().findVirtual(api, "markSpriteActive",
++                    MethodType.methodType(void.class, TextureAtlasSprite.class)).bindTo(api.getField("INSTANCE").get(null));
++        } catch (ReflectiveOperationException e) {
++            throw new IllegalStateException("Cannot access Sodium sprite API", e);
++        }
++    }
++
++    // Resolve the final quad UVs once, including FluidRenderer and model substitutions.
++    static TextureAtlasSprite[] collect(MeshData mesh) {
++        if (MARK_ACTIVE == null) return NONE;
++        var atlas = Minecraft.getInstance().getAtlasManager().getAtlasOrThrow(AtlasIds.BLOCKS);
++        var finder = ((FabricTextureAtlas) atlas).spriteFinder();
++        var sprites = new HashSet<TextureAtlasSprite>();
++        var vertices = mesh.vertexBuffer();
++        var format = mesh.drawState().format();
++        int stride = format.getVertexSize();
++        int uv = format.getElement(DefaultVertexFormat.UV0_SEMANTIC_NAME).offset();
++        for (int i = uv; i < vertices.limit(); i += stride * 4) {
++            float u = 0, v = 0;
++            for (int j = i; j < i + stride * 4; j += stride) {
++                u += vertices.getFloat(j);
++                v += vertices.getFloat(j + 4);
++            }
++            var sprite = finder.find(u * 0.25f, v * 0.25f);
++            if (sprite != null && sprite.isAnimated()) sprites.add(sprite);
++        }
++        return sprites.isEmpty() ? NONE : sprites.toArray(TextureAtlasSprite[]::new);
++    }
++
++    static void activate(TextureAtlasSprite[] sprites) {
++        try {
++            for (var sprite : sprites) MARK_ACTIVE.invokeExact(sprite);
++        } catch (Throwable failure) {
++            throw new IllegalStateException("Cannot activate plot sprites", failure);
 +        }
 +    }
 +}
