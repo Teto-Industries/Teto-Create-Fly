@@ -743,18 +743,19 @@ index 4ac499c..8f34905 100644
  org.gradle.parallel=true
  org.gradle.caching=true
 diff --git a/gradle/fabric-module.gradle b/gradle/fabric-module.gradle
-index d80390c..65e358c 100644
+index d80390c..558ab2a 100644
 --- a/gradle/fabric-module.gradle
 +++ b/gradle/fabric-module.gradle
-@@ -14,7 +14,6 @@ sourceSets {
+@@ -14,8 +14,6 @@ sourceSets {
          java {
              exclude 'dev/simulated_team/simulated/mixin/diagram/VanillaSubLevelRenderDispatcherMixin.java'
              exclude 'dev/simulated_team/simulated/mixin/end_sea/VanillaSubLevelRenderDispatcherMixin.java'
 -            exclude 'dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java'
-             exclude 'dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemPropertyFunctionMixin.java'
+-            exclude 'dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemPropertyFunctionMixin.java'
              exclude 'dev/eriksonn/aeronautics/mixin/levitite/VanillaChunkedSubLevelRenderDataMixin.java'
              exclude 'dev/eriksonn/aeronautics/mixin/render/vanilla/LevelRendererMixin.java'
-@@ -62,19 +61,12 @@ dependencies {
+             exclude 'dev/eriksonn/aeronautics/mixin/render/sodium/DefaultMaterialsMixin.java'
+@@ -62,19 +60,12 @@ dependencies {
      implementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
      implementation "io.github.llamalad7:mixinextras-fabric:${mixinextras_version}"
      implementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
@@ -1836,6 +1837,71 @@ index f3c5cac..3246a8d 100644
 +        return new Input(keys.forward(), keys.backward(), keys.left(), keys.right(), keys.jump(), false, keys.sprint());
      }
  }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemPropertyFunctionMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemPropertyFunctionMixin.java
+index 14cadf5..d50a78e 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemPropertyFunctionMixin.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemPropertyFunctionMixin.java
+@@ -1,42 +1,31 @@
+ package dev.simulated_team.simulated.mixin.lodestone_compat;
+
+-import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+ import dev.simulated_team.simulated.content.navigation_targets.lodestone_compass_compatability.ClientLodestonePositions;
+ import dev.simulated_team.simulated.index.SimDataComponents;
+ import net.minecraft.client.multiplayer.ClientLevel;
+-import net.minecraft.client.renderer.item.CompassItemPropertyFunction;
++import net.minecraft.client.renderer.item.properties.numeric.CompassAngleState;
+ import net.minecraft.core.BlockPos;
+-import net.minecraft.world.entity.Entity;
++import net.minecraft.core.GlobalPos;
+ import net.minecraft.world.item.ItemStack;
+-import org.joml.Vector3d;
++import org.jetbrains.annotations.Nullable;
+ import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.injection.At;
+
+-import java.util.UUID;
+-
+-@Mixin(CompassItemPropertyFunction.class)
++@Mixin(CompassAngleState.class)
+ public abstract class CompassItemPropertyFunctionMixin {
+-
+-    @Shadow protected abstract float getRotationTowardsCompassTarget(Entity entity, long ticks, BlockPos pos);
+-
+-	@Shadow
+-	protected abstract float getRandomlySpinningRotation(int seed, long ticks);
+-
+-	@WrapMethod(method = "getCompassRotation")
+-    private float simulated$prioritizeID(final ItemStack stack, final ClientLevel level, final int seed, final Entity entity, final Operation<Float> original) {
+-        if (stack.has(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER)) {
+-	        final UUID trackerID = stack.get(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER);
+-	        final ClientLodestonePositions positions = ClientLodestonePositions.clientPositions.get(level);
+-
+-	        final Vector3d pos = positions.CLIENT_LODESTONE_MAP.get(trackerID);
+-			if (pos != null) {
+-				return this.getRotationTowardsCompassTarget(entity, level.getGameTime(), BlockPos.containing(pos.x, pos.y, pos.z));
+-			} else {
+-				return this.getRandomlySpinningRotation(seed, level.getGameTime());
+-			}
++    @ModifyExpressionValue(method = "calculate", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/client/renderer/item/properties/numeric/CompassAngleState$CompassTarget;get("
++                    + "Lnet/minecraft/client/multiplayer/ClientLevel;Lnet/minecraft/world/item/ItemStack;"
++                    + "Lnet/minecraft/world/entity/ItemOwner;)Lnet/minecraft/core/GlobalPos;"))
++    private @Nullable GlobalPos simulated$liveTarget(@Nullable final GlobalPos vanilla, final ItemStack stack,
++                                                   final ClientLevel level) {
++        final var id = stack.get(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER);
++        if (id == null) {
++            return vanilla;
+         }
+-
+-        return original.call(stack, level, seed, entity);
++        // A missing update must spin, not point to the plot's storage coordinates.
++        final var pos = ClientLodestonePositions.clientPositions.get(level).CLIENT_LODESTONE_MAP.get(id);
++        return pos == null ? null : GlobalPos.of(level.dimension(), BlockPos.containing(pos.x, pos.y, pos.z));
+     }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java
 index 8aaf66d..58badcd 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java
@@ -2150,18 +2216,21 @@ index bfc548f..225684d 100644
              if (controller.allowsEditing() && NameplateBlockEntity.canPlayerReach(controller, context.player())) {
                  controller.setName(this.name, true, context.player());
 diff --git a/simulated/src/main/resources/simulated.mixins.json b/simulated/src/main/resources/simulated.mixins.json
-index f39d27a..81410aa 100644
+index f39d27a..8d2e75d 100644
 --- a/simulated/src/main/resources/simulated.mixins.json
 +++ b/simulated/src/main/resources/simulated.mixins.json
-@@ -24,6 +24,7 @@
+@@ -24,8 +24,10 @@
      "hold_interaction.GoggleOverlayRendererMixin",
      "hold_interaction.KeyboardHandlerMixin",
      "hold_interaction.KeyMappingInvoker",
 +    "hold_interaction.LocalPlayerMixin",
      "hold_interaction.MouseHandlerMixin",
      "linked_typewriter.PonderTooltipHandlerMixin",
++    "lodestone_compat.CompassItemPropertyFunctionMixin",
      "new_ponder.PonderSceneRegistryMixin",
-@@ -67,6 +68,7 @@
+     "new_ponder.PonderTooltipHandlerAccessor",
+     "new_ponder.PonderTooltipHandlerMixin",
+@@ -67,6 +69,7 @@
      "create_assembly.ElevatorPulleyBlockEntityMixin",
      "create_assembly.LinearActuatorBlockEntityMixin",
      "create_assembly.MechanicalBearingBlockEntityMixin",

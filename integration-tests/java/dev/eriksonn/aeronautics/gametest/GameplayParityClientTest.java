@@ -6,14 +6,25 @@ import dev.ryanhcode.sable.mixinterface.entity.entity_sublevel_collision.EntityM
 import dev.ryanhcode.sable.mixinterface.player_freezing.PlayerFreezeExtension;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
+import dev.simulated_team.simulated.content.navigation_targets.lodestone_compass_compatability.ClientLodestonePositions;
+import dev.simulated_team.simulated.index.SimDataComponents;
 import dev.simulated_team.simulated.util.hold_interaction.BlockHoldInteraction;
 import dev.simulated_team.simulated.util.hold_interaction.HoldInteractionManager;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.item.properties.numeric.CompassAngleState;
+import net.minecraft.core.GlobalPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.entity.player.Input;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.LodestoneTracker;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 
 public final class GameplayParityClientTest implements FabricClientGameTest {
     @Override
@@ -23,6 +34,7 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
             context.waitTicks(10);
             context.runOnClient(GameplayParityClientTest::freeze);
             context.runOnClient(GameplayParityClientTest::hold);
+            context.runOnClient(GameplayParityClientTest::compass);
         }
     }
 
@@ -86,6 +98,32 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
             player.input.keyPresses = original;
             HoldInteractionManager.tick(mc.level, player);
             player.sendChanges();
+        }
+    }
+
+    private static void compass(Minecraft mc) {
+        var id = UUID.randomUUID();
+        var positions = ClientLodestonePositions.clientPositions.get(mc.level).CLIENT_LODESTONE_MAP;
+        var angle = new CompassAngleState(false, CompassAngleState.CompassTarget.LODESTONE);
+        var origin = mc.player.blockPosition();
+        var tracked = Items.COMPASS.getDefaultInstance();
+        tracked.set(DataComponents.LODESTONE_TRACKER, new LodestoneTracker(
+                Optional.of(GlobalPos.of(mc.level.dimension(), origin.north(40))), true));
+        tracked.set(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER, id);
+        try {
+            for (var pos : List.of(origin.east(40), origin.west(40))) {
+                positions.put(id, new Vector3d(pos.getX(), pos.getY(), pos.getZ()));
+                var control = Items.COMPASS.getDefaultInstance();
+                control.set(DataComponents.LODESTONE_TRACKER, new LodestoneTracker(
+                        Optional.of(GlobalPos.of(mc.level.dimension(), pos)), true));
+                float expected = angle.get(control, mc.level, mc.player, 0);
+                float actual = angle.get(tracked, mc.level, mc.player, 0);
+                if (expected != actual) {
+                    throw new AssertionError("Moving lodestone at " + pos + ": expected " + expected + ", got " + actual);
+                }
+            }
+        } finally {
+            positions.remove(id);
         }
     }
 }
