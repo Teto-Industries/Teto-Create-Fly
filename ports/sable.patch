@@ -265,6 +265,39 @@ index 4c83e04..6e66c28 100644
      }
 
      @Override
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/AbstractSableMixinPlugin.java b/src/main/java/dev/ryanhcode/sable/mixin/AbstractSableMixinPlugin.java
+index cda29cc..a7c3e9e 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/AbstractSableMixinPlugin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/AbstractSableMixinPlugin.java
+@@ -82,13 +82,26 @@ public abstract class AbstractSableMixinPlugin implements IMixinConfigPlugin {
+
+             final String modId = parts[3].equals("mixin") ? parts[5] : parts[6];
+
+-            final boolean isModLoaded = this.modLoadedCache.computeIfAbsent(modId, x -> SableLoaderPlatform.INSTANCE.isModLoaded(modId));
+-            return isModLoaded && MixinConstraints.handleClassAnnotation(mixinClassName, modId);
++            final boolean enabled = this.modLoadedCache.computeIfAbsent(modId, AbstractSableMixinPlugin::compatibilityEnabled);
++            return enabled && MixinConstraints.handleClassAnnotation(mixinClassName, modId);
+         }
+
+         return true;
+     }
+
++    private static boolean compatibilityEnabled(final String modId) {
++        if (!SableLoaderPlatform.INSTANCE.isModLoaded(modId)) return false;
++        if (!modId.equals("vmp")) return true;
++
++        // The on-disk setting does not include VMP's metadata opt-out or its JVM override.
++        try {
++            return Class.forName("com.ishland.vmp.common.config.Config")
++                    .getField("USE_OPTIMIZED_ENTITY_TRACKING").getBoolean(null);
++        } catch (final ReflectiveOperationException e) {
++            throw new IllegalStateException("Cannot determine VMP's effective entity tracking mode", e);
++        }
++    }
++
+     @Override
+     public void acceptTargets(final Set<String> myTargets, final Set<String> otherTargets) {
+     }
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/AllHandleMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/AllHandleMixin.java
 index 2563050..fb86c9e 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/AllHandleMixin.java
@@ -411,6 +444,145 @@ index 5ff8671..7f04879 100644
      }
 
      private ClientSubLevel sable$getSubLevel(final BlockPos pos) {
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/NearbyEntityTrackingMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/NearbyEntityTrackingMixin.java
+new file mode 100644
+index 0000000..64aa62d
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/NearbyEntityTrackingMixin.java
+@@ -0,0 +1,69 @@
++package dev.ryanhcode.sable.mixin.compatibility.vmp;
++
++import com.llamalad7.mixinextras.expression.Definition;
++import com.llamalad7.mixinextras.expression.Expression;
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.sugar.Local;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
++import dev.ryanhcode.sable.mixinterface.compatibility.vmp.PlotTracker;
++import it.unimi.dsi.fastutil.objects.Reference2LongMap;
++import net.minecraft.core.SectionPos;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.world.entity.Entity;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Pseudo;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Coerce;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++@Pseudo
++@Mixin(targets = "com.ishland.vmp.common.playerwatching.NearbyEntityTracking", remap = false)
++public abstract class NearbyEntityTrackingMixin {
++    // Staging stops scanning players on the promotion tick. Observers already
++    // outside the new area never enter VMP's per-player removal sets.
++    @Inject(method = "addEntityTrackerAreaMap", at = @At("HEAD"))
++    private void sable$handoffListeners(@Coerce final Object tracker, final CallbackInfo ci) {
++        ((PlotTracker) tracker).sable$recheckListeners();
++    }
++
++    // VMP only recomputes its padded radius on a cell change. Reuse that
++    // update path for boarding and dismounting without faking a move.
++    @Definition(id = "pack", method = "Lnet/minecraft/world/level/ChunkPos;pack()J")
++    @Definition(id = "getLongValue", method = "Lit/unimi/dsi/fastutil/objects/Reference2LongMap$Entry;getLongValue()J")
++    @Expression("?.pack() != ?.getLongValue()")
++    @ModifyExpressionValue(method = "tick0", at = @At("MIXINEXTRAS:EXPRESSION"))
++    private boolean sable$refreshRadius(final boolean moved, @Local final Reference2LongMap.Entry<?> entry) {
++        return ((PlotTracker) entry.getKey()).sable$passengerRangeChanged() || moved;
++    }
++
++    // VMP uses this for insertion, every tick's cell comparison and the player query.
++    // Leave the actual section in plot space for the ticket checks below.
++    @ModifyExpressionValue(method = "getEntityChunkPos", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/entity/Entity;position()Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$worldPosition(final Vec3 pos, final Entity entity) {
++        return Sable.HELPER.projectOutOfSubLevel(entity.level(), pos);
++    }
++
++    @ModifyExpressionValue(method = "tickStaging", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/server/level/ChunkMap$DistanceManager;inEntityTickingRange(J)Z"))
++    private boolean sable$tickStagedPlot(final boolean ticking, @Local final Entity entity) {
++        return ticking || SubLevelContainer.getContainer(entity.level()).getChunkHolder(entity.chunkPosition()) != null;
++    }
++
++    @ModifyExpressionValue(method = "handleTracker", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/server/level/ChunkMap$DistanceManager;inEntityTickingRange(J)Z"))
++    private boolean sable$tickPlot(final boolean ticking, final ServerPlayer player, @Local final SectionPos section) {
++        return ticking || SubLevelContainer.getContainer(player.level()).getChunkHolder(section.chunk()) != null;
++    }
++
++    // A stationary local position says nothing about distance to the observer or
++    // membership of the plot. Recheck only plot candidates already in VMP's area.
++    @ModifyExpressionValue(method = "handleTracker", at = @At(value = "INVOKE",
++            target = "Lcom/ishland/vmp/common/playerwatching/EntityTrackerExtension;isPositionUpdated()Z"))
++    private boolean sable$checkMovingPlot(final boolean moved, final ServerPlayer player, @Local final SectionPos section) {
++        return moved || SubLevelContainer.getContainer(player.level()).inBounds(section.x(), section.z());
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/TrackedEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/TrackedEntityMixin.java
+new file mode 100644
+index 0000000..c801358
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/TrackedEntityMixin.java
+@@ -0,0 +1,58 @@
++package dev.ryanhcode.sable.mixin.compatibility.vmp;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
++import dev.ryanhcode.sable.mixinterface.compatibility.vmp.PlotTracker;
++import dev.ryanhcode.sable.sublevel.ServerSubLevel;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.server.network.ServerPlayerConnection;
++import net.minecraft.world.entity.Entity;
++import org.spongepowered.asm.mixin.Final;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++
++import java.util.Set;
++
++@Mixin(targets = "net.minecraft.server.level.ChunkMap$TrackedEntity")
++public abstract class TrackedEntityMixin implements PlotTracker {
++    @Shadow @Final private Entity entity;
++    @Shadow @Final private Set<ServerPlayerConnection> seenBy;
++    @Shadow public abstract void updatePlayer(ServerPlayer player);
++
++    @Override
++    public void sable$recheckListeners() {
++        if (this.seenBy.isEmpty()) return;
++        // updatePlayer may unpair the listener and mutate seenBy.
++        for (final var listener : this.seenBy.toArray(ServerPlayerConnection[]::new)) {
++            this.updatePlayer(listener.getPlayer());
++        }
++    }
++
++    @Shadow private int getEffectiveRange() { throw new AssertionError(); }
++    @Unique private int sable$passengerRange;
++
++    @Override
++    public boolean sable$passengerRangeChanged() {
++        // Vanilla counts indirect passengers too. Avoid walking a passenger
++        // tree (or even computing a scaled range) for unoccupied vehicles.
++        final int range = this.entity.isVehicle() ? this.getEffectiveRange() : 0;
++        if (range == this.sable$passengerRange) return false;
++        this.sable$passengerRange = range;
++        return true;
++    }
++
++    // VMP redirects isChunkTracked to true. Don't compete for that redirect or
++    // require a vanilla terrain ticket for ordinary entities.
++    @ModifyExpressionValue(method = "updatePlayer", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/entity/Entity;broadcastToPlayer(Lnet/minecraft/server/level/ServerPlayer;)Z"))
++    private boolean sable$requirePlotObserver(final boolean broadcast, final ServerPlayer player) {
++        if (!broadcast) return false;
++        final var container = SubLevelContainer.getContainer(this.entity.level());
++        final var pos = this.entity.chunkPosition();
++        if (!container.inBounds(pos)) return true;
++        final var plot = container.getPlot(pos);
++        return plot != null && ((ServerSubLevel) plot.getSubLevel()).getTrackingPlayers().contains(player.getUUID());
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderDispatcherMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderDispatcherMixin.java
 index 01189d3..f240364 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderDispatcherMixin.java
@@ -533,6 +705,28 @@ index 71c284f..71b1a4c 100644
 
          poseStack.pushPose();
 
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/entity/server_entities_tick/ChunkMapMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/entity/server_entities_tick/ChunkMapMixin.java
+index 73e43d1..588726c 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/entity/server_entities_tick/ChunkMapMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/entity/server_entities_tick/ChunkMapMixin.java
+@@ -12,12 +12,15 @@ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.Shadow;
+ import org.spongepowered.asm.mixin.injection.At;
+
+-@Mixin(ChunkMap.class)
++// VMP overwrites tick at 1050; even optional injectors must pass its priority check.
++@Mixin(value = ChunkMap.class, priority = 1100)
+ public class ChunkMapMixin {
+
+     @Shadow @Final private ServerLevel level;
+
+-    @WrapOperation(method = "*", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ChunkMap$DistanceManager;inEntityTickingRange(J)Z"))
++    // VMP replaces tick() entirely when optimized tracking is enabled. Its two
++    // equivalent checks are required by compatibility.vmp.NearbyEntityTrackingMixin.
++    @WrapOperation(method = "tick()V", require = 0, at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ChunkMap$DistanceManager;inEntityTickingRange(J)Z"))
+     private boolean sable$wrapEntityTickingRange(final ChunkMap.DistanceManager instance, final long l, final Operation<Boolean> original) {
+         final ChunkPos chunkPos = new ChunkPos(ChunkPos.getX(l), ChunkPos.getZ(l));
+         final SubLevelContainer container = SubLevelContainer.getContainer(this.level);
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/player_freezing/LocalPlayerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/player_freezing/LocalPlayerMixin.java
 index 1fcd1a6..dded28e 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/player_freezing/LocalPlayerMixin.java
@@ -617,6 +811,70 @@ index 0d98116..eb9c8fc 100644
          this.sable$frozenToSubLevel = subLevelID;
          this.sable$frozenToSubLevelAnchor = localPosition;
 
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/plot/ChunkMapMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/plot/ChunkMapMixin.java
+index f3879e3..729f0ed 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/plot/ChunkMapMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/plot/ChunkMapMixin.java
+@@ -1,5 +1,7 @@
+ package dev.ryanhcode.sable.mixin.plot;
+
++import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+ import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
+@@ -10,6 +12,7 @@ import net.minecraft.server.level.ChunkMap;
+ import net.minecraft.server.level.ServerLevel;
+ import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.world.level.ChunkPos;
++import net.minecraft.world.level.chunk.LevelChunk;
+ import org.spongepowered.asm.mixin.Final;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.Shadow;
+@@ -18,7 +21,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
+ import org.spongepowered.asm.mixin.injection.Redirect;
+ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
++import java.util.ArrayList;
+ import java.util.List;
++import java.util.function.Consumer;
+
+ /**
+  * Hooks into getPlayers so that packets sent regarding plot chunks are also sent to players tracking the sub-level containing the plot.
+@@ -30,6 +35,33 @@ public class ChunkMapMixin {
+     @Final
+     private ServerLevel level;
+
++    // 26.3 enumerates terrain simulation tickets, not ENTITY_TICKING holders.
++    // Let plots own their whole address range even if a terrain ticket overlaps.
++    @WrapMethod(method = "forEachBlockTickingChunk")
++    private void sable$tickPlots(final Consumer<LevelChunk> tick, final Operation<Void> original) {
++        final var container = SubLevelContainer.getContainer(this.level);
++        if (container == null || container.getAllSubLevels().isEmpty()) {
++            original.call(tick);
++            return;
++        }
++        original.call((Consumer<LevelChunk>) chunk -> {
++            if (!container.inBounds(chunk.getPos())) tick.accept(chunk);
++        });
++
++        // Random ticks can grow a plot or remove it. Only visit the original
++        // holders, never a replacement that reused an address during this pass.
++        final var holders = new ArrayList<PlotChunkHolder>();
++        for (final var body : container.getAllSubLevels()) {
++            if (!body.isRemoved()) holders.addAll(body.getPlot().getLoadedChunks());
++        }
++        for (final var holder : holders) {
++            final var plot = container.getPlot(holder.getPos());
++            if (plot != null && !plot.getSubLevel().isRemoved() && plot.getChunkHolder(plot.toLocal(holder.getPos())) == holder) {
++                tick.accept(holder.getTickingChunk());
++            }
++        }
++    }
++
+     @Inject(method = "getPlayers", at = @At("HEAD"), cancellable = true)
+     private void sable$getPlayers(final ChunkPos chunkPos, final boolean bl, final CallbackInfoReturnable<List<ServerPlayer>> cir) {
+         final SubLevelContainer container = SubLevelContainer.getContainer(this.level);
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/plot/ClientChunkCacheMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/plot/ClientChunkCacheMixin.java
 index 4dcf923..b5da152 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/plot/ClientChunkCacheMixin.java
@@ -767,7 +1025,7 @@ index f6b2fd4..ba61f9d 100644
              final Level level = value.level();
              if (value != player && level.dimension() == resourceKey) {
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/plot/ServerChunkCacheMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/plot/ServerChunkCacheMixin.java
-index 56ede3b..16d7d9a 100644
+index 56ede3b..c264c22 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/plot/ServerChunkCacheMixin.java
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/plot/ServerChunkCacheMixin.java
 @@ -2,6 +2,7 @@ package dev.ryanhcode.sable.mixin.plot;
@@ -778,16 +1036,22 @@ index 56ede3b..16d7d9a 100644
  import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
  import net.minecraft.core.BlockPos;
  import net.minecraft.core.SectionPos;
-@@ -33,7 +34,7 @@ import java.util.function.Supplier;
+@@ -32,17 +33,24 @@ import java.util.function.Supplier;
+ /**
   * Makes the chunk access methods in server chunk caches use the plot system.
   */
- @Mixin(ServerChunkCache.class)
+-@Mixin(ServerChunkCache.class)
 -public class ServerChunkCacheMixin {
++@Mixin(value = ServerChunkCache.class, priority = 1100)
 +public class ServerChunkCacheMixin implements PlotBroadcasts {
 
      @Shadow
      @Final
-@@ -43,6 +44,11 @@ public class ServerChunkCacheMixin {
+     ServerLevel level;
+
++    @Shadow @Final private Thread mainThread;
++
+     @Shadow
      @Final
      private Set<ChunkHolder> chunkHoldersToBroadcast;
 
@@ -798,6 +1062,47 @@ index 56ede3b..16d7d9a 100644
 +
      @Unique
      private EmptyLevelChunk sable$emptyChunk;
+
+@@ -63,6 +71,24 @@ public class ServerChunkCacheMixin {
+         return container;
+     }
+
++    // Neither vanilla's last four results nor Lithium's generation futures own
++    // plot addresses. Both implementations resubmit off-thread calls here.
++    @Inject(method = "getChunk", at = @At("HEAD"), cancellable = true)
++    private void sable$lookupPlot(final int x, final int z, final ChunkStatus status, final boolean create,
++                                  final CallbackInfoReturnable<ChunkAccess> cir) {
++        if (Thread.currentThread() != this.mainThread) return;
++        final var container = SubLevelContainer.getContainer(this.level);
++        if (container != null && container.inBounds(x, z)) {
++            cir.setReturnValue(this.sable$plotOrEmpty(container, x, z));
++        }
++    }
++
++    @Unique
++    private LevelChunk sable$plotOrEmpty(final SubLevelContainer container, final int x, final int z) {
++        final LevelChunk chunk = container.getChunk(new ChunkPos(x, z));
++        return chunk != null ? chunk : this.sable$emptyChunk;
++    }
++
+     @Inject(method = "getChunkNow", at = @At("HEAD"), cancellable = true)
+     private void getChunkNow(final int x, final int z, final CallbackInfoReturnable<LevelChunk> cir) {
+         final SubLevelContainer container = this.sable$getPlotContainer();
+@@ -78,14 +104,7 @@ public class ServerChunkCacheMixin {
+         final SubLevelContainer container = this.sable$getPlotContainer();
+
+         if (container.inBounds(x, z)) {
+-            final ChunkPos chunkPos = new ChunkPos(x, z);
+-            final LevelChunk chunk = container.getChunk(chunkPos);
+-
+-            if (chunk != null) {
+-                cir.setReturnValue(CompletableFuture.completedFuture(ChunkResult.of(chunk)));
+-            } else {
+-                cir.setReturnValue(CompletableFuture.completedFuture(ChunkResult.of(this.sable$emptyChunk)));
+-            }
++            cir.setReturnValue(CompletableFuture.completedFuture(ChunkResult.of(this.sable$plotOrEmpty(container, x, z))));
+         }
+     }
 
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/plot/lighting/ClientPacketListenerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/plot/lighting/ClientPacketListenerMixin.java
 index 1816c77..d75f0c5 100644
@@ -1930,6 +2235,18 @@ index 08fcc52..f5a06c0 100644
              return;
          }
 
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/vmp/PlotTracker.java b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/vmp/PlotTracker.java
+new file mode 100644
+index 0000000..bb67f7d
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/vmp/PlotTracker.java
+@@ -0,0 +1,6 @@
++package dev.ryanhcode.sable.mixinterface.compatibility.vmp;
++
++public interface PlotTracker {
++    void sable$recheckListeners();
++    boolean sable$passengerRangeChanged();
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
 index 3143252..4b65f1b 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
@@ -5283,22 +5600,34 @@ index 0000000..7fc84e1
 +  ]
 +}
 diff --git a/src/main/resources/fabric.mod.json b/src/main/resources/fabric.mod.json
-index be4563d..c5533d5 100644
+index be4563d..1f2499b 100644
 --- a/src/main/resources/fabric.mod.json
 +++ b/src/main/resources/fabric.mod.json
-@@ -37,6 +37,7 @@
+@@ -37,10 +37,9 @@
      "fabric-convention-tags-v2": ">=${fabric_version}"
    },
    "custom": {
 +    "vmp:incompatibleConfig": ["use_optimized_entity_tracking"],
      "lithium:options": {
        "mixin.entity.collisions.unpushable_cramming": false,
-       "mixin.world.chunk_access": false,
+-      "mixin.world.chunk_access": false,
+-      "mixin.world.chunk_ticking": false,
+       "mixin.world.tick_scheduler": false
+     }
+   },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..17ebe0b 100644
+index 039132e..9dc744a 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
-@@ -22,6 +22,7 @@
+@@ -4,6 +4,7 @@
+   "compatibilityLevel": "JAVA_25",
+   "minVersion": "0.8",
+   "plugin": "dev.ryanhcode.sable.plugin.SableMixinPlugin",
++  "mixinextras": { "minVersion": "0.5.0" },
+   "client": [
+     "block_decal_render.LevelExtractorMixin",
+     "block_decal_render.LevelRendererMixin",
+@@ -22,6 +23,7 @@
      "compatibility.create.TransparentGhostBlockRendererMixin",
      "compatibility.create.AABBOutlineMixin",
      "compatibility.create.BlockClusterOutlineMixin",
@@ -5306,7 +5635,7 @@ index 039132e..17ebe0b 100644
      "compatibility.create.LineOutlineMixin",
      "compatibility.create.ItemOutlineMixin",
      "compatibility.create.ChainConveyorRendererMixin",
-@@ -51,6 +52,7 @@
+@@ -51,6 +53,7 @@
      "particle.ParticleGroupMixin",
      "particle.ParticleMixin",
      "particle.SuspendedParticleMixin",
@@ -5314,7 +5643,7 @@ index 039132e..17ebe0b 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -67,6 +69,9 @@
+@@ -67,6 +70,9 @@
      "sublevel_render.RenderSectionMixin",
      "sublevel_render.block_entity_render.LevelExtractorMixin",
      "sublevel_render.block_entity_render.LevelRendererMixin",
@@ -5324,7 +5653,7 @@ index 039132e..17ebe0b 100644
      "sublevel_render.impl.vanilla.ChunkSectionsToRenderMixin",
      "sublevel_render.impl.vanilla.CompileTaskMixin",
      "sublevel_render.impl.vanilla.LevelRendererMixin",
-@@ -77,6 +82,10 @@
+@@ -77,6 +83,10 @@
      "sublevel_sounds.ClientLevelMixin",
      "sublevel_sounds.SoundEngineMixin",
      "toast.IntegratedServerMixin",
@@ -5335,7 +5664,16 @@ index 039132e..17ebe0b 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -189,6 +198,7 @@
+@@ -100,6 +110,8 @@
+     "compatibility.scalablelux.BlockStarLightEngineMixin",
+     "compatibility.scalablelux.StarLightEngineMixin",
+     "compatibility.scalablelux.StarLightInterfaceMixin",
++    "compatibility.vmp.NearbyEntityTrackingMixin",
++    "compatibility.vmp.TrackedEntityMixin",
+     "conduit.ConduitBlockEntityMixin",
+     "death_message.CombatTrackerMixin",
+     "death_message.EntityMixin",
+@@ -189,6 +201,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -5343,7 +5681,7 @@ index 039132e..17ebe0b 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +213,7 @@
+@@ -203,6 +216,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -5351,7 +5689,7 @@ index 039132e..17ebe0b 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +223,8 @@
+@@ -212,6 +226,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
