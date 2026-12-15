@@ -338,10 +338,10 @@ index 63f9019..26145ab 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..12af900 100644
+index d94a701..1a60008 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,29 @@
+@@ -6,16 +6,30 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -361,6 +361,7 @@ index d94a701..12af900 100644
 -      "dev.eriksonn.aeronautics.gametest.ModelTextureClientGameTest",
 -      "dev.eriksonn.aeronautics.gametest.PlungerLauncherClientGameTest",
 -      "dev.eriksonn.aeronautics.gametest.Issue6ClientGameTest",
++      "dev.eriksonn.aeronautics.gametest.VisualParityClientTest",
 +      "dev.eriksonn.aeronautics.gametest.GameplayParityClientTest",
 +      "dev.eriksonn.aeronautics.gametest.GpuAirshipRenderClientTest",
 +      "dev.eriksonn.aeronautics.gametest.ReceiverClientGameTest",
@@ -397,6 +398,842 @@ index 1244658..e7f98f1 100644
          SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.PROPELLER_BEARING.get()).factory(PropellerBearingVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.GYROSCOPIC_PROPELLER_BEARING.get()).factory(GyroscopicPropellerBearingVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.ENVELOPE_ENCASED_SHAFT.get()).factory(SingleAxisRotatingVisual::shaft).apply();
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/ClientBalloon.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/ClientBalloon.java
+index 36eb2be..d0ec0ba 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/ClientBalloon.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/ClientBalloon.java
+@@ -9,19 +9,14 @@ import net.minecraft.core.BlockPos;
+ import net.minecraft.world.level.Level;
+ import org.jetbrains.annotations.ApiStatus;
+
+-import javax.annotation.Nullable;
+-
+ public class ClientBalloon extends Balloon {
+
+-    @Nullable
+-    private HeatedCulledRenderRegion renderRegion = null;
+-
++    private long lastEffectTick = Long.MIN_VALUE;
+     private boolean leaking;
+
+     @ApiStatus.Internal
+     public ClientBalloon(final Level level, final LevelAccelerator accelerator, final BlockPos controllerPos, final BalloonLayerGraph graph, final ObjectArrayList<BlockEntityLiftingGasProvider> heaters) {
+         super(level, accelerator, controllerPos, graph, heaters);
+-        this.rebuildRenderRegion();
+     }
+
+     @Override
+@@ -36,63 +31,18 @@ public class ClientBalloon extends Balloon {
+     }
+
+     @Override
+-    protected void onHotAirAdded(final BlockPos blockPos) {
+-        super.onHotAirAdded(blockPos);
+-        this.rebuildRenderRegion();
+-    }
+-
+-    @Override
+-    protected void onHotAirAdded(final Iterable<BlockPos> hotAir) {
+-        super.onHotAirAdded(hotAir);
+-        this.rebuildRenderRegion();
+-    }
+-
+-    @Override
+-    protected void onHotAirRemoved(final BlockPos blockPos) {
+-        super.onHotAirRemoved(blockPos);
+-        this.rebuildRenderRegion();
+-    }
+-
+-    @Override
+-    protected void onHotAirRemoved(final Iterable<BlockPos> blockPos) {
+-        super.onHotAirRemoved(blockPos);
+-        this.rebuildRenderRegion();
+-    }
+-
+-    @Override
+-    protected void onRebuilt() {
+-        super.onRebuilt();
+-        this.rebuildRenderRegion();
+-    }
+-
+-    public void rebuildRenderRegion() {
+-        this.freeRenderer();
+-
+-        if (this.capacity > 0) {
+-            this.renderRegion = new HeatedCulledRenderRegion(this.accelerator, this);
+-        }
+-    }
+-
+-    private void freeRenderer() {
+-        if (this.renderRegion != null) {
+-            this.renderRegion.free();
++    public void tick() {
++        super.tick();
++        // The client tick callback also runs while the game is paused.
++        final long tick = this.level.getGameTime();
++        if (tick != this.lastEffectTick && this.isValid() && this.capacity > 0) {
++            this.lastEffectTick = tick;
++            HeatedCulledRenderRegion.emitHeat(this.level, this);
+         }
+-        this.renderRegion = null;
+-    }
+-
+-    @Nullable
+-    public HeatedCulledRenderRegion getRenderRegion() {
+-        return this.renderRegion;
+     }
+
+     @Override
+     public boolean isValid() {
+         return !this.leaking && !this.heaters.isEmpty();
+     }
+-
+-    @Override
+-    public void onRemoved() {
+-        super.onRemoved();
+-        this.freeRenderer();
+-    }
+ }
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/effect/HeatedCulledRenderRegion.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/effect/HeatedCulledRenderRegion.java
+index cf9b8d9..e4aecb6 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/effect/HeatedCulledRenderRegion.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/effect/HeatedCulledRenderRegion.java
+@@ -1,18 +1,64 @@
+ package dev.eriksonn.aeronautics.content.blocks.hot_air.balloon.effect;
+
+-import dev.eriksonn.aeronautics.content.blocks.hot_air.balloon.Balloon;
+-import dev.ryanhcode.sable.util.LevelAccelerator;
+-import org.joml.Matrix4f;
+-import org.lwjgl.system.NativeResource;
++import dev.eriksonn.aeronautics.content.blocks.hot_air.BlockEntityLiftingGasProvider;
++import dev.eriksonn.aeronautics.content.blocks.hot_air.balloon.ClientBalloon;
++import dev.eriksonn.aeronautics.content.blocks.hot_air.balloon.graph.BalloonLayerData;
++import dev.eriksonn.aeronautics.content.particle.HotAirEmberParticleData;
++import net.minecraft.util.RandomSource;
++import net.minecraft.world.level.Level;
+
+-public class HeatedCulledRenderRegion implements NativeResource {
+-    public HeatedCulledRenderRegion(final LevelAccelerator accelerator, final Balloon balloon) {
++import java.util.List;
++
++/** Samples the live gas region instead of building a Veil overlay mesh. */
++public final class HeatedCulledRenderRegion {
++    private static final HotAirEmberParticleData EMBER = new HotAirEmberParticleData();
++
++    private HeatedCulledRenderRegion() {
+     }
+
+-    public void render(final Matrix4f modelView, final Matrix4f projectionMatrix) {
++    public static void emitHeat(final Level level, final ClientBalloon balloon) {
++        // Each heater predicts the entire balloon, not its own share.
++        double volume = 0;
++        for (final BlockEntityLiftingGasProvider heater : balloon.getHeaters()) {
++            final double prediction = heater.getClientPredictedVolume();
++            if (Double.isFinite(prediction)) {
++                volume = Math.max(volume, prediction);
++            }
++        }
++        if (volume == 0) return;
++
++        // Sample once across the height. The 1.3.3 shader's top-down cutoff
++        // controls both the visible layers and the probability of emission.
++        final double fill = Math.min(1.0, volume / balloon.getCapacity());
++        final RandomSource random = level.getRandom();
++        final double height = balloon.getHeight();
++        final double offset = random.nextDouble() * height;
++        if (offset < (1.0 - fill) * (height + 1.0)) return;
++
++        final double y = balloon.getGraph().getMinY() + offset;
++        final List<BalloonLayerData> layers = balloon.getGraph().getLayersAtY((int) Math.floor(y));
++        if (layers.isEmpty()) return;
++        final BalloonLayerData layer = layers.get(random.nextInt(layers.size()));
++
++        emitInLayer(level, random, layer, y);
+     }
+
+-    @Override
+-    public void free() {
++    private static void emitInLayer(final Level level, final RandomSource random, final BalloonLayerData layer, final double y) {
++        // Probe a bounded number of 8x8 masks, even for sparse or split layers.
++        for (int attempt = 0; attempt < 3; attempt++) {
++            final int chunkX = layer.minChunkX + random.nextInt(layer.maxChunkX - layer.minChunkX + 1);
++            final int chunkZ = layer.minChunkZ + random.nextInt(layer.maxChunkZ - layer.minChunkZ + 1);
++            final long key = BalloonLayerData.asLong(chunkX, chunkZ);
++            final long air = layer.getChunks().get(key) & ~layer.getSolidChunks().get(key);
++            if (air == 0) continue;
++
++            // Expand a random one-hot rank into an occupied bit (x high, z low).
++            final int bit = Long.numberOfTrailingZeros(Long.expand(1L << random.nextInt(Long.bitCount(air)), air));
++            final int x = (chunkX << BalloonLayerData.LAYER_CHUNK_SHIFT) + (bit >> BalloonLayerData.LAYER_CHUNK_SHIFT);
++            final int z = (chunkZ << BalloonLayerData.LAYER_CHUNK_SHIFT) + (bit & BalloonLayerData.LAYER_CHUNK_MASK);
++            // Keep plot coordinates: Sable handles distance culling and particle tracking.
++            level.addParticle(EMBER, x + 0.5, y, z + 0.5, 0.5, 0.5, 0.5);
++            return;
++        }
+     }
+ }
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/BurnerFlameAtlas.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/BurnerFlameAtlas.java
+new file mode 100644
+index 0000000..fa37306
+--- /dev/null
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/BurnerFlameAtlas.java
+@@ -0,0 +1,106 @@
++package dev.eriksonn.aeronautics.content.blocks.hot_air.hot_air_burner;
++
++import com.mojang.blaze3d.platform.NativeImage;
++import dev.eriksonn.aeronautics.Aeronautics;
++import net.minecraft.client.renderer.rendertype.RenderType;
++import net.minecraft.client.renderer.rendertype.RenderTypes;
++import net.minecraft.client.renderer.texture.ReloadableTexture;
++import net.minecraft.client.renderer.texture.TextureContents;
++import net.minecraft.client.renderer.texture.TextureManager;
++import net.minecraft.resources.Identifier;
++import net.minecraft.server.packs.resources.ResourceManager;
++
++import java.io.IOException;
++
++/**
++ * Iris replaces the world fragment shader, so it cannot interpret the flame's
++ * per-vertex animation parameters. Bake burner_flame.fsh's 32px masks once per
++ * resource load and let the pack shade a normal full-bright entity cutout.
++ */
++public final class BurnerFlameAtlas extends ReloadableTexture {
++    private static final Identifier ID = Aeronautics.path("generated/burner_flames");
++    static final RenderType TYPE = RenderTypes.entityCutout(ID, false);
++    private static final int SIZE = 32;
++    private static final int FRAMES = 64;
++    private static final int LEVELS = 16;
++
++    private BurnerFlameAtlas() {
++        super(Aeronautics.path("textures/effects/fire_palette.png"));
++    }
++
++    public static void register(final TextureManager textures) {
++        textures.registerAndLoad(ID, new BurnerFlameAtlas());
++    }
++
++    static float u(final float phase, final int edge) {
++        return (Math.round(phase * FRAMES) % FRAMES + edge) / (float) FRAMES;
++    }
++
++    static float v(final float intensity, final float palette, final int edge) {
++        final int row = Math.round(intensity * (LEVELS - 1)) + (palette > 0.5F ? LEVELS : 0);
++        return (row + edge) / (2F * LEVELS);
++    }
++
++    @Override
++    public TextureContents loadContents(final ResourceManager resources) throws IOException {
++        try (TextureContents contents = TextureContents.load(resources, resourceId())) {
++            final NativeImage palette = contents.image();
++            final NativeImage atlas = new NativeImage(SIZE * FRAMES, SIZE * LEVELS * 2, true);
++            for (int frame = 0; frame < FRAMES; frame++) {
++                final float phase = frame / (float) FRAMES;
++                for (int y = 0; y < SIZE; y++) {
++                    for (int x = 0; x < SIZE; x++) {
++                        final float dx = (x / (float) SIZE - 0.5F) * 1.8F;
++                        final float dy = (y / (float) SIZE - 0.12F) * 1.8F;
++                        final float shade = flame(dx, dy, phase);
++                        if (shade < 0) continue;
++                        for (int level = 0; level < LEVELS; level++) {
++                            final float intensity = level / (LEVELS - 1F);
++                            final float edge = Math.min(cutout(dx - 0.3F, dy + 0.3F, phase, intensity),
++                                    cutout(-dx - 0.3F, dy + 0.3F, phase + 0.105F, intensity));
++                            if (edge <= 0) continue;
++                            final float burn = 0.3F * Math.clamp((0.05F - edge) * 100, 0F, 1F);
++                            final float index = 0.1F + intensity * 0.7F - (shade + (1 - shade) * burn);
++                            final int sample = (int) ((index - Math.floor(index)) * palette.getWidth());
++                            final int px = frame * SIZE + x;
++                            final int py = level * SIZE + SIZE - 1 - y;
++                            atlas.setPixel(px, py, palette.getPixel(sample, palette.getHeight() / 4));
++                            atlas.setPixel(px, py + LEVELS * SIZE, palette.getPixel(sample, 3 * palette.getHeight() / 4));
++                        }
++                    }
++                }
++            }
++            return new TextureContents(atlas, null);
++        }
++    }
++
++    private static float flame(final float x, final float y, final float phase) {
++        if (x * x + y * y <= 0.15F * 0.15F) return 0.01F;
++        // All circles are opaque: the lowest overlapping circle wins.
++        float lowest = 1;
++        float shade = -1;
++        for (int i = 0; i < 6; i++) {
++            final float h = (phase + i / 6F) % 1;
++            final float dx = x - (i % 2 - 0.5F) * 0.05F;
++            final float dy = y - h;
++            final float radius = 0.15F + h * 0.25F;
++            if (h < lowest && dx * dx + dy * dy <= radius * radius) {
++                lowest = h;
++                shade = h * 0.8F + (1 - h * 0.8F) * Math.abs(dx);
++            }
++        }
++        return shade;
++    }
++
++    private static float cutout(final float x, final float y, final float phase, final float intensity) {
++        float nearest = 5;
++        for (int i = 0; i < 3; i++) {
++            final float h = (phase * 4 + i * (2F / 3F)) % 2;
++            final float dx = x - (i % 2 - 0.5F) * 0.1F;
++            final float dy = y - h;
++            final float radius = 0.08F + h * (0.15F + (1 - intensity) * 0.2F);
++            nearest = Math.min(nearest, (float) Math.sqrt(dx * dx + dy * dy) - radius);
++        }
++        return nearest;
++    }
++}
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/HotAirBurnerRenderer.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/HotAirBurnerRenderer.java
+index 9690c3d..a199fbf 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/HotAirBurnerRenderer.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/HotAirBurnerRenderer.java
+@@ -13,6 +13,8 @@ import com.zurrtum.create.client.catnip.render.CachedBuffers;
+ import com.zurrtum.create.client.catnip.render.SuperByteBuffer;
+ import com.zurrtum.create.client.ponder.api.level.PonderLevel;
+ import dev.eriksonn.aeronautics.index.client.AeroRenderTypes;
++import net.minecraft.client.renderer.texture.OverlayTexture;
++import net.minecraft.util.LightCoordsUtil;
+ import net.minecraft.client.Minecraft;
+ import net.minecraft.client.renderer.SubmitNodeCollector;
+ import net.minecraft.client.renderer.rendertype.RenderType;
+@@ -21,7 +23,6 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.util.Mth;
+ import net.minecraft.world.phys.Vec3;
+-import org.joml.Matrix4f;
+
+ public class HotAirBurnerRenderer extends SmartBlockEntityRenderer<HotAirBurnerBlockEntity> {
+     private static final float FLAME_ANIMATION_PERIOD = 10.0F / 3.0F;
+@@ -81,13 +82,15 @@ public class HotAirBurnerRenderer extends SmartBlockEntityRenderer<HotAirBurnerB
+         ms.translate(1.0F, 0.0F, 0.0F);
+         ms.rotate(Axis.YP.rotation((float) (-angle + Math.PI * 0.5F)));
+         ms.translate(-1.0F, 0.0F, 0.0F);
+-        renderFlameOrEnqueue(
+-                ms.last().pose(),
+-                buffer,
+-                animationPhase,
+-                be.getFlameIntensity(partialTicks),
+-                palette
+-        );
++        final float intensity = be.getFlameIntensity(partialTicks);
++        final boolean shaderPack = OptionalShaderMods.isShaderPackActive();
++        final RenderType flame = shaderPack ? BurnerFlameAtlas.TYPE : AeroRenderTypes.burnerFlame();
++        buffer.submitCustomGeometry(ms, flame, (pose, consumer) -> {
++            vertex(consumer, pose, 0, 1, shaderPack, animationPhase, intensity, palette);
++            vertex(consumer, pose, 1, 1, shaderPack, animationPhase, intensity, palette);
++            vertex(consumer, pose, 1, 0, shaderPack, animationPhase, intensity, palette);
++            vertex(consumer, pose, 0, 0, shaderPack, animationPhase, intensity, palette);
++        });
+         ms.popPose();
+
+         super.renderSafe(be, partialTicks, ms, buffer, light, overlay);
+@@ -98,112 +101,16 @@ public class HotAirBurnerRenderer extends SmartBlockEntityRenderer<HotAirBurnerB
+         return result < 0.0F ? result + modulus : result;
+     }
+
+-    private static void renderFlameOrEnqueue(
+-            final Matrix4f pose,
+-            final SubmitNodeCollector buffer,
+-            final float animationPhase,
+-            final float intensity,
+-            final float palette
+-    ) {
+-        // 26.3 的帧图不再提供立即模式的顶点缓冲（MultiBufferSource 已删除），
+-        // Veil 的 layer 发现/回放也随 Veil 一起移除，因此只剩「入队给 Iris 合成
+-        // 之后再画」与「直接作为本帧的 submit 节点」两条真实路径。
+-        if (OptionalShaderMods.isShaderPackActive()
+-                && IrisBurnerFlameRenderQueue.isCollectingWorldFrame()
+-                && IrisBurnerFlameRenderQueue.enqueue(
+-                        pose,
+-                        animationPhase,
+-                        intensity,
+-                        palette
+-                )) {
+-            return;
++    private static void vertex(final VertexConsumer consumer, final PoseStack.Pose pose,
++                               final int u, final int v, final boolean shaderPack,
++                               final float phase, final float intensity, final float palette) {
++        consumer.addVertex(pose, u * FLAME_SIZE, (1 - v) * FLAME_SIZE, 0);
++        if (shaderPack) {
++            consumer.setColor(-1).setUv(BurnerFlameAtlas.u(phase, u), BurnerFlameAtlas.v(intensity, palette, v))
++                    .setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightCoordsUtil.FULL_BRIGHT)
++                    .setNormal(pose, 0, 0, 1);
++        } else {
++            consumer.setUv(u, v).setColor(phase, intensity, palette, 1.0F);
+         }
+-
+-        // 调用方之后会 popPose，而 submit 节点是稍后才回放的，所以先拷一份矩阵。
+-        final Matrix4f flameMatrix = new Matrix4f(pose);
+-        buffer.submitCustomGeometry(new PoseStack(), AeroRenderTypes.burnerFlame(),
+-                (vertexPose, consumer) -> renderFlame(
+-                        flameMatrix,
+-                        consumer,
+-                        animationPhase,
+-                        intensity,
+-                        palette
+-                ));
+-    }
+-
+-    static void renderFlame(
+-            final Matrix4f pose,
+-            final VertexConsumer consumer,
+-            final float animationPhase,
+-            final float intensity,
+-            final float palette
+-    ) {
+-        // Keep each queued quad self-contained. Ponder and Sable can replay
+-        // buffered vertices, but cannot safely replay per-draw shader uniforms.
+-        addFlameVertex(
+-                consumer,
+-                pose,
+-                0.0F,
+-                0.0F,
+-                0.0F,
+-                0.0F,
+-                1.0F,
+-                animationPhase,
+-                intensity,
+-                palette
+-        );
+-        addFlameVertex(
+-                consumer,
+-                pose,
+-                FLAME_SIZE,
+-                0.0F,
+-                0.0F,
+-                1.0F,
+-                1.0F,
+-                animationPhase,
+-                intensity,
+-                palette
+-        );
+-        addFlameVertex(
+-                consumer,
+-                pose,
+-                FLAME_SIZE,
+-                FLAME_SIZE,
+-                0.0F,
+-                1.0F,
+-                0.0F,
+-                animationPhase,
+-                intensity,
+-                palette
+-        );
+-        addFlameVertex(
+-                consumer,
+-                pose,
+-                0.0F,
+-                FLAME_SIZE,
+-                0.0F,
+-                0.0F,
+-                0.0F,
+-                animationPhase,
+-                intensity,
+-                palette
+-        );
+-    }
+-
+-    private static void addFlameVertex(
+-            final VertexConsumer consumer,
+-            final Matrix4f pose,
+-            final float x,
+-            final float y,
+-            final float z,
+-            final float u,
+-            final float v,
+-            final float animationPhase,
+-            final float intensity,
+-            final float palette
+-    ) {
+-        consumer.addVertex(pose, x, y, z)
+-                .setUv(u, v)
+-                .setColor(animationPhase, intensity, palette, 1.0F);
+     }
+ }
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/IrisBurnerFlameRenderQueue.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/IrisBurnerFlameRenderQueue.java
+deleted file mode 100644
+index a92613e..0000000
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/IrisBurnerFlameRenderQueue.java
++++ /dev/null
+@@ -1,147 +0,0 @@
+-package dev.eriksonn.aeronautics.content.blocks.hot_air.hot_air_burner;
+-
+-import com.mojang.blaze3d.ProjectionType;
+-import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+-import com.mojang.blaze3d.systems.RenderSystem;
+-import com.mojang.blaze3d.vertex.VertexConsumer;
+-import dev.eriksonn.aeronautics.index.client.AeroRenderTypes;
+-import dev.simulated_team.simulated.content.physics_staff.OptionalShaderMods;
+-import net.minecraft.client.renderer.SubmitNodeCollector;
+-import org.joml.Matrix4f;
+-import org.joml.Matrix4fStack;
+-
+-import java.util.ArrayList;
+-import java.util.List;
+-import com.mojang.blaze3d.vertex.PoseStack;
+-
+-/**
+- * Draws burner flames after Iris has composited the shader-pack frame.
+- *
+- * <p>The burner uses a custom procedural core shader. If it is drawn into an
+- * active shader pack's world targets, packs such as Bliss can treat its opaque
+- * output as translucent during their later composite. Retaining the exact
+- * geometry and drawing it afterward keeps the custom shader isolated while
+- * preserving depth testing against the world.</p>
+- */
+-public final class IrisBurnerFlameRenderQueue {
+-    private static final List<QueuedFlame> QUEUED_FLAMES = new ArrayList<>();
+-
+-    private static boolean collectingWorldFrame;
+-    private static GpuBufferSlice worldProjection;
+-    private static ProjectionType worldProjectionType;
+-    private static GpuBufferSlice worldFog;
+-
+-    private IrisBurnerFlameRenderQueue() {
+-    }
+-
+-    public static void beginWorldFrame() {
+-        QUEUED_FLAMES.clear();
+-        collectingWorldFrame = OptionalShaderMods.isShaderPackActive();
+-        worldProjection = null;
+-        worldProjectionType = null;
+-        worldFog = null;
+-    }
+-
+-    public static boolean isCollectingWorldFrame() {
+-        return collectingWorldFrame;
+-    }
+-
+-    public static boolean enqueue(final Matrix4f matrix, final float animationPhase,
+-                                  final float intensity, final float palette) {
+-        if (!collectingWorldFrame) {
+-            return false;
+-        }
+-
+-        if (worldProjection == null) {
+-            worldProjection = RenderSystem.getProjectionMatrixBuffer();
+-            worldProjectionType = RenderSystem.getProjectionType();
+-            worldFog = RenderSystem.getShaderFog();
+-        }
+-
+-        // Block-entity poses do not contain the camera model-view transform.
+-        // Bake it in because Iris replaces the global transform before this
+-        // queue is drawn.
+-        final Matrix4f worldMatrix =
+-                new Matrix4f(RenderSystem.getModelViewMatrixCopy()).mul(matrix);
+-        QUEUED_FLAMES.add(new QueuedFlame(
+-                worldMatrix,
+-                animationPhase,
+-                intensity,
+-                palette
+-        ));
+-        return true;
+-    }
+-
+-    public static void finishWorldFrameCollection() {
+-        collectingWorldFrame = false;
+-    }
+-
+-    public static void drawAfterShaderComposite(final SubmitNodeCollector buffer) {
+-        final Matrix4fStack modelViewStack = RenderSystem.getModelViewStack();
+-        final GpuBufferSlice previousProjection =
+-                RenderSystem.getProjectionMatrixBuffer();
+-        final ProjectionType previousProjectionType =
+-                RenderSystem.getProjectionType();
+-        final GpuBufferSlice previousFog = RenderSystem.getShaderFog();
+-        boolean modelViewPushed = false;
+-
+-        try {
+-            if (!OptionalShaderMods.isShaderPackActive()
+-                    || QUEUED_FLAMES.isEmpty()) {
+-                return;
+-            }
+-
+-            modelViewStack.pushMatrix();
+-            modelViewPushed = true;
+-            modelViewStack.identity();
+-            if (worldProjection != null && worldProjectionType != null) {
+-                RenderSystem.setProjectionMatrix(
+-                        worldProjection,
+-                        worldProjectionType
+-                );
+-            }
+-            if (worldFog != null) {
+-                RenderSystem.setShaderFog(worldFog);
+-            }
+-
+-            // 26.3 没有 MultiBufferSource/endBatch：这些火焰几何改成本帧的
+-            // 普通 submit 节点，由 LevelRenderer 的 SubmitNodeStorage 统一排期，
+-            // 与 simulated 的 IrisLaserRenderQueue 采用同一套机制。
+-            final PoseStack identity = new PoseStack();
+-            for (final QueuedFlame flame : QUEUED_FLAMES) {
+-                final Matrix4f matrix = flame.matrix;
+-                buffer.submitCustomGeometry(identity,
+-                        AeroRenderTypes.irisCompositeBurnerFlame(),
+-                        (vertexPose, consumer) -> HotAirBurnerRenderer.renderFlame(
+-                                matrix,
+-                                consumer,
+-                                flame.animationPhase,
+-                                flame.intensity,
+-                                flame.palette
+-                        ));
+-            }
+-        } finally {
+-            if (modelViewPushed) {
+-                modelViewStack.popMatrix();
+-            }
+-            if (previousProjection != null && previousProjectionType != null) {
+-                RenderSystem.setProjectionMatrix(
+-                        previousProjection,
+-                        previousProjectionType
+-                );
+-            }
+-            if (previousFog != null) {
+-                RenderSystem.setShaderFog(previousFog);
+-            }
+-            QUEUED_FLAMES.clear();
+-            collectingWorldFrame = false;
+-            worldProjection = null;
+-            worldProjectionType = null;
+-            worldFog = null;
+-        }
+-    }
+-
+-    private record QueuedFlame(Matrix4f matrix, float animationPhase,
+-                               float intensity, float palette) {
+-    }
+-}
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeBlock.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeBlock.java
+new file mode 100644
+index 0000000..21cd1ce
+--- /dev/null
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeBlock.java
+@@ -0,0 +1,18 @@
++package dev.eriksonn.aeronautics.content.blocks.levitite;
++
++import net.minecraft.core.BlockPos;
++import net.minecraft.util.RandomSource;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.Block;
++import net.minecraft.world.level.block.state.BlockState;
++
++public final class LevititeBlock extends Block {
++    public LevititeBlock(Properties properties) {
++        super(properties);
++    }
++
++    @Override
++    public void animateTick(BlockState state, Level level, BlockPos pos, RandomSource random) {
++        LevititeShaderManager.animate(state, level, pos, random);
++    }
++}
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeShaderManager.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeShaderManager.java
+index be79f4c..90b48f8 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeShaderManager.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeShaderManager.java
+@@ -1,88 +1,49 @@
+ package dev.eriksonn.aeronautics.content.blocks.levitite;
+
++import dev.eriksonn.aeronautics.content.components.Levitating;
+ import dev.eriksonn.aeronautics.index.AeroBlocks;
+-import dev.ryanhcode.sable.companion.math.Pose3dc;
+-import dev.ryanhcode.sable.physics.config.block_properties.PhysicsBlockPropertyHelper;
++import dev.ryanhcode.sable.Sable;
+ import dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData;
+-import dev.ryanhcode.sable.physics.floating_block.FloatingBlockMaterial;
+ import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+-import dev.ryanhcode.sable.util.SableMathUtils;
+-import org.joml.Matrix3f;
+-import org.joml.Quaterniond;
+-import org.joml.Vector3d;
+-
+-import java.util.HashMap;
+-import java.util.Iterator;
+-import java.util.Map;
+-
+-public class LevititeShaderManager {
+-    private static final double SMOOTHING_SPEED = 0.5;
+-
+-    private static final Vector3d linearVelocity = new Vector3d();
+-    private static final Vector3d angularVelocity = new Vector3d();
+-    private static final Vector3d temp = new Vector3d();
+-    private static final Vector3d currentPos = new Vector3d();
+-    private static final Quaterniond currentOrientation = new Quaterniond();
+-    private static final Vector3d offset = new Vector3d();
+-    private static final Vector3d gravityVector1 = new Vector3d();
+-
+-    public static HashMap<ClientSubLevel, LevititeShaderManager> managers = new HashMap<>();
+-
+-    private final Vector3d smoothedLinearVelocity = new Vector3d();
+-    private final Vector3d lastSmoothedLinearVelocity = new Vector3d();
+-    private final Vector3d smoothedAngularVelocity = new Vector3d();
+-    private final Vector3d lastSmoothedAngularVelocity = new Vector3d();
+-    private final Vector3d accumulatedPosition = new Vector3d();
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
++import net.minecraft.util.RandomSource;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.phys.Vec3;
++
++/** Motion feedback without a Veil terrain pass. Sable already samples nearby plot blocks for animateTick. */
++public final class LevititeShaderManager {
++    private static final int MAX_SPARKLES_PER_TICK = 8;
++    private static int sparkles;
+
+     public static void tick() {
+-        if (managers.isEmpty()) {
+-            return;
+-        }
+-
+-        Iterator<Map.Entry<ClientSubLevel, LevititeShaderManager>> iterator = managers.entrySet().iterator();
+-        while (iterator.hasNext()) {
+-            Map.Entry<ClientSubLevel, LevititeShaderManager> entry = iterator.next();
+-
+-            ClientSubLevel subLevel = entry.getKey();
+-            if (subLevel.isRemoved()) {
+-                iterator.remove();
+-                continue;
+-            }
+-
+-            entry.getValue().internalTick(subLevel);
+-        }
++        sparkles = 0;
+     }
+
+-    public static LevititeShaderManager getInstance(ClientSubLevel subLevel) {
+-        managers.putIfAbsent(subLevel, new LevititeShaderManager());
+-        return managers.get(subLevel);
+-    }
+-
+-    public static void disableShader() {
+-    }
+-
+-    void internalTick(ClientSubLevel subLevel) {
+-        lastSmoothedLinearVelocity.set(smoothedLinearVelocity);
+-        lastSmoothedAngularVelocity.set(smoothedAngularVelocity);
++    static void animate(BlockState state, Level level, BlockPos pos, RandomSource random) {
++        if (sparkles >= MAX_SPARKLES_PER_TICK || !(Sable.HELPER.getContaining(level, pos) instanceof ClientSubLevel plot))
++            return;
+
+-        subLevel.logicalPose().position().sub(subLevel.lastPose().position(), linearVelocity);
+-        subLevel.logicalPose().rotationPoint().sub(subLevel.lastPose().rotationPoint(), temp);
+-        DimensionPhysicsData.getGravity(subLevel.getLevel(), subLevel.logicalPose().position(), gravityVector1);
+-        subLevel.logicalPose().orientation().transform(temp);
+-        linearVelocity.sub(temp);
+-        SableMathUtils.getAngularVelocity(subLevel.lastPose().orientation(), subLevel.logicalPose().orientation(), angularVelocity);
++        Direction face = Direction.from3DDataValue(random.nextInt(6));
++        if (!level.getBlockState(pos.relative(face)).isAir())
++            return;
+
+-        smoothedLinearVelocity.lerp(linearVelocity, SMOOTHING_SPEED);
+-        smoothedAngularVelocity.lerp(angularVelocity, SMOOTHING_SPEED);
+-        accumulatedPosition.add(smoothedLinearVelocity);
+-        accumulatedPosition.set(
+-                (accumulatedPosition.x % 10000),
+-                (accumulatedPosition.y % 10000),
+-                (accumulatedPosition.z % 10000));
++        // Compare the same surface point in consecutive poses so rotation also leaves a trail.
++        Vec3 local = Vec3.atCenterOf(pos).add(face.getStepX() * 0.53, face.getStepY() * 0.53, face.getStepZ() * 0.53);
++        Vec3 world = plot.logicalPose().transformPosition(local);
++        Vec3 motion = world.subtract(plot.lastPose().transformPosition(local));
++        if (motion.lengthSqr() <= 1e-6
++                || DimensionPhysicsData.getGravity(level, plot.logicalPose().position()).lengthSquared() <= 0.001)
++            return;
+
++        Levitating material = state.is(AeroBlocks.LEVITITE.get()) ? Levitating.LEVITITE : Levitating.PEARLESCENT_LEVITITE;
++        Vec3 drift = motion.scale(0.2);
++        level.addParticle(material.particle().orElseThrow(), world.x, world.y, world.z, drift.x, drift.y, drift.z);
++        sparkles++;
+     }
+
+-    public static boolean isEnabled() {
+-        return false;
++    public static void disableShader() {
++        // Ponder's render hook has no global shader state to reset on Fabric.
+     }
+ }
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeSpriteShift.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeSpriteShift.java
+new file mode 100644
+index 0000000..2220e53
+--- /dev/null
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeSpriteShift.java
+@@ -0,0 +1,74 @@
++package dev.eriksonn.aeronautics.content.blocks.levitite;
++
++import com.zurrtum.create.client.catnip.render.StitchedSprite;
++import com.zurrtum.create.client.foundation.block.connected.CTSpriteShiftEntry;
++import com.zurrtum.create.client.foundation.block.connected.CTType;
++import com.zurrtum.create.client.foundation.model.BakedModelHelper;
++import dev.eriksonn.aeronautics.Aeronautics;
++import net.minecraft.client.model.geom.builders.UVPair;
++import net.minecraft.client.renderer.texture.TextureAtlasSprite;
++import net.minecraft.client.resources.model.geometry.BakedQuad;
++import net.minecraft.client.resources.model.geometry.BakedQuad.MaterialInfo;
++
++import static com.zurrtum.create.client.catnip.render.SpriteShiftEntry.getUnInterpolatedU;
++import static com.zurrtum.create.client.catnip.render.SpriteShiftEntry.getUnInterpolatedV;
++
++/** Fly normally stitches one sprite per connection. Both Levitite variants ship one Create 8x8 sheet. */
++public final class LevititeSpriteShift extends CTSpriteShiftEntry {
++    private static final CTType SHEET = new CTType(Aeronautics.path("levitite_sheet"), 1, CTType.ALL) {
++        @Override
++        public int getTextureIndex(int context) {
++            // Fly tests a diagonal only when both of its adjacent edges connect.
++            int edges = context & AXIS_ALIGNED_FLAGS;
++            int x = edges & (UP_FLAG | DOWN_FLAG);
++            int y = edges >> 2;
++            int top = (context >> 4) & 3;
++            int bottom = (context >> 6) & 3;
++            if ((top | bottom) == 0)
++                return x + 8 * y;
++            // Create's omnidirectional layout: corners, three-way junctions, then interiors.
++            if (Integer.bitCount(edges) == 2)
++                return x + 3 + 8 * y;
++            if (y == 1) return 32 + bottom + 2 * top - 1;
++            if (y == 2) return 40 + (bottom >> 1) + top - 1;
++            if (x == 1) return 48 + top - 1;
++            if (x == 2) return 56 + bottom - 1;
++            return 3 + (top >> 1) + 2 * (top & 1) + 8 * (3 + bottom);
++        }
++    };
++
++    private final StitchedSprite sheet;
++
++    public LevititeSpriteShift(String name) {
++        super(SHEET, Aeronautics.path(name), Aeronautics.path(name + "_connected"));
++        sheet = new StitchedSprite(Aeronautics.path(name + "_connected"));
++    }
++
++    @Override
++    public TextureAtlasSprite getTarget(int index) {
++        return sheet.get();
++    }
++
++    @Override
++    public float getTargetU(float u, int index) {
++        return sheet.get().getU(((index & 7) + getUnInterpolatedU(getOriginal(), u)) / 8f);
++    }
++
++    @Override
++    public float getTargetV(float v, int index) {
++        return sheet.get().getV(((index >> 3) + getUnInterpolatedV(getOriginal(), v)) / 8f);
++    }
++
++    private long shift(long uv, int index) {
++        return UVPair.pack(getTargetU(UVPair.unpackU(uv), index), getTargetV(UVPair.unpackV(uv), index));
++    }
++
++    @Override
++    public BakedQuad replaceQuad(int index, BakedQuad quad, MaterialInfo info) {
++        MaterialInfo material = new MaterialInfo(sheet.get(), info.layer(), info.itemRenderType(),
++                info.itemGlintRenderType(), info.itemGlintSpecialRenderType(), info.tintIndex(),
++                info.shadeDirectionOverride(), info.lightEmission());
++        return BakedModelHelper.replaceBakedQuadUV(quad, shift(quad.packedUV0(), index),
++                shift(quad.packedUV1(), index), shift(quad.packedUV2(), index), shift(quad.packedUV3(), index), material);
++    }
++}
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java
 index d8669e6..9570512 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java
@@ -486,6 +1323,33 @@ index 033a501..7741707 100644
          }
 
          if (this.movedContraption == null && !this.isVirtual()) {
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/particle/HotAirEmberParticle.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/particle/HotAirEmberParticle.java
+index 03c21eb..d74a675 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/particle/HotAirEmberParticle.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/particle/HotAirEmberParticle.java
+@@ -4,9 +4,7 @@ package dev.eriksonn.aeronautics.content.particle;
+ import dev.ryanhcode.sable.api.particle.ParticleSubLevelKickable;
+ import net.minecraft.client.multiplayer.ClientLevel;
+ import net.minecraft.client.particle.*;
+-import net.minecraft.client.renderer.LevelRenderer;
+ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+-import net.minecraft.core.BlockPos;
+ import net.minecraft.util.Mth;
+ import net.minecraft.util.RandomSource;
+ import net.minecraft.util.LightCoordsUtil;
+@@ -48,9 +46,9 @@ public class HotAirEmberParticle extends SingleQuadParticle implements ParticleS
+
+     }
+
+-    public int getLightColor(final float partialTick) {
+-        final BlockPos blockpos = new BlockPos((int) this.x, (int) this.y, (int) this.z);
+-        return this.level.isLoaded(blockpos) ? (LightCoordsUtil.getLightCoords(this.level, blockpos) | (15 << 4)) : 0;
++    @Override
++    public int getLightCoords(final float partialTick) {
++        return LightCoordsUtil.withBlock(super.getLightCoords(partialTick), 15);
+     }
+
+
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java
 index 63ec73d..04b2246 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java
@@ -514,6 +1378,101 @@ index e5c5516..ce7eb71 100644
 
          FabricAeroFluids.init();
          FabricAeroParticleTypes.register();
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/AeronauticsFabricClient.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/AeronauticsFabricClient.java
+index 297331c..7b78fcf 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/AeronauticsFabricClient.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/AeronauticsFabricClient.java
+@@ -3,14 +3,15 @@ package dev.eriksonn.aeronautics.fabric;
+ import com.zurrtum.create.client.catnip.placement.PlacementClient;
+ import dev.eriksonn.aeronautics.Aeronautics;
+ import dev.eriksonn.aeronautics.AeronauticsClient;
+-import dev.eriksonn.aeronautics.content.blocks.hot_air.hot_air_burner.IrisBurnerFlameRenderQueue;
++import dev.eriksonn.aeronautics.content.blocks.hot_air.hot_air_burner.BurnerFlameAtlas;
+ import dev.eriksonn.aeronautics.events.AeronauticsClientEvents;
+ import dev.eriksonn.aeronautics.index.AeroBlocks;
+ import foundry.veil.api.network.VeilPacketManager;
+ import net.fabricmc.api.ClientModInitializer;
+ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+ import com.tterrag.registrate.fabric.SimpleFluidRenderHandler;
+-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
++import dev.simulated_team.simulated.content.physics_staff.OptionalShaderMods;
++import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+ import net.minecraft.resources.Identifier;
+
+ import java.util.concurrent.atomic.AtomicInteger;
+@@ -38,12 +39,9 @@ public final class AeronauticsFabricClient implements ClientModInitializer {
+
+         AeronauticsClient.init();
+
+-        LevelRenderEvents.START_MAIN.register(
+-                context -> IrisBurnerFlameRenderQueue.beginWorldFrame()
+-        );
+-        LevelRenderEvents.END_MAIN.register(
+-                context -> IrisBurnerFlameRenderQueue.finishWorldFrameCollection()
+-        );
++        if (OptionalShaderMods.isIrisLoaded()) {
++            ClientLifecycleEvents.CLIENT_STARTED.register(client -> BurnerFlameAtlas.register(client.getTextureManager()));
++        }
+         ClientTickEvents.START_CLIENT_TICK.register(client -> AeronauticsClientEvents.clientLevelTick(false));
+         ClientTickEvents.END_CLIENT_TICK.register(client -> AeronauticsClientEvents.clientLevelTick(true));
+         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/mixin/burner_flame/LevelRendererMixin.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/mixin/burner_flame/LevelRendererMixin.java
+deleted file mode 100644
+index 3e949bb..0000000
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/mixin/burner_flame/LevelRendererMixin.java
++++ /dev/null
+@@ -1,51 +0,0 @@
+-package dev.eriksonn.aeronautics.fabric.mixin.burner_flame;
+-
+-import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
+-import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+-import dev.eriksonn.aeronautics.content.blocks.hot_air.hot_air_burner.IrisBurnerFlameRenderQueue;
+-import net.minecraft.client.renderer.LevelRenderer;
+-import net.minecraft.client.renderer.SubmitNodeStorage;
+-import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
+-import net.minecraft.client.renderer.state.level.CameraRenderState;
+-import org.joml.Vector4f;
+-import org.spongepowered.asm.mixin.Final;
+-import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.Shadow;
+-import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.Inject;
+-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+-
+-/**
+- * Feeds the deferred burner-flame geometry into the level's submit-node storage
+- * so it is picked up by {@link FeatureRenderDispatcher#prepareFrame}.
+- *
+- * <p>The 26.3 frame graph no longer exposes an immediate-mode buffer source, so
+- * these draws become ordinary submit nodes instead of a bespoke frame pass —
+- * the same mechanism {@code simulated} uses for its Iris laser queue.</p>
+- */
+-@Mixin(LevelRenderer.class)
+-public abstract class LevelRendererMixin {
+-    @Shadow
+-    @Final
+-    private SubmitNodeStorage submitNodeStorage;
+-
+-    @Inject(
+-            method = "render",
+-            at = @At(
+-                    value = "INVOKE",
+-                    target = "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher;prepareFrame(" +
+-                            "Lnet/minecraft/client/renderer/SubmitNodeStorage;)" +
+-                            "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher$PreparedFrame;"
+-            )
+-    )
+-    private void aeronautics$submitBurnerFlames(final GraphicsResourceAllocator allocator,
+-                                                final boolean renderBlockOutline,
+-                                                final CameraRenderState cameraState,
+-                                                final GpuBufferSlice fogBuffer,
+-                                                final Vector4f fogColor,
+-                                                final boolean renderSky,
+-                                                final boolean consistentDepthRequired,
+-                                                final CallbackInfo ci) {
+-        IrisBurnerFlameRenderQueue.drawAfterShaderComposite(this.submitNodeStorage);
+-    }
+-}
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroArmInteractionPoints.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroArmInteractionPoints.java
 index 3f8ac1b..f8004e7 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroArmInteractionPoints.java
@@ -556,6 +1515,83 @@ index 3f8ac1b..f8004e7 100644
          }
      }
 
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroBlocks.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroBlocks.java
+index e1ec22d..1f72e18 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroBlocks.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroBlocks.java
+@@ -5,7 +5,6 @@ import com.zurrtum.create.AllItems;
+ import com.zurrtum.create.api.behaviour.display.DisplaySource;
+ import com.zurrtum.create.content.decoration.encasing.EncasingRegistry;
+ import com.zurrtum.create.foundation.block.DyedBlockList;
+-import com.zurrtum.create.client.foundation.block.connected.SimpleCTBehaviour;
+ import com.zurrtum.create.foundation.data.AssetLookup;
+ import com.zurrtum.create.foundation.data.BlockStateGen;
+ import com.zurrtum.create.foundation.data.SharedProperties;
+@@ -21,6 +20,7 @@ import dev.eriksonn.aeronautics.content.blocks.hot_air.envelope.EnvelopeBlock;
+ import dev.eriksonn.aeronautics.content.blocks.hot_air.envelope.EnvelopeEncasedShaftBlock;
+ import dev.eriksonn.aeronautics.content.blocks.hot_air.hot_air_burner.HotAirBurnerBlock;
+ import dev.eriksonn.aeronautics.content.blocks.hot_air.steam_vent.SteamVentBlock;
++import dev.eriksonn.aeronautics.content.blocks.levitite.LevititeBlock;
+ import dev.eriksonn.aeronautics.content.blocks.mounted_potato_cannon.MountedPotatoCannonBlock;
+ import dev.eriksonn.aeronautics.content.blocks.propeller.bearing.gyroscopic_propeller_bearing.GyroscopicPropellerBearingBlock;
+ import dev.eriksonn.aeronautics.content.blocks.propeller.bearing.propeller_bearing.PropellerBearingBlock;
+@@ -35,6 +35,8 @@ import dev.simulated_team.simulated.index.SimItems;
+ import dev.simulated_team.simulated.index.sounds.SimLazySoundType;
+ import dev.simulated_team.simulated.registrate.SimulatedRegistrate;
+ import dev.simulated_team.simulated.registrate.simulated_tab.CreativeTabItemTransforms;
++import net.fabricmc.api.EnvType;
++import net.fabricmc.loader.api.FabricLoader;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.Direction;
+ import net.minecraft.core.registries.Registries;
+@@ -356,7 +358,7 @@ public class AeroBlocks {
+                     .transform(customItemModel())
+                     .register();
+
+-    public static final BlockEntry<Block> LEVITITE = REGISTRATE.block("levitite", Block::new)
++    public static final BlockEntry<LevititeBlock> LEVITITE = REGISTRATE.block("levitite", LevititeBlock::new)
+             .properties(p -> p.lightLevel($ -> 10))
+             .properties(BlockBehaviour.Properties::noLootTable)
+             .properties(p -> p.strength(7, 20))
+@@ -367,6 +369,7 @@ public class AeroBlocks {
+                     () -> SoundEvents.AMETHYST_BLOCK_HIT,
+                     () -> SoundEvents.AMETHYST_BLOCK_FALL)))
+             .tag(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE, AeroTags.BlockTags.LEVITITE)
++            .onRegister(AeroBlocks::registerLevititeModel)
+             .tag(SableTags.ALWAYS_CHUNK_RENDERING)
+             // 26.3 的区块渲染层由模型纹理透明度推导，不再有运行时注册；
+             // 这里声明半透明，RegistrateBlockstateProvider#simpleBlock 才会生成带
+@@ -379,8 +382,8 @@ public class AeroBlocks {
+             .register();
+
+
+-    public static final BlockEntry<Block> PEARLESCENT_LEVITITE =
+-            REGISTRATE.block("pearlescent_levitite", Block::new)
++    public static final BlockEntry<LevititeBlock> PEARLESCENT_LEVITITE =
++            REGISTRATE.block("pearlescent_levitite", LevititeBlock::new)
+                     .properties(p -> p.lightLevel($ -> 10))
+                     .properties(BlockBehaviour.Properties::noLootTable)
+                     .properties(p -> p.strength(7, 20))
+@@ -391,6 +394,7 @@ public class AeroBlocks {
+                             () -> SoundEvents.AMETHYST_BLOCK_HIT,
+                             () -> SoundEvents.AMETHYST_BLOCK_FALL)))
+                     .tag(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE, AeroTags.BlockTags.LEVITITE)
++                    .onRegister(AeroBlocks::registerLevititeModel)
+                     .tag(SableTags.ALWAYS_CHUNK_RENDERING)
+                     // 同 LEVITITE：声明半透明才会生成带 force_translucent 的模型
+                     .addLayer(() -> net.minecraft.client.renderer.rendertype.RenderTypes::translucentMovingBlock)
+@@ -400,6 +404,11 @@ public class AeroBlocks {
+                     .build()
+                     .register();
+
++    private static void registerLevititeModel(Block block) {
++        if (FabricLoader.getInstance().getEnvironmentType() == EnvType.CLIENT)
++            AeroSpriteShift.register(block);
++    }
++
+     private static <B extends Block, R> NonNullUnaryOperator<BlockBuilder<B, R>> flammable(final int encouragement, final int flamability) {
+         return builder -> builder.onRegisterAfter(Registries.BLOCK, block ->
+                 FlammableBlockRegistry.getInstance(Blocks.FIRE).add(block, encouragement, flamability));
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroEntityTypes.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroEntityTypes.java
 index 31ab96a..1f1b183 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroEntityTypes.java
@@ -598,6 +1634,96 @@ index 31ab96a..1f1b183 100644
 -	public static void init() {}
 +    public static void init() {}
  }
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroSpriteShift.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroSpriteShift.java
+index 1c5dd57..f71e808 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroSpriteShift.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroSpriteShift.java
+@@ -1,18 +1,18 @@
+ package dev.eriksonn.aeronautics.index;
+
++import com.zurrtum.create.client.AllModels;
+ import com.zurrtum.create.client.foundation.block.connected.CTSpriteShiftEntry;
+-import com.zurrtum.create.client.foundation.block.connected.CTSpriteShifter;
+-import dev.eriksonn.aeronautics.Aeronautics;
+-
+-import static com.zurrtum.create.client.foundation.block.connected.AllCTTypes.OMNIDIRECTIONAL;
++import com.zurrtum.create.client.foundation.block.connected.SimpleCTBehaviour;
++import com.zurrtum.create.client.infrastructure.model.CTModel;
++import dev.eriksonn.aeronautics.content.blocks.levitite.LevititeSpriteShift;
++import net.minecraft.world.level.block.Block;
+
+ public class AeroSpriteShift {
+-	public static final CTSpriteShiftEntry LEVITITE = omni("block/levitite");
+-	public static final CTSpriteShiftEntry PEARLESCENT_LEVITITE = omni("block/pearlescent_levitite");
++    public static final CTSpriteShiftEntry LEVITITE = new LevititeSpriteShift("block/levitite");
++    public static final CTSpriteShiftEntry PEARLESCENT_LEVITITE = new LevititeSpriteShift("block/pearlescent_levitite");
+
+-	static CTSpriteShiftEntry omni(String name) {
+-		return CTSpriteShifter.getCT(OMNIDIRECTIONAL,
+-				Aeronautics.path(name),
+-				Aeronautics.path(name + "_connected"));
+-	}
++    static void register(Block block) {
++        CTSpriteShiftEntry shift = block == AeroBlocks.LEVITITE.get() ? LEVITITE : PEARLESCENT_LEVITITE;
++        AllModels.register(block, CTModel.of(new SimpleCTBehaviour(shift)));
++    }
+ }
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/client/AeroRenderTypes.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/client/AeroRenderTypes.java
+index e9571b3..0225c62 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/client/AeroRenderTypes.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/client/AeroRenderTypes.java
+@@ -1,5 +1,7 @@
+ package dev.eriksonn.aeronautics.index.client;
+
++import com.mojang.renderpearl.api.pipeline.ColorTargetState;
++import com.mojang.renderpearl.api.pipeline.DepthStencilState;
+ import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+ import dev.eriksonn.aeronautics.Aeronautics;
+@@ -19,23 +21,11 @@ public final class AeroRenderTypes {
+     private static final RenderPipeline BURNER_FLAME_PIPELINE =
+             burnerFlamePipeline("burner_flame");
+
+-    // Iris composites its shader-pack targets after normal block-entity
+-    // rendering. Drawing a custom core shader into those targets can make the
+-    // otherwise opaque flame inherit the pack's transparency. This copy is
+-    // used only after Iris has completed that composite.
+-    private static final RenderPipeline BURNER_FLAME_IRIS_COMPOSITE_PIPELINE =
+-            burnerFlamePipeline("burner_flame_iris_composite");
+-
+     private static final RenderType BURNER_FLAME = RenderType.create(
+             "aeronautics_burner_flame",
+             burnerFlameState(BURNER_FLAME_PIPELINE)
+     );
+
+-    private static final RenderType BURNER_FLAME_IRIS_COMPOSITE = RenderType.create(
+-            "aeronautics_burner_flame_iris_composite",
+-            burnerFlameState(BURNER_FLAME_IRIS_COMPOSITE_PIPELINE)
+-    );
+-
+     private AeroRenderTypes() {
+     }
+
+@@ -48,6 +38,8 @@ public final class AeroRenderTypes {
+                 .withBindGroupLayout(BindGroupLayouts.PROJECTION)
+                 .withBindGroupLayout(BindGroupLayouts.FOG)
+                 .withBindGroupLayout(BindGroupLayouts.SAMPLER0)
++                .withColorTargetState(ColorTargetState.DEFAULT)
++                .withDepthStencilState(DepthStencilState.DEFAULT)
+                 .withCull(false)
+                 .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
+                 .withPrimitiveTopology(PrimitiveTopology.QUADS)
+@@ -68,10 +60,6 @@ public final class AeroRenderTypes {
+         return BURNER_FLAME;
+     }
+
+-    public static RenderType irisCompositeBurnerFlame() {
+-        return BURNER_FLAME_IRIS_COMPOSITE;
+-    }
+-
+     public static RenderType levitite() {
+         return RenderTypes.translucentMovingBlock();
+     }
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/network/packets/LevititeCatalystCrystallizationPacket.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/network/packets/LevititeCatalystCrystallizationPacket.java
 index 7e5f3c0..5171c89 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/network/packets/LevititeCatalystCrystallizationPacket.java
@@ -679,6 +1805,18 @@ index 7e5f3c0..5171c89 100644
 +        );
 +    }
  }
+diff --git a/aeronautics/src/main/resources/aeronautics-fabric.mixins.json b/aeronautics/src/main/resources/aeronautics-fabric.mixins.json
+index 66d88c7..05841cd 100644
+--- a/aeronautics/src/main/resources/aeronautics-fabric.mixins.json
++++ b/aeronautics/src/main/resources/aeronautics-fabric.mixins.json
+@@ -4,7 +4,6 @@
+   "compatibilityLevel": "JAVA_25",
+   "mixins": [],
+   "client": [
+-    "burner_flame.LevelRendererMixin",
+     "levitite.CameraMixin",
+     "levitite.FogRendererMixin",
+     "levitite.WaterFogEnvironmentMixin"
 diff --git a/aeronautics/src/main/resources/aeronautics.mixins.json b/aeronautics/src/main/resources/aeronautics.mixins.json
 index e2126cd..9e58754 100644
 --- a/aeronautics/src/main/resources/aeronautics.mixins.json
@@ -691,6 +1829,67 @@ index e2126cd..9e58754 100644
      "create_sublevel.BeltBlockEntityMixin",
      "create_sublevel.BeltMovementHandlerMixin",
      "create_sublevel.ChuteBlockEntityMixin",
+diff --git a/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh b/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh
+index 2749ab4..736fece 100644
+--- a/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh
++++ b/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh
+@@ -8,7 +8,7 @@
+
+ uniform sampler2D Sampler0;
+
+-layout(location = 0) in float vertexDistance;
++layout(location = 0) in vec2 vertexDistance;
+ layout(location = 1) in vec2 texCoord0;
+ layout(location = 2) flat in vec3 flameData;
+
+@@ -163,16 +163,7 @@ void main() {
+     color.rgb = sample_palette(color.r, intensity, palette);
+     color *= ColorModulator;
+
+-    float environmentalFog = linear_fog_value(
+-        vertexDistance,
+-        FogEnvironmentalStart,
+-        FogEnvironmentalEnd
+-    );
+-    float renderDistanceFog = linear_fog_value(
+-        vertexDistance,
+-        FogRenderDistanceStart,
+-        FogRenderDistanceEnd
+-    );
+-    float fogFade = 1.0 - max(environmentalFog, renderDistanceFog);
+-    fragColor = vec4(color.rgb * fogFade, color.a);
++    fragColor = apply_fog(color, vertexDistance.x, vertexDistance.y,
++                          FogEnvironmentalStart, FogEnvironmentalEnd,
++                          FogRenderDistanceStart, FogRenderDistanceEnd, FogColor);
+ }
+diff --git a/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.vsh b/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.vsh
+index 86fc050..3db2ac2 100644
+--- a/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.vsh
++++ b/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.vsh
+@@ -7,12 +7,13 @@
+ //   0 = Position, 1 = UV0, 2 = Color
+ #include <minecraft:dynamictransforms.glsl>
+ #include <minecraft:projection.glsl>
++#include <minecraft:fog.glsl>
+
+ layout(location = 0) in vec3 Position;
+ layout(location = 1) in vec2 UV0;
+ layout(location = 2) in vec4 Color;
+
+-layout(location = 0) out float vertexDistance;
++layout(location = 0) out vec2 vertexDistance;
+ layout(location = 1) out vec2 texCoord0;
+ layout(location = 2) flat out vec3 flameData;
+
+@@ -20,7 +21,7 @@ void main() {
+     vec4 viewPosition = ModelViewMat * vec4(Position, 1.0);
+     gl_Position = ProjMat * viewPosition;
+
+-    vertexDistance = length(viewPosition.xyz);
++    vertexDistance = vec2(fog_spherical_distance(Position), fog_cylindrical_distance(Position));
+     texCoord0 = UV0;
+     flameData = Color.rgb;
+ }
 diff --git a/build.gradle b/build.gradle
 index 99cbc43..ab71e14 100644
 --- a/build.gradle
@@ -1172,6 +2371,40 @@ index a5ca634..fa84b0a 100644
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.MODULATING_LINKED_RECEIVER.get()).factory(ModulatingLinkVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.REDSTONE_INDUCTOR.get()).factory(RedstoneInductorVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.DIRECTIONAL_GEARSHIFT.get()).factory(SplitShaftVisual::new).apply();
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableCreateRenderContext.java b/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableCreateRenderContext.java
+index 0135a0f..871d745 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableCreateRenderContext.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableCreateRenderContext.java
+@@ -1,7 +1,9 @@
+ package dev.simulated_team.simulated.compat.create;
+
++import java.util.function.Supplier;
++
+ /**
+- * Marks Create renderer extraction performed by Sable's immediate Sodium pass.
++ * Marks visibility and extraction for Create renderers on moving plots.
+  *
+  * <p>Create normally skips most block-entity renderers when Flywheel owns the
+  * corresponding visual. Flywheel's visual is positioned in plot space, though,
+@@ -20,10 +22,17 @@ public final class SableCreateRenderContext {
+     }
+
+     public static void run(final Runnable action) {
++        call(() -> {
++            action.run();
++            return null;
++        });
++    }
++
++    public static <T> T call(final Supplier<T> action) {
+         final boolean previous = ACTIVE.get();
+         ACTIVE.set(true);
+         try {
+-            action.run();
++            return action.get();
+         } finally {
+             if (previous) {
+                 ACTIVE.set(true);
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java
 index 58ae01e..2b7f643 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java
@@ -2066,6 +3299,117 @@ index b4171cd..5579e9b 100644
              this.getLevel().destroyBlock(this.parent, false);
          }
      }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/end_sea/EndSeaRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/end_sea/EndSeaRenderer.java
+index 1242778..d71c4ca 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/end_sea/EndSeaRenderer.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/end_sea/EndSeaRenderer.java
+@@ -1,16 +1,102 @@
+ package dev.simulated_team.simulated.content.end_sea;
+
+-import net.minecraft.client.Camera;
+-import net.minecraft.client.renderer.GameRenderer;
++import com.mojang.blaze3d.vertex.PoseStack;
++import com.mojang.blaze3d.vertex.VertexConsumer;
++import it.unimi.dsi.fastutil.ints.IntArrayList;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.renderer.OrderedSubmitNodeCollector;
++import net.minecraft.util.LightCoordsUtil;
++import net.minecraft.client.renderer.SubmitNodeCollector;
++import net.minecraft.client.renderer.rendertype.RenderTypes;
++import net.minecraft.client.renderer.state.level.LevelRenderState;
++import net.minecraft.client.renderer.texture.OverlayTexture;
++import net.minecraft.resources.Identifier;
++import net.minecraft.util.Mth;
++import net.minecraft.world.phys.AABB;
++import net.minecraft.world.phys.Vec3;
+
+-/** End-sea rendering is disabled on Fabric until a compatible shader pipeline is available. */
++import java.util.Arrays;
++import java.util.Comparator;
++
++/** Camera-relative planes, world-anchored UVs. Leave blending, depth and fog to the active world pipeline. */
+ public final class EndSeaRenderer {
++    private static final Identifier MIST = Identifier.withDefaultNamespace("textures/environment/end_sky.png");
++    private static final Identifier STARS = Identifier.withDefaultNamespace("textures/entity/end_portal/end_portal.png");
++
+     private EndSeaRenderer() {
+     }
+
+     public static void tick() {
++        // Animation uses the render state's interpolated game time.
++    }
++
++    public static void submit(PoseStack stack, SubmitNodeCollector collector, LevelRenderState state) {
++        var level = Minecraft.getInstance().level;
++        if (level == null) return;
++        var sea = EndSeaPhysicsData.of(level);
++        if (sea == null) return;
++
++        Vec3 camera = state.cameraRenderState.pos;
++        float y = (float) (sea.startY() - camera.y);
++        float direction = sea.depthGradient() < 0 ? -1 : 1;
++        int radius = Minecraft.getInstance().options.getEffectiveRenderDistance() * 16 + 16;
++        if (Math.abs(y) > radius + 1) return;
++
++        // The three layers share one conservative visibility test per tile.
++        var frustum = state.cameraRenderState.cullFrustum;
++        double bottom = Math.min(sea.startY(), sea.startY() - direction);
++        if (!frustum.isVisible(new AABB(camera.x - radius, bottom, camera.z - radius,
++                camera.x + radius, bottom + 1, camera.z + radius))) return;
++        var tiles = new IntArrayList();
++        for (int x = -radius; x < radius; x += 16) {
++            for (int z = -radius; z < radius; z += 16) {
++                if (frustum.isVisible(new AABB(camera.x + x, bottom, camera.z + z,
++                        camera.x + x + 16, bottom + 1, camera.z + z + 16))) {
++                    tiles.add(x);
++                    tiles.add(z);
++                }
++            }
++        }
++        if (tiles.isEmpty()) return;
++
++        double drift = (state.gameTime % 2000 + state.worldPartialTicks) / 2000.0;
++        // Separate orders keep the two mist passes from batching across the stars
++        // with classic transparency, including when the camera is inside the sea.
++        Layer[] layers = {
++                new Layer(y - direction, MIST, 0xc049adc9, 64, -drift),
++                new Layer(y - direction * 0.5f, STARS, 0x3f79faff, 25, drift),
++                new Layer(y, MIST, 0x713bdae6, 32, drift)
++        };
++        Arrays.sort(layers, Comparator.comparingDouble(layer -> -Math.abs(layer.y)));
++        for (int i = 0; i < layers.length; i++) {
++            layers[i].submit(stack, collector.order(i), camera, tiles);
++        }
++    }
++
++    private record Layer(float y, Identifier texture, int color, int period, double drift) {
++        void submit(PoseStack stack, OrderedSubmitNodeCollector collector, Vec3 camera, IntArrayList tiles) {
++            float u = (float) Mth.frac(camera.x / period);
++            float v = (float) Mth.frac(camera.z / period + drift);
++            collector.submitCustomGeometry(stack, RenderTypes.entityTranslucentEmissive(texture), (pose, vertices) -> {
++                for (int i = 0; i < tiles.size(); i += 2) {
++                    int x = tiles.getInt(i);
++                    int z = tiles.getInt(i + 1);
++                    float left = u + (float) x / period;
++                    float right = u + (float) (x + 16) / period;
++                    float near = v + (float) z / period;
++                    float far = v + (float) (z + 16) / period;
++                    vertex(pose, vertices, x, y, z, left, near, color);
++                    vertex(pose, vertices, x, y, z + 16, left, far, color);
++                    vertex(pose, vertices, x + 16, y, z + 16, right, far, color);
++                    vertex(pose, vertices, x + 16, y, z, right, near, color);
++                }
++            });
++        }
+     }
+
+-    public static void render(Camera camera, GameRenderer gameRenderer) {
++    private static void vertex(PoseStack.Pose pose, VertexConsumer vertices, float x, float y, float z,
++                               float u, float v, int color) {
++        vertices.addVertex(pose, x, y, z).setColor(color).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY)
++                .setLight(LightCoordsUtil.FULL_BRIGHT).setNormal(pose, 0, y > 0 ? -1 : 1, 0);
+     }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/entities/honey_glue/HoneyGlueEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/entities/honey_glue/HoneyGlueEntity.java
 index 7b5b331..b2798be 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/entities/honey_glue/HoneyGlueEntity.java
@@ -3022,6 +4366,47 @@ index 0000000..be9237e
 +        load.call(target, input);
 +    }
 +}
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/end_sea/LevelRendererMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/end_sea/LevelRendererMixin.java
+index 056550b..cd43984 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/end_sea/LevelRendererMixin.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/end_sea/LevelRendererMixin.java
+@@ -1,12 +1,10 @@
+ package dev.simulated_team.simulated.mixin.end_sea;
+
+-import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
+-import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
++import com.mojang.blaze3d.vertex.PoseStack;
+ import dev.simulated_team.simulated.content.end_sea.EndSeaRenderer;
+-import net.minecraft.client.Minecraft;
+ import net.minecraft.client.renderer.LevelRenderer;
+-import net.minecraft.client.renderer.state.level.CameraRenderState;
+-import org.joml.Vector4f;
++import net.minecraft.client.renderer.SubmitNodeCollector;
++import net.minecraft.client.renderer.state.level.LevelRenderState;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.injection.At;
+ import org.spongepowered.asm.mixin.injection.Inject;
+@@ -14,17 +12,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+ @Mixin(LevelRenderer.class)
+ public class LevelRendererMixin {
+-
+-    /**
+-     * 26.3 把 {@code renderLevel} 拆成了 {@code render}：矩阵参数被收进 {@link CameraRenderState}，
+-     * {@code DeltaTracker} 也不再出现在签名里。
+-     */
+-    @Inject(method = "render", at = @At("RETURN"))
+-    public void render(final GraphicsResourceAllocator resourceAllocator, final boolean renderOutline,
+-                       final CameraRenderState cameraState, final GpuBufferSlice terrainFog, final Vector4f fogColor,
+-                       final boolean shouldRenderSky, final boolean consistentDepthRequired, final CallbackInfo ci) {
+-        final Minecraft minecraft = Minecraft.getInstance();
+-        EndSeaRenderer.render(minecraft.gameRenderer.mainCamera(), minecraft.gameRenderer);
++    @Inject(method = "submitTransientBlocks", at = @At("TAIL"))
++    private void simulated$submitEndSea(PoseStack stack, SubmitNodeCollector collector, LevelRenderState state, CallbackInfo ci) {
++        EndSeaRenderer.submit(stack, collector, state);
+     }
+-
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java
 index f3c5cac..3246a8d 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java
@@ -3310,6 +4695,466 @@ index 51fa29e..dde515b 100644
 +        rotate.call(pose, 0f, y, 0f);
      }
  }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/KineticBlockEntityRendererMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/KineticBlockEntityRendererMixin.java
+index 8aceee3..de8267a 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/KineticBlockEntityRendererMixin.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/KineticBlockEntityRendererMixin.java
+@@ -1,39 +1,50 @@
+ package dev.simulated_team.simulated.mixin.sable_render;
+
+ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+-import com.llamalad7.mixinextras.sugar.Local;
+-import com.zurrtum.create.client.content.kinetics.base.KineticBlockEntityRenderer;
+-import com.zurrtum.create.client.flywheel.api.visualization.VisualizationManager;
++import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
++import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
+ import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
+ import dev.ryanhcode.sable.Sable;
+-import net.minecraft.world.level.LevelAccessor;
++import dev.ryanhcode.sable.sublevel.ClientSubLevel;
++import dev.simulated_team.simulated.compat.create.PlotKinetics;
++import dev.simulated_team.simulated.compat.create.SableCreateRenderContext;
++import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
++import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
++import net.minecraft.client.renderer.feature.ModelFeatureRenderer.CrumblingOverlay;
++import net.minecraft.world.level.block.entity.BlockEntity;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+-/**
+- * Flywheel visualizes block entities from the parent client level at their
+- * plot-space positions. Sable renders sublevels with a separate transform, so
+- * those visuals cannot replace Create's block-entity renderer there.
+- */
+-@Mixin(KineticBlockEntityRenderer.class)
++// Bracketed shafts, cogs and gearboxes don't inherit KineticBlockEntityRenderer.
++@Mixin(BlockEntityRenderDispatcher.class)
+ public class KineticBlockEntityRendererMixin {
++    @Inject(method = "tryExtractRenderState", cancellable = true, at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/client/renderer/blockentity/BlockEntityRenderer;createRenderState()Lnet/minecraft/client/renderer/blockentity/state/BlockEntityRenderState;"))
++    private void simulated$instance(BlockEntity entity, float partialTick, CrumblingOverlay cracks, boolean offScreen,
++                                    CallbackInfoReturnable<BlockEntityRenderState> cir) {
++        if (cracks != null || !(entity instanceof KineticBlockEntity kinetic) || !PlotKinetics.supports(kinetic)) return;
++        if (!(Sable.HELPER.getContaining(entity) instanceof ClientSubLevel body)) return;
++        var manager = VisualizationManagerImpl.get(entity.getLevel());
++        if (manager instanceof PlotKinetics.Owner owner) {
++            owner.simulated$kinetics().include(body, kinetic);
++            cir.setReturnValue(null);
++        }
++    }
++
+
+-    @WrapOperation(
+-            method = "extractRenderState",
+-            at = @At(
+-                    value = "INVOKE",
+-                    target = "Lcom/zurrtum/create/client/flywheel/api/visualization/VisualizationManager;supportsVisualization(Lnet/minecraft/world/level/LevelAccessor;)Z"
+-            )
+-    )
+-    private boolean simulated$useFallbackRendererInSubLevel(
+-            final LevelAccessor level,
+-            final Operation<Boolean> original,
+-            @Local(argsOnly = true) final KineticBlockEntity blockEntity
+-    ) {
+-        if (Sable.HELPER.getContaining(blockEntity) != null) {
+-            return false;
++    // Visibility runs before createRenderState. In particular Flywheel normally
++    // rejects every belt segment except the controller at that point.
++    @WrapMethod(method = "tryExtractRenderState")
++    private BlockEntityRenderState simulated$extract(BlockEntity entity, float partialTick, CrumblingOverlay cracks,
++                                                     boolean offScreen, Operation<BlockEntityRenderState> original) {
++        if (entity instanceof KineticBlockEntity kinetic && entity.hasLevel()
++                && Sable.HELPER.getContaining(entity) instanceof ClientSubLevel
++                && (cracks != null || !PlotKinetics.supports(kinetic)
++                    || VisualizationManagerImpl.get(entity.getLevel()) == null)) {
++            return SableCreateRenderContext.call(() -> original.call(entity, partialTick, cracks, offScreen));
+         }
+-        return original.call(level);
++        return original.call(entity, partialTick, cracks, offScreen);
+     }
+ }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/PlotKinetics.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/PlotKinetics.java
+new file mode 100644
+index 0000000..79282df
+--- /dev/null
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/PlotKinetics.java
+@@ -0,0 +1,307 @@
++// Keep the runtime helper outside the reserved mixin package.
++package dev.simulated_team.simulated.compat.create;
++
++import com.zurrtum.create.client.content.kinetics.base.RotatingInstance;
++import com.zurrtum.create.client.content.kinetics.gearbox.GearboxVisual;
++import com.zurrtum.create.client.content.kinetics.simpleRelays.BracketedKineticBlockEntityVisual;
++import com.zurrtum.create.client.flywheel.api.visual.BlockEntityVisual;
++import com.zurrtum.create.client.flywheel.api.visual.Effect;
++import com.zurrtum.create.client.flywheel.api.visual.EffectVisual;
++import com.zurrtum.create.client.flywheel.api.visual.LightUpdatedVisual;
++import com.zurrtum.create.client.flywheel.api.visual.ShaderLightVisual;
++import com.zurrtum.create.client.flywheel.api.visual.TickableVisual;
++import com.zurrtum.create.client.flywheel.api.visual.DynamicVisual;
++import com.zurrtum.create.client.flywheel.api.visualization.VisualEmbedding;
++import com.zurrtum.create.client.flywheel.api.visualization.VisualizationContext;
++import com.zurrtum.create.client.flywheel.impl.visualization.VisualManagerImpl;
++import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
++import com.zurrtum.create.client.flywheel.lib.visual.SimpleDynamicVisual;
++import com.zurrtum.create.client.flywheel.lib.visual.SimpleTickableVisual;
++import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
++import com.zurrtum.create.content.kinetics.gearbox.GearboxBlockEntity;
++import com.zurrtum.create.content.kinetics.simpleRelays.BracketedKineticBlockEntity;
++import dev.ryanhcode.sable.sublevel.ClientSubLevel;
++import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.SectionPos;
++import net.minecraft.util.LightCoordsUtil;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.state.BlockState;
++import org.joml.Matrix3f;
++import org.joml.Matrix4f;
++import org.joml.Quaternionf;
++import org.joml.Vector3d;
++
++import java.util.IdentityHashMap;
++import java.util.Map;
++import java.util.Objects;
++
++/** A manager owns the effects; Flywheel owns and recreates their visuals on origin changes. */
++public final class PlotKinetics {
++    public interface Owner {
++        PlotKinetics simulated$kinetics();
++    }
++
++    private final Map<ClientSubLevel, Plot> plots = new IdentityHashMap<>();
++
++    public static boolean supports(KineticBlockEntity entity) {
++        return entity instanceof BracketedKineticBlockEntity || entity instanceof GearboxBlockEntity;
++    }
++
++    public void include(ClientSubLevel body, KineticBlockEntity entity) {
++        Plot plot = plots.computeIfAbsent(body, Plot::new);
++        plot.samples.computeIfAbsent(entity, ignored -> new Sample()).visible = true;
++        plot.visible = true;
++    }
++
++    public boolean prepare(VisualizationManagerImpl manager, float partialTick) {
++        if (plots.isEmpty()) return false;
++        boolean changed = false;
++        boolean createsInstances = false;
++        var iterator = plots.values().iterator();
++        while (iterator.hasNext()) {
++            Plot plot = iterator.next();
++            if (!plot.visible) {
++                manager.effects().queueRemove(plot);
++                changed = true;
++                iterator.remove();
++                continue;
++            }
++            createsInstances |= plot.capture(partialTick);
++            if (!plot.queued) {
++                manager.effects().queueAdd(plot);
++                plot.queued = true;
++                changed = true;
++            }
++        }
++        // Origin changes recreate existing visuals but skip normal transaction processing.
++        if (changed && manager.getEngineImpl() != null && manager.effects() instanceof VisualManagerImpl<?, ?> effects) {
++            effects.processQueue(manager.getEngineImpl().createVisualizationContext(), partialTick);
++        }
++        return createsInstances;
++    }
++
++    public boolean hasPlots() {
++        return !plots.isEmpty();
++    }
++
++    public int instanceCount() {
++        return plots.values().stream().mapToInt(plot -> plot.instances).sum();
++    }
++
++    public void clear() {
++        plots.clear();
++    }
++
++    private static final class Sample {
++        final BlockPos.MutableBlockPos world = new BlockPos.MutableBlockPos();
++        BlockState state;
++        boolean visible;
++        int light = -1;
++    }
++
++    private static final class Plot implements Effect {
++        final ClientSubLevel body;
++        final BlockPos origin;
++        final Map<KineticBlockEntity, Sample> samples = new IdentityHashMap<>();
++        final Vector3d center = new Vector3d();
++        final BlockPos.MutableBlockPos world = new BlockPos.MutableBlockPos();
++        boolean visible;
++        volatile boolean lightDirty;
++        final Vector3d position = new Vector3d();
++        final Matrix4f transform = new Matrix4f();
++        final BlockPos.MutableBlockPos min = new BlockPos.MutableBlockPos();
++        final BlockPos.MutableBlockPos max = new BlockPos.MutableBlockPos();
++        boolean queued;
++        volatile int instances;
++
++        Plot(ClientSubLevel body) {
++            this.body = body;
++            origin = body.getPlot().getCenterBlock();
++        }
++
++        @Override
++        public Level level() {
++            return body.getLevel();
++        }
++
++        // Read Sable's mutable interpolated pose and parent lighting on the client thread.
++        boolean capture(float partialTick) {
++            var pose = body.renderPose(partialTick);
++            var pivot = pose.rotationPoint();
++            var scale = pose.scale();
++            position.set(pose.position());
++            transform.rotation(new Quaternionf(pose.orientation()))
++                    .scale((float) scale.x(), (float) scale.y(), (float) scale.z())
++                    .translate((float) (origin.getX() - pivot.x()), (float) (origin.getY() - pivot.y()),
++                            (float) (origin.getZ() - pivot.z()));
++            visible = false;
++            boolean createsInstances = false;
++            boolean relight = lightDirty;
++            lightDirty = false;
++            min.set(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE);
++            max.set(Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE);
++            var iterator = samples.entrySet().iterator();
++            while (iterator.hasNext()) {
++                var entry = iterator.next();
++                var sample = entry.getValue();
++                if (!sample.visible) {
++                    iterator.remove();
++                    continue;
++                }
++                sample.visible = false;
++                var entity = entry.getKey();
++                if (sample.state != entity.getBlockState()) {
++                    sample.state = entity.getBlockState();
++                    createsInstances = true;
++                }
++                var pos = entity.getBlockPos();
++                pose.transformPosition(center.set(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5));
++                world.set(center.x, center.y, center.z);
++                if (relight || sample.light == -1 || !sample.world.equals(world)) {
++                    sample.world.set(world);
++                    sample.light = LightCoordsUtil.getLightCoords(level(), world);
++                }
++                // Include the rotating geometry and one block for smooth light sampling.
++                min.set(Math.min(min.getX(), (world.getX() - 2) >> 4), Math.min(min.getY(), (world.getY() - 2) >> 4),
++                        Math.min(min.getZ(), (world.getZ() - 2) >> 4));
++                max.set(Math.max(max.getX(), (world.getX() + 2) >> 4), Math.max(max.getY(), (world.getY() + 2) >> 4),
++                        Math.max(max.getZ(), (world.getZ() + 2) >> 4));
++            }
++            return createsInstances;
++        }
++
++        @Override
++        public EffectVisual<?> visualize(VisualizationContext context, float partialTick) {
++            return new Machinery(this, context, partialTick);
++        }
++    }
++
++    private static final class Machinery implements EffectVisual<Plot>, SimpleDynamicVisual,
++            SimpleTickableVisual, ShaderLightVisual, LightUpdatedVisual {
++        SectionCollector collector;
++        long minSection, maxSection;
++        final Plot plot;
++        final VisualizationContext context;
++        final VisualEmbedding embedding;
++        final Map<KineticBlockEntity, Part> parts = new IdentityHashMap<>();
++        final Matrix4f matrix = new Matrix4f();
++        final Matrix3f normal = new Matrix3f();
++
++        Machinery(Plot plot, VisualizationContext context, float partialTick) {
++            this.plot = plot;
++            this.context = context;
++            embedding = context.createEmbedding(plot.origin);
++            try {
++                update(partialTick);
++            } catch (RuntimeException | Error failure) {
++                delete();
++                throw failure;
++            }
++        }
++
++        @Override
++        public void updateLight(float partialTick) {
++            // Light callbacks can run alongside beginFrame. Only capture reads the world.
++            plot.lightDirty = true;
++        }
++
++        @Override
++        public void tick(TickableVisual.Context context) {
++            for (Part part : parts.values()) {
++                if (part.visual instanceof SimpleTickableVisual child) child.tick(context);
++            }
++        }
++
++        @Override
++        public void setSectionCollector(SectionCollector collector) {
++            this.collector = collector;
++            trackSections();
++        }
++
++        private void trackSections() {
++            var min = plot.min;
++            var max = plot.max;
++            minSection = min.asLong();
++            maxSection = max.asLong();
++            var sections = new LongOpenHashSet();
++            for (int x = min.getX(); x <= max.getX(); x++) {
++                for (int y = min.getY(); y <= max.getY(); y++) {
++                    for (int z = min.getZ(); z <= max.getZ(); z++) {
++                        sections.add(SectionPos.asLong(x, y, z));
++                    }
++                }
++            }
++            collector.sections(sections);
++        }
++
++        @Override
++        public void beginFrame(DynamicVisual.Context ctx) {
++            if (minSection != plot.min.asLong() || maxSection != plot.max.asLong()) trackSections();
++            update(ctx.partialTick());
++        }
++
++        @Override
++        public void update(float partialTick) {
++            var origin = context.renderOrigin();
++            matrix.translation((float) (plot.position.x - origin.getX()), (float) (plot.position.y - origin.getY()),
++                    (float) (plot.position.z - origin.getZ())).mul(plot.transform);
++            embedding.transforms(matrix, matrix.normal(normal));
++            var iterator = parts.entrySet().iterator();
++            while (iterator.hasNext()) {
++                var entry = iterator.next();
++                var entity = entry.getKey();
++                var sample = plot.samples.get(entity);
++                if (sample == null || sample.state != entry.getValue().state) {
++                    entry.getValue().visual.delete();
++                    iterator.remove();
++                }
++            }
++            plot.samples.forEach((entity, sample) -> {
++                Part part = parts.get(entity);
++                if (part == null) {
++                    part = new Part(embedding, entity, partialTick);
++                    parts.put(entity, part);
++                }
++                part.update(entity, sample.light, partialTick);
++            });
++            plot.instances = parts.size();
++        }
++
++        @Override
++        public void delete() {
++            parts.values().forEach(part -> part.visual.delete());
++            parts.clear();
++            embedding.delete();
++            plot.instances = 0;
++        }
++    }
++
++    private static final class Part {
++        final BlockEntityVisual<?> visual;
++        final BlockState state;
++        BlockPos source;
++        float speed;
++        int light = -1;
++
++        Part(VisualEmbedding embedding, KineticBlockEntity entity, float partialTick) {
++            state = entity.getBlockState();
++            visual = entity instanceof GearboxBlockEntity gearbox ? new GearboxVisual(embedding, gearbox, partialTick)
++                    : BracketedKineticBlockEntityVisual.create(embedding, (BracketedKineticBlockEntity) entity, partialTick);
++            speed = entity.getSpeed();
++            source = entity.source;
++        }
++
++        void update(KineticBlockEntity entity, int brightness, float partialTick) {
++            if (speed != entity.getSpeed() || !Objects.equals(source, entity.source)) {
++                speed = entity.getSpeed();
++                source = entity.source;
++                visual.update(partialTick);
++            }
++            if (light != brightness) {
++                light = brightness;
++                visual.collectCrumblingInstances(instance -> ((RotatingInstance) instance).light(light).setChanged());
++            }
++        }
++    }
++}
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/VisualizationManagerImplMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/VisualizationManagerImplMixin.java
+index 45adfc1..d3547e2 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/VisualizationManagerImplMixin.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/VisualizationManagerImplMixin.java
+@@ -1,7 +1,16 @@
+ package dev.simulated_team.simulated.mixin.sable_render;
+
+ import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
++import com.zurrtum.create.client.flywheel.api.backend.RenderContext;
++import dev.simulated_team.simulated.compat.create.PlotKinetics;
+ import dev.simulated_team.simulated.compat.create.SableCreateRenderContext;
++import com.zurrtum.create.client.flywheel.impl.task.Flag;
++import com.zurrtum.create.client.flywheel.impl.task.TaskExecutorImpl;
++import org.spongepowered.asm.mixin.Final;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++import net.minecraft.core.Vec3i;
+ import net.minecraft.world.level.LevelAccessor;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.injection.At;
+@@ -9,7 +18,43 @@ import org.spongepowered.asm.mixin.injection.Inject;
+ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+ @Mixin(value = VisualizationManagerImpl.class, remap = false)
+-public class VisualizationManagerImplMixin {
++public class VisualizationManagerImplMixin implements PlotKinetics.Owner {
++    @Shadow @Final private TaskExecutorImpl taskExecutor;
++    @Shadow @Final private Flag frameFlag;
++    @Unique private boolean simulated$createsInstances;
++    @Unique private Vec3i simulated$origin;
++    @Unique private final PlotKinetics simulated$plots = new PlotKinetics();
++
++    @Override
++    public PlotKinetics simulated$kinetics() {
++        return simulated$plots;
++    }
++
++    @Inject(method = "beginFrame", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/client/flywheel/api/task/Plan;execute(Lcom/zurrtum/create/client/flywheel/api/task/TaskExecutor;Ljava/lang/Object;)V"))
++    private void simulated$preparePlots(RenderContext context, CallbackInfo ci) {
++        var manager = (VisualizationManagerImpl) (Object) this;
++        simulated$origin = manager.renderOrigin();
++        simulated$createsInstances = simulated$plots.prepare(manager, context.partialTick());
++    }
++
++    // DrawManager.flush drains the instancer creation queue. The regular render
++    // barrier is after that drain, too late for embeddings created this frame.
++    @Inject(method = "beginFrame", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/client/flywheel/api/backend/Engine;flush(Lcom/zurrtum/create/client/flywheel/backend/engine/CrumblingBlockManager;Lcom/zurrtum/create/client/flywheel/api/backend/RenderContext;)V"))
++    private void simulated$finishPlots(RenderContext context, CallbackInfo ci) {
++        // The frame plan chooses its recreation branch synchronously before dispatching workers.
++        if (simulated$createsInstances || (simulated$plots.hasPlots()
++                && !simulated$origin.equals(((VisualizationManagerImpl) (Object) this).renderOrigin()))) {
++            taskExecutor.syncUntil(frameFlag::isRaised);
++        }
++    }
++
++    @Inject(method = "delete", at = @At("RETURN"))
++    private void simulated$forgetPlots(CallbackInfo ci) {
++        simulated$plots.clear();
++    }
++
+
+     @Inject(
+             method = "supportsVisualization",
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureAltitudeSensorPacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureAltitudeSensorPacket.java
 index 830bde5..2ba081b 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureAltitudeSensorPacket.java
@@ -3829,3 +5674,15 @@ index f39d27a..74d9f4a 100644
      "nav_table_compat.NixieTubeBlockMixin",
      "nav_table_compat.RedstoneLinkBlockMixin",
      "player.PlayerMixin",
+diff --git a/testdata/mixin-testkit/data/mixin_testkit/function/render.mcfunction b/testdata/mixin-testkit/data/mixin_testkit/function/render.mcfunction
+index 21e710f..3e308c8 100644
+--- a/testdata/mixin-testkit/data/mixin_testkit/function/render.mcfunction
++++ b/testdata/mixin-testkit/data/mixin_testkit/function/render.mcfunction
+@@ -1,6 +1,6 @@
+ # ============================================================
+ # P0  渲染管线冒烟（针对「管线注册太晚 / 漏 register」那批修复）
+-# mixin: laser.LevelRendererMixin / burner_flame.LevelRendererMixin /
++# mixin: laser.LevelRendererMixin /
+ #        end_sea.LevelRendererMixin / sable_render.* / physics_staff.*
+ # 摆放方向: 正东 (+X)，x = 1..18
+ # 通过标准: 激光光束可见、传感器有反馈、二极管发光、

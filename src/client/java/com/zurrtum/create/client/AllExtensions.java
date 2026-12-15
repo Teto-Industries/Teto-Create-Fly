@@ -13,6 +13,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -20,7 +21,7 @@ import java.util.Set;
 
 public class AllExtensions {
     public static final Map<Block, MultiPosDestructionHandler> MULTI_POS = new IdentityHashMap<>();
-    public static final Set<Block> BIG_OUTLINE = new HashSet<>();
+    public static final Set<Block> BIG_OUTLINE = Collections.newSetFromMap(new IdentityHashMap<>());
     public static final Map<Item, ArmPose> ARM_POSE = new IdentityHashMap<>();
 
     public static void register() {
