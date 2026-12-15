@@ -12,20 +12,36 @@ import java.util.UUID;
 /** Compare independently sampled peaks, not simultaneous ticks across asynchronous clients. */
 final class PairFlights {
     private final Map<UUID, Peak> peaks = new HashMap<>();
+    private final Map<UUID, Received> received = new HashMap<>();
     private final Vector3d wing = new Vector3d();
 
     private static final class Peak {
         double altitude;
-        double bufferedAltitude;
+        double pointer;
         int samples;
         double roll;
     }
 
-    void sample(SubLevel body, double bufferedAltitude) {
+    private static final class Received {
+        double altitude = Double.NEGATIVE_INFINITY;
+        int tick;
+        int samples;
+    }
+
+    void receive(UUID id, int tick, double altitude) {
+        var peak = received.computeIfAbsent(id, key -> new Received());
+        peak.samples++;
+        if (altitude > peak.altitude) {
+            peak.altitude = altitude;
+            peak.tick = tick;
+        }
+    }
+
+    void sample(SubLevel body, double pointer) {
         var pose = body.logicalPose();
         var peak = peaks.computeIfAbsent(body.getUniqueId(), id -> new Peak());
         peak.samples++;
-        peak.bufferedAltitude = Math.max(peak.bufferedAltitude, bufferedAltitude);
+        if (pose.position().y() >= peak.altitude) peak.pointer = pointer;
         peak.altitude = Math.max(peak.altitude, pose.position().y());
         pose.orientation().transform(wing.set(1, 0, 0));
         peak.roll = Math.max(peak.roll, Math.toDegrees(Math.atan2(wing.y, wing.x)));
@@ -52,18 +68,23 @@ final class PairFlights {
         double rollError = 0;
         for (var flight : flights) {
             var fields = flight.split(" ");
-            var peak = peaks.get(UUID.fromString(fields[0]));
+            var id = UUID.fromString(fields[0]);
+            var peak = peaks.get(id);
             if (peak == null) throw new AssertionError("Missing flight on " + name + ": " + flight);
-            double delta = Math.abs(peak.altitude - Double.parseDouble(fields[1]));
-            if (delta > heightError) {
+            double delta = peak.altitude - Double.parseDouble(fields[1]);
+            var snapshots = received.get(id);
+            if (snapshots == null) throw new AssertionError("Missing snapshots on " + name + ": " + id);
+            if (worst == null || Math.abs(delta) > heightError || Double.isNaN(delta)) {
                 worst = fields[0] + " server=" + fields[1] + " client=" + peak.altitude
-                        + " buffered=" + peak.bufferedAltitude + " samples=" + peak.samples;
+                        + " clientMinusServer=" + delta + " samples=" + peak.samples
+                        + " received=" + snapshots.altitude + " receivedTick=" + snapshots.tick
+                        + " pointerAtLogicalPeak=" + peak.pointer + " snapshots=" + snapshots.samples;
             }
-            heightError = Math.max(heightError, delta);
+            heightError = Math.max(heightError, Math.abs(delta));
             rollError = Math.max(rollError, Math.abs(peak.roll - Double.parseDouble(fields[2])));
         }
         System.out.println("TETO_PAIR_FLIGHTS " + name + " " + peaks.size() + "/" + expected
-                + " maxHeightError=" + heightError + " maxRollError=" + rollError);
+                + " maxHeightError=" + heightError + " maxRollError=" + rollError + " worst=" + worst);
         if (!(heightError <= 1 && rollError <= 5)) throw new AssertionError("Divergent flight on " + name + ": highest altitude error " + worst);
     }
 }

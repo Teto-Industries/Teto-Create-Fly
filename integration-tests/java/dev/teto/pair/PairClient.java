@@ -1,7 +1,6 @@
 package dev.teto.pair;
 
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
-import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.simulated_team.simulated.content.blocks.steering_wheel.SteeringWheelBlockEntity;
 import dev.simulated_team.simulated.index.SimClickInteractions;
 import dev.simulated_team.simulated.util.hold_interaction.HoldInteractionManager;
@@ -19,6 +18,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.ref.WeakReference;
 import java.nio.file.Files;
+import java.util.UUID;
 
 import static dev.teto.pair.Pair.*;
 
@@ -33,9 +33,17 @@ public final class PairClient implements ClientModInitializer {
     private boolean sawPropeller;
     private Pair aircraft;
     private int flightStage;
-    private final PairFlights flights = new PairFlights();
+    private static final PairFlights flights = new PairFlights();
     private static Pair observedPair;
     private static final int[] changes = new int[2];
+
+    public interface FlightOwner {
+        void teto$setOwner(UUID id);
+    }
+
+    public static void onFlightSnapshot(UUID id, int tick, double altitude) {
+        if (FLEET) flights.receive(id, tick, altitude);
+    }
 
     // The render loop may process two alternating server updates before a single client tick.
     public static void onPlotPacket(ClientLevel level, int x, int z) {
@@ -95,10 +103,11 @@ public final class PairClient implements ClientModInitializer {
                 sawPropeller = client.level.getGloballyRenderedBlockEntities().stream().anyMatch(entity ->
                         !entity.isRemoved() && entity instanceof dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBlockEntity);
             }
-            for (var body : SubLevelContainer.getContainer(client.level).getAllSubLevels()) {
+            var container = SubLevelContainer.getContainer(client.level);
+            double pointer = container.getInterpolation().getTickPointer();
+            for (var body : container.getAllSubLevels()) {
                 if (body.getUniqueId().equals(pair.id())) continue;
-                var buffer = ((ClientSubLevel) body).getInterpolator().buffer;
-                flights.sample(body, buffer.isEmpty() ? 0 : buffer.getLast().pose().position().y());
+                flights.sample(body, pointer);
             }
         }
         if (!Files.exists(SYNC.resolve(phase.name())) || stable == STABLE_TICKS) return;
