@@ -86,7 +86,7 @@ class StageTest(unittest.TestCase):
                          'sodium-fabric-0.9.4+mc26.3.jar', 'sodium-extra-fabric-0.9.7+mc26.3.jar'} <= names)
         self.assertNotIn('dh.jar', names)
 
-    def test_voxy_iris_trial_uses_beta_without_sodium_extra(self):
+    def test_voxy_iris_trial_uses_beta_1_without_incompatible_addons(self):
         for name in cumcraft.VOXY_REMOVE | {'voxy-0.2.20-beta.jar', 'voxy-server-side-fabric.jar'}:
             self.add(name[:-4], ['client'], profiles=['voxy-opengl'])
         for name in cumcraft.VOXY_ADD:
@@ -98,10 +98,26 @@ class StageTest(unittest.TestCase):
         self.add('beta', ['client'], profiles=['test-only'])
         with patch.object(cumcraft, 'SODIUM_BETA_PIN', self.mods['beta.jar']):
             names = self.build('client', '--profile', 'voxy-opengl', opt)
-        self.assertEqual({name for name in names if name.startswith('sodium-')}, {cumcraft.SODIUM_BETA})
-        self.assertTrue({'iris-fabric-1.11.7+mc26.3.jar', 'EuphoriaPatcher-1.11.7-r5.10.1-fabric.jar',
-                         'voxy-0.2.20-beta.jar', 'moreculling-fabric-26.3-1.9.2.jar',
-                         'bbe-fabric-1.4.1+mc26.3-mod.jar'} <= names)
+        renderers = {name for name in names if name.startswith(
+            ('sodium-', 'bbe-', 'moreculling-', 'iris-', 'EuphoriaPatcher-', 'voxy-'))}
+        self.assertEqual(renderers, {
+            'sodium-fabric-0.9.3-beta.1+mc26.3.jar',
+            'iris-fabric-1.11.7+mc26.3.jar', 'EuphoriaPatcher-1.11.7-r5.10.1-fabric.jar',
+            'voxy-0.2.20-beta.jar', 'voxy-server-side-fabric.jar',
+        })
+
+    def test_voxy_iris_trial_replaces_current_pack_renderer(self):
+        for name in ('iris-fabric-1.11.7+mc26.3.jar', 'EuphoriaPatcher-1.11.7-r5.10.1-fabric.jar',
+                     'voxy-0.2.20-beta.jar', 'voxy-server-side-fabric.jar', 'sodium-fabric-0.9.3-beta.3+mc26.3.jar',
+                     'bbe-fabric-1.4.1+mc26.3-mod.jar', 'moreculling-fabric-26.3-1.9.2.jar'):
+            self.add(name[:-4], ['client'], profiles=['voxy-opengl'])
+        selected = dict(cumcraft.selected(self.mods, 'client', 'voxy-opengl'))
+        trial = cumcraft.voxy_trial(self.mods, selected, True)
+        self.assertEqual(set(selected) - set(trial), {
+            'sodium-fabric-0.9.3-beta.3+mc26.3.jar', 'bbe-fabric-1.4.1+mc26.3-mod.jar',
+            'moreculling-fabric-26.3-1.9.2.jar',
+        })
+        self.assertEqual(trial[cumcraft.SODIUM_BETA]['sha1'], '1e6aec741b4134258ba1d7d458bae96a2e8e187e')
 
     def test_client_defaults_and_multiline_description(self):
         self.add('presencefootsteps', ['client'])

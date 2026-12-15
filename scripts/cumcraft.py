@@ -54,27 +54,36 @@ VOXY_PIN = {
     'sha512': 'b9620d4afcc465e62ee4fa1542f53bd509a645d122bfb1175f3928db8625da3d'
               '1daca0a1389e932d31d5d9a03a98ddc454d3a6cbc6db3b608fff8e5ffb61a28b',
 }
-SODIUM_BETA = 'sodium-fabric-0.9.3-beta.3+mc26.3.jar'
+# Sodium beta.3 changed the terrain shader contract used by Iris 1.11.7.
+SODIUM_BETA = 'sodium-fabric-0.9.3-beta.1+mc26.3.jar'
 SODIUM_BETA_PIN = {
-    'url': 'https://cdn.modrinth.com/data/AANobbMI/versions/aFVpk3tG/sodium-fabric-0.9.3-beta.3%2Bmc26.3.jar',
-    'size': 1913009,
-    'hash': 'sha256-5FsD07R/1r6eae0NfXb95h8wahBPCmTHS251d+BMY7c=',
-    'sha1': '1dc84ee484a14dec042fb771843c28ea48cac508',
-    'sha512': 'c5ae8fc39fb36ee2e4b74fd8dae712b334052ccf6be7908d9b79233d9a772a07'
-              '0d9296f1bb439e79d0863a298a9684e94ae18e3d45174b8ec779b1f63b7ca964',
+    'url': 'https://cdn.modrinth.com/data/AANobbMI/versions/g6ju16VJ/sodium-fabric-0.9.3-beta.1%2Bmc26.3.jar',
+    'size': 1912496,
+    'hash': 'sha256-hM25DSc6rbwAzdvMgu3m5E/TOsY18jwdQ/7CjMQ7m9Y=',
+    'sha1': '1e6aec741b4134258ba1d7d458bae96a2e8e187e',
+    'sha512': '884a1ef0ce0e69d565d41a1359070a8d4f8589a086b565540defdb4741985053'
+              '077dfd0f2a56898ce60510720a9f95dd8ba220a9a6340b6e0cf5cb12352e2419',
 }
 
 
 def voxy_trial(mods, downloads, shaders):
     dh = dict(selected(mods, 'client', 'dh-opengl'))
     active = {name for name, mod in downloads.items() if not mod.get('disabled')}
-    required = VOXY_REMOVE | {'voxy-0.2.20-beta.jar', 'voxy-server-side-fabric.jar'}
-    # Sodium Extra's stable pin excludes beta.3. Keep the pack's Iris and shader patcher.
-    keep = {'iris-fabric-1.11.7+mc26.3.jar', 'EuphoriaPatcher-1.11.7-r5.10.1-fabric.jar'} if shaders else set()
-    additions = {name for name in VOXY_ADD if not shaders or not name.startswith('sodium-')}
-    if not required <= active or any(name not in dh or dh[name].get('disabled') for name in additions):
+    base = {'voxy-0.2.20-beta.jar', 'voxy-server-side-fabric.jar'}
+    iris = {'iris-fabric-1.11.7+mc26.3.jar', 'EuphoriaPatcher-1.11.7-r5.10.1-fabric.jar'}
+    remove = VOXY_REMOVE
+    if shaders:
+        # Both the legacy and current Cumcraft manifests need the trial. The latter
+        # already ships BBE and MoreCulling builds which require Sodium beta.3.
+        if 'sodium-fabric-0.9.3-beta.3+mc26.3.jar' in active:
+            remove = {'sodium-fabric-0.9.3-beta.3+mc26.3.jar', 'bbe-fabric-1.4.1+mc26.3-mod.jar',
+                      'moreculling-fabric-26.3-1.9.2.jar'}
+        else:
+            remove = VOXY_REMOVE - iris
+    additions = set() if shaders else VOXY_ADD
+    if not (base | iris | remove) <= active or any(name not in dh or dh[name].get('disabled') for name in additions):
         raise ValueError('Voxy or DH pins changed; recheck renderer compatibility')
-    trial = {name: mod for name, mod in downloads.items() if name not in VOXY_REMOVE - keep}
+    trial = {name: mod for name, mod in downloads.items() if name not in remove}
     trial.update({name: dh[name] for name in sorted(additions)})
     if shaders:
         trial[SODIUM_BETA] = SODIUM_BETA_PIN
@@ -186,7 +195,7 @@ def main():
     trial.add_argument('--voxy-without-shaders', action='store_true',
                        help='stage Voxy 0.2.21-beta with Sodium 0.9.4 and without Iris or EuphoriaPatcher')
     trial.add_argument('--voxy-with-iris', action='store_true',
-                       help='keep Iris and EuphoriaPatcher, use Sodium 0.9.3-beta.3 without Sodium Extra')
+                       help='keep Iris and EuphoriaPatcher, use Sodium 0.9.3-beta.1 without Sodium Extra, BBE or MoreCulling')
     args = parser.parse_args()
     if (args.voxy_without_shaders or args.voxy_with_iris) and (args.side != 'client' or args.profile != 'voxy-opengl'):
         parser.error('Voxy trials require --side client --profile voxy-opengl')
