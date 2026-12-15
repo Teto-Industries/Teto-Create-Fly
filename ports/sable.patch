@@ -413,16 +413,17 @@ index 5ff8671..7f04879 100644
      private ClientSubLevel sable$getSubLevel(final BlockPos pos) {
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/NearbyEntityTrackingMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/NearbyEntityTrackingMixin.java
 new file mode 100644
-index 0000000..caba586
+index 0000000..5ba3488
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/NearbyEntityTrackingMixin.java
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,56 @@
 +package dev.ryanhcode.sable.mixin.compatibility.vmp;
 +
 +import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 +import com.llamalad7.mixinextras.sugar.Local;
 +import dev.ryanhcode.sable.Sable;
 +import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
++import dev.ryanhcode.sable.mixinterface.compatibility.vmp.PlotTracker;
 +import net.minecraft.core.SectionPos;
 +import net.minecraft.server.level.ServerPlayer;
 +import net.minecraft.world.entity.Entity;
@@ -430,10 +431,20 @@ index 0000000..caba586
 +import org.spongepowered.asm.mixin.Mixin;
 +import org.spongepowered.asm.mixin.Pseudo;
 +import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Coerce;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 +
 +@Pseudo
 +@Mixin(targets = "com.ishland.vmp.common.playerwatching.NearbyEntityTracking", remap = false)
 +public abstract class NearbyEntityTrackingMixin {
++    // Staging stops scanning players on the promotion tick. Observers already
++    // outside the new area never enter VMP's per-player removal sets.
++    @Inject(method = "addEntityTrackerAreaMap", at = @At("HEAD"))
++    private void sable$handoffListeners(@Coerce final Object tracker, final CallbackInfo ci) {
++        ((PlotTracker) tracker).sable$recheckListeners();
++    }
++
 +    // VMP uses this for insertion, every tick's cell comparison and the player query.
 +    // Leave the actual section in plot space for the ticket checks below.
 +    @ModifyExpressionValue(method = "getEntityChunkPos", at = @At(value = "INVOKE",
@@ -464,25 +475,40 @@ index 0000000..caba586
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/TrackedEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/TrackedEntityMixin.java
 new file mode 100644
-index 0000000..c2f9608
+index 0000000..f01a237
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/TrackedEntityMixin.java
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,44 @@
 +package dev.ryanhcode.sable.mixin.compatibility.vmp;
 +
 +import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 +import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
++import dev.ryanhcode.sable.mixinterface.compatibility.vmp.PlotTracker;
 +import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 +import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.server.network.ServerPlayerConnection;
 +import net.minecraft.world.entity.Entity;
 +import org.spongepowered.asm.mixin.Final;
 +import org.spongepowered.asm.mixin.Mixin;
 +import org.spongepowered.asm.mixin.Shadow;
 +import org.spongepowered.asm.mixin.injection.At;
 +
++import java.util.Set;
++
 +@Mixin(targets = "net.minecraft.server.level.ChunkMap$TrackedEntity")
-+public abstract class TrackedEntityMixin {
++public abstract class TrackedEntityMixin implements PlotTracker {
 +    @Shadow @Final private Entity entity;
++    @Shadow @Final private Set<ServerPlayerConnection> seenBy;
++    @Shadow public abstract void updatePlayer(ServerPlayer player);
++
++    @Override
++    public void sable$recheckListeners() {
++        if (this.seenBy.isEmpty()) return;
++        // updatePlayer may unpair the listener and mutate seenBy.
++        for (final var listener : this.seenBy.toArray(ServerPlayerConnection[]::new)) {
++            this.updatePlayer(listener.getPlayer());
++        }
++    }
 +
 +    // VMP redirects isChunkTracked to true. Don't compete for that redirect or
 +    // require a vanilla terrain ticket for ordinary entities.
@@ -2149,6 +2175,17 @@ index 08fcc52..f5a06c0 100644
              return;
          }
 
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/vmp/PlotTracker.java b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/vmp/PlotTracker.java
+new file mode 100644
+index 0000000..488ee32
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/vmp/PlotTracker.java
+@@ -0,0 +1,5 @@
++package dev.ryanhcode.sable.mixinterface.compatibility.vmp;
++
++public interface PlotTracker {
++    void sable$recheckListeners();
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
 index 3143252..4b65f1b 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java

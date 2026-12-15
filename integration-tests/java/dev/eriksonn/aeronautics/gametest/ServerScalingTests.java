@@ -18,6 +18,7 @@ import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -26,6 +27,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
@@ -166,6 +168,70 @@ public final class ServerScalingTests {
             } finally {
                 item.discard();
                 body.markRemoved();
+            }
+        });
+    }
+
+    private static boolean optimizedTracking() throws ReflectiveOperationException {
+        return FabricLoader.getInstance().isModLoaded("vmp") && Class.forName("com.ishland.vmp.common.config.Config")
+                .getField("USE_OPTIMIZED_ENTITY_TRACKING").getBoolean(null);
+    }
+
+    private record PlotCart(ServerLevel level, ServerSubLevel body, ServerPlayer observer, Entity cart) {
+        static PlotCart create(GameTestHelper helper) throws AssemblyException {
+            var level = helper.getLevel();
+            var source = helper.absolutePos(new BlockPos(2, 2, 2));
+            level.setBlockAndUpdate(source, Blocks.STONE.defaultBlockState());
+            var assembly = SimAssemblyHelper.assembleFromSingleBlock(level, source, source, true, true);
+            var body = (ServerSubLevel) assembly.subLevel();
+            PhysicsStaffServerHandler.get(level).toggleLock(body.getUniqueId());
+            var observer = helper.makeMockServerPlayerInLevel();
+            observer.setNoGravity(true);
+            observer.setPos(Vec3.atCenterOf(source.south(5)));
+            var cart = EntityTypes.MINECART.create(level, EntitySpawnReason.COMMAND);
+            var rail = source.offset(assembly.offset()).above();
+            level.setBlockAndUpdate(rail, Blocks.RAIL.defaultBlockState());
+            cart.snapTo(Vec3.atBottomCenterOf(rail));
+            cart.setNoGravity(true);
+            cart.setPermanentlyInvulnerable(true);
+            if (!level.addWithUUID(cart)) throw helper.assertionException("Failed to add plot cart");
+            return new PlotCart(level, body, observer, cart);
+        }
+
+        boolean visible() {
+            Set<Entity> tracked = new HashSet<>();
+            level.getChunkSource().chunkMap.forEachEntityTrackedBy(observer, tracked::add);
+            return tracked.contains(cart);
+        }
+
+        void remove() {
+            level.getServer().getPlayerList().remove(observer);
+            cart.discard();
+            body.markRemoved();
+        }
+    }
+
+    @GameTest(maxTicks = 230)
+    public void vmpDropsObserverOnMigration(GameTestHelper helper) throws Exception {
+        if (!optimizedTracking()) {
+            helper.succeed();
+            return;
+        }
+        var test = PlotCart.create(helper);
+        helper.runAfterDelay(199, () -> {
+            if (!test.visible()) {
+                test.remove();
+                throw helper.assertionException("Missing staged observer");
+            }
+            test.observer.setPos(test.observer.position().add(384, 0, 0));
+        });
+        helper.runAfterDelay(205, () -> {
+            try {
+                if (test.cart.isRemoved()) throw helper.assertionException("Lost plot cart");
+                if (test.visible()) throw helper.assertionException("VMP kept out-of-range staged observer");
+                helper.succeed();
+            } finally {
+                test.remove();
             }
         });
     }
