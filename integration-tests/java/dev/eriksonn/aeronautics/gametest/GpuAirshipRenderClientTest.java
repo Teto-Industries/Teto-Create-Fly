@@ -16,6 +16,8 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
@@ -83,6 +85,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             flight(context, server, ship);
             edit(context, server, ship);
             if (context.computeOnClient(client -> liveBuffers()) != -1) {
+                reload(context);
                 fog(context, server);
             }
             disassemble(context, server, ship);
@@ -237,6 +240,55 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
         pipeline.resetVelocity(body);
         pipeline.teleport(body, pose.position(), pose.orientation());
         body.updateBoundingBox();
+    }
+
+    private static void reload(ClientGameTestContext context) {
+        int expected = context.computeOnClient(client -> liveBuffers());
+        context.runOnClient(client -> {
+            client.levelExtractor.allChanged();
+            if (liveBuffers() != 0) throw new AssertionError("F3+A retained plot buffers");
+        });
+        context.waitTicks(10);
+        if (expected <= 0 || context.computeOnClient(client -> liveBuffers()) != expected) {
+            throw new AssertionError("F3+A did not restore " + expected + " buffers");
+        }
+        System.out.println("TETO_GPU reloadBuffers=" + expected + " -> 0 -> " + expected);
+        if (!FabricLoader.getInstance().isModLoaded("iris")) return;
+        try {
+            var iris = Class.forName("net.irisshaders.iris.Iris");
+            var active = iris.getMethod("isPackInUseQuick");
+            var toggle = iris.getMethod("toggleShaders", Minecraft.class, boolean.class);
+            if (!(boolean) active.invoke(null)) return;
+            for (boolean enabled : new boolean[]{false, true}) {
+                context.runOnClient(client -> {
+                    try {
+                        toggle.invoke(null, client, enabled);
+                    } catch (ReflectiveOperationException e) {
+                        throw new AssertionError(e);
+                    }
+                });
+                context.waitTicks(20);
+                if ((boolean) active.invoke(null) != enabled || context.computeOnClient(client -> liveBuffers()) != expected) {
+                    throw new AssertionError("Shader transition failed: enabled=" + enabled);
+                }
+                checkReloadedPool(read(screenshot(context, enabled ? "pack-on" : "pack-off")));
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void checkReloadedPool(BufferedImage image) {
+        // A stale vertex stride can draw garbage even with the correct number of buffers.
+        int h = image.getHeight(), center = image.getWidth() / 2, water = 0;
+        for (int y = h * 43 / 100; y < h * 48 / 100; y++) {
+            for (int x = center + h / 8; x < center + h / 4; x++) {
+                int pixel = image.getRGB(x, y);
+                if (blue(pixel) > red(pixel) + 10 && blue(pixel) > green(pixel) - 12 && blue(pixel) > 80) water++;
+            }
+        }
+        System.out.println("TETO_GPU reloadedWaterPixels=" + water);
+        if (water < h * h / 500) throw new AssertionError("Corrupt pool after shader switch");
     }
 
     private static void fog(ClientGameTestContext context, TestServerContext server) {

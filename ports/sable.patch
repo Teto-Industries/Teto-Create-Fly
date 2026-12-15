@@ -396,56 +396,71 @@ index 4dcf923..b5da152 100644
              this.level.getLightEngine().setLightEnabled(chunkPos, true);
 
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/LevelRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/LevelRendererMixin.java
-index 3f32940..b60d968 100644
+index 3f32940..e0933fe 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/LevelRendererMixin.java
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/LevelRendererMixin.java
-@@ -2,7 +2,7 @@ package dev.ryanhcode.sable.mixin.sublevel_render;
+@@ -1,9 +1,10 @@
+ package dev.ryanhcode.sable.mixin.sublevel_render;
 
- import dev.ryanhcode.sable.api.sublevel.ClientSubLevelContainer;
- import dev.ryanhcode.sable.mixinterface.plot.SubLevelContainerHolder;
+-import dev.ryanhcode.sable.api.sublevel.ClientSubLevelContainer;
+-import dev.ryanhcode.sable.mixinterface.plot.SubLevelContainerHolder;
 -import dev.ryanhcode.sable.sublevel.render.dispatcher.SubLevelRenderDispatcher;
-+import dev.ryanhcode.sable.sublevel.ClientSubLevel;
++import dev.ryanhcode.sable.sublevel.render.dispatcher.VanillaSubLevelRenderDispatcher;
++import net.minecraft.client.Camera;
  import net.minecraft.client.Minecraft;
++import net.minecraft.client.Options;
++import net.minecraft.client.color.block.BlockColors;
  import net.minecraft.client.multiplayer.ClientLevel;
  import net.minecraft.client.renderer.LevelRenderer;
-@@ -14,18 +14,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
- @Mixin(LevelRenderer.class)
+ import org.spongepowered.asm.mixin.Mixin;
+@@ -11,21 +12,17 @@ import org.spongepowered.asm.mixin.injection.At;
+ import org.spongepowered.asm.mixin.injection.Inject;
+ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+-@Mixin(LevelRenderer.class)
++// Run before Sodium cancels invalidateCompiledGeometry at HEAD.
++@Mixin(value = LevelRenderer.class, priority = 1002)
  public class LevelRendererMixin {
 
 -    // mc26.3: LevelRenderer no longer has a "level" field and #allChanged was
 -    // replaced by #invalidateCompiledGeometry(ClientLevel, Options, Camera, BlockColors).
 -    @Inject(method = "invalidateCompiledGeometry", at = @At("TAIL"))
-+    @Inject(method = {"invalidateCompiledGeometry", "close"}, at = @At("HEAD"))
-     private void sable$allChanged(final CallbackInfo ci) {
-         final ClientLevel level = Minecraft.getInstance().level;
-         if (level == null) {
-             return;
-         }
-
--        SubLevelRenderDispatcher.get().rebuild(((ClientSubLevelContainer) ((SubLevelContainerHolder) level).sable$getPlotContainer()).getAllSubLevels());
-+        var container = (ClientSubLevelContainer) ((SubLevelContainerHolder) level).sable$getPlotContainer();
-+        if (container != null) container.getAllSubLevels().forEach(ClientSubLevel::closeRenderData);
-     }
+-    private void sable$allChanged(final CallbackInfo ci) {
+-        final ClientLevel level = Minecraft.getInstance().level;
+-        if (level == null) {
+-            return;
+-        }
 -
+-        SubLevelRenderDispatcher.get().rebuild(((ClientSubLevelContainer) ((SubLevelContainerHolder) level).sable$getPlotContainer()).getAllSubLevels());
++    @Inject(method = "invalidateCompiledGeometry", at = @At("HEAD"))
++    private void sable$allChanged(ClientLevel level, Options options, Camera camera, BlockColors colors, CallbackInfo ci) {
++        VanillaSubLevelRenderDispatcher.closeRenderData(level);
+     }
+
 -    // PORT-NOTE(mc26.1): the single-block batch pass (renderAfterSections) was
 -    // removed with the ShaderInstance pipeline — see VanillaSubLevelRenderDispatcher.
++    @Inject(method = "close", at = @At("HEAD"))
++    private void sable$close(CallbackInfo ci) {
++        VanillaSubLevelRenderDispatcher.closeRenderData(Minecraft.getInstance().level);
++    }
  }
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
-index b42abe2..06bc6b9 100644
+index b42abe2..5c4747f 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
-@@ -10,8 +10,10 @@ import dev.ryanhcode.sable.mixinterface.sublevel_render.BlockEntityTransformsHol
+@@ -10,8 +10,11 @@ import dev.ryanhcode.sable.mixinterface.sublevel_render.BlockEntityTransformsHol
  import dev.ryanhcode.sable.mixinterface.sublevel_render.SubLevelBlockEntityRenderExtension;
  import dev.ryanhcode.sable.sublevel.ClientSubLevel;
  import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
 +import dev.ryanhcode.sable.sublevel.render.SubLevelBatchedTerrainRenderer;
  import dev.ryanhcode.sable.sublevel.render.SubLevelRenderData;
++import dev.ryanhcode.sable.sublevel.render.dispatcher.VanillaSubLevelRenderDispatcher;
  import net.minecraft.client.Camera;
 +import net.minecraft.client.DeltaTracker;
  import net.minecraft.client.Minecraft;
  import net.minecraft.client.multiplayer.ClientLevel;
  import net.minecraft.client.renderer.LevelRenderer;
-@@ -50,11 +52,21 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+@@ -50,11 +53,25 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
      @Final
      private LevelRenderState levelRenderState;
 
@@ -454,8 +469,12 @@ index b42abe2..06bc6b9 100644
 +    @Inject(method = "setLevel", at = @At("HEAD"))
 +    private void sable$releaseOldPlots(ClientLevel next, CallbackInfo ci) {
 +        if (this.level == null || this.level == next) return;
-+        var container = SubLevelContainer.getContainer(this.level);
-+        if (container != null) container.getAllSubLevels().forEach(ClientSubLevel::closeRenderData);
++        VanillaSubLevelRenderDispatcher.closeRenderData(this.level);
++    }
++
++    @Inject(method = "allChanged", at = @At("HEAD"))
++    private void sable$reloadPlots(CallbackInfo ci) {
++        VanillaSubLevelRenderDispatcher.closeRenderData(this.level);
 +    }
 +
 +    // Sodium cancels the vanilla method at HEAD. Run after either renderer has finished.
@@ -469,7 +488,7 @@ index b42abe2..06bc6b9 100644
              final CallbackInfo ci
      ) {
          this.sable$extractSubLevelBlockEntities(camera, partialTick, levelRenderState);
-@@ -83,12 +95,15 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+@@ -83,12 +100,15 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
 
          try (final EntityCullingCompat.Scope ignored = EntityCullingCompat.suspendBlockEntityCulling()) {
              for (final ClientSubLevel subLevel : container.getAllSubLevels()) {
@@ -486,7 +505,7 @@ index b42abe2..06bc6b9 100644
                  final Matrix4f transformation = renderData.getTransformation(cameraPosition.x, cameraPosition.y, cameraPosition.z);
                  final Vector3f localCamera = transformation.invert(new Matrix4f()).transformPosition(new Vector3f());
 
-@@ -105,8 +120,6 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+@@ -105,8 +125,6 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
                                  continue;
                              }
 
@@ -495,7 +514,7 @@ index b42abe2..06bc6b9 100644
                              final BlockEntityRenderDispatcher dispatcher = this.levelRenderer.blockEntityRenderDispatcher();
                              final BlockEntityRenderer<?, ?> renderer = dispatcher.getRenderer(blockEntity);
                              // 第 4 个参数不是「force」而是「本次只提取哪一类方块实体」：tryExtractRenderState 要求它与
-@@ -117,12 +130,15 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+@@ -117,12 +135,15 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
                              // 之前固定传 false 会一律返回 null —— 而原版路径提取出来的那份又被上面的 removeIf 删掉，
                              // 结果就是储罐液体、加农炮炮体等完全不渲染。
                              final boolean offScreen = renderer != null && renderer.shouldRenderOffScreen();
@@ -512,7 +531,7 @@ index b42abe2..06bc6b9 100644
                                      new Vector3d(blockPos.getX() + 0.5, blockPos.getY() + 0.5, blockPos.getZ() + 0.5)
                              );
                              renderState.lightCoords = LightCoordsUtil.getLightCoords(
-@@ -130,7 +146,7 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+@@ -130,7 +151,7 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
                                      BlockPos.containing(physicalCenter.x, physicalCenter.y, physicalCenter.z)
                              );
                              levelRenderState.blockEntityRenderStates.add(renderState);
@@ -2347,14 +2366,15 @@ index 8396bf6..e07db9b 100644
          final int minX = chunkPos.x << 4;
          final int minZ = chunkPos.z << 4;
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/dispatcher/VanillaSubLevelRenderDispatcher.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/dispatcher/VanillaSubLevelRenderDispatcher.java
-index c90ac2b..06800d4 100644
+index c90ac2b..96af372 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/render/dispatcher/VanillaSubLevelRenderDispatcher.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/dispatcher/VanillaSubLevelRenderDispatcher.java
-@@ -1,102 +1,47 @@
+@@ -1,102 +1,53 @@
  package dev.ryanhcode.sable.sublevel.render.dispatcher;
 
 -import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
 -import dev.ryanhcode.sable.index.SableTags;
++import com.mojang.blaze3d.systems.RenderSystem;
 +import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
  import dev.ryanhcode.sable.sublevel.ClientSubLevel;
  import dev.ryanhcode.sable.sublevel.render.SubLevelRenderData;
@@ -2364,6 +2384,7 @@ index c90ac2b..06800d4 100644
 -import net.minecraft.client.PrioritizeChunkUpdates;
 -import net.minecraft.client.renderer.chunk.RenderRegionCache;
 -import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
++import net.minecraft.client.multiplayer.ClientLevel;
  import net.minecraft.client.renderer.culling.Frustum;
 -import net.minecraft.core.BlockPos;
  import net.minecraft.server.packs.resources.ResourceManager;
@@ -2395,14 +2416,10 @@ index c90ac2b..06800d4 100644
 -
      @Override
      public void onResourceManagerReload(@NotNull final ResourceManager resourceManager) {
-+        var level = Minecraft.getInstance().level;
-+        if (level != null) {
-+            var container = SubLevelContainer.getContainer(level);
-+            if (container != null) container.getAllSubLevels().forEach(ClientSubLevel::closeRenderData);
-+        }
++        closeRenderData(Minecraft.getInstance().level);
      }
 
-     @Override
+-    @Override
 -    public SubLevelRenderData resize(final ClientSubLevel subLevel, final SubLevelRenderData renderData) {
 -        if (renderData instanceof VanillaSingleSubLevelRenderData ^ isSingleBlock(subLevel)) {
 -            renderData.close();
@@ -2414,16 +2431,18 @@ index c90ac2b..06800d4 100644
 -            }
 -
 -            return data;
--        }
++    public static void closeRenderData(ClientLevel level) {
++        if (level != null) {
++            RenderSystem.assertOnRenderThread();
++            var container = SubLevelContainer.getContainer(level);
++            if (container != null) container.getAllSubLevels().forEach(ClientSubLevel::closeRenderData);
+         }
 -
 -        if (renderData instanceof final VanillaChunkedSubLevelRenderData chunkedRenderData) {
 -            chunkedRenderData.resize();
 -            chunkedRenderData.compileSections(PrioritizeChunkUpdates.NEARBY, new RenderRegionCache(), Minecraft.getInstance().gameRenderer.mainCamera());
 -        }
 -        return renderData;
-+    public SubLevelRenderData resize(ClientSubLevel body, SubLevelRenderData data) {
-+        if (data != null) data.rebuild();
-+        return data;
      }
 
      @Override
@@ -2442,8 +2461,13 @@ index c90ac2b..06800d4 100644
 -        if (sectionRenderDispatcher == null) {
 -            return null;
 -        }
--
++    public SubLevelRenderData resize(ClientSubLevel body, SubLevelRenderData data) {
++        if (data != null) data.rebuild();
++        return data;
++    }
+
 -        return new VanillaChunkedSubLevelRenderData(subLevel, sectionRenderDispatcher);
++    @Override
 +    public SubLevelRenderData createRenderData(ClientSubLevel body) {
 +        return new VanillaChunkedSubLevelRenderData(body);
      }
@@ -2466,6 +2490,13 @@ index c90ac2b..06800d4 100644
      }
 
      @Override
+@@ -105,5 +56,6 @@ public class VanillaSubLevelRenderDispatcher implements SubLevelRenderDispatcher
+
+     @Override
+     public void free() {
++        closeRenderData(Minecraft.getInstance().level);
+     }
+ }
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
 index e5fb954..51d1bf5 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
