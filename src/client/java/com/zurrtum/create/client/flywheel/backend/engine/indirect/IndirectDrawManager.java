@@ -106,25 +106,31 @@ public class IndirectDrawManager extends DrawManager<IndirectInstancer<?>> {
 
         matrixBuffer.flush(stagingBuffer, environmentStorage);
 
+        int instances = 0;
         for (var group : cullingGroups.values()) {
             group.upload(stagingBuffer);
+            instances += group.instanceCount();
         }
 
         stagingBuffer.flush();
 
-        depthPyramid.generate();
-
-        // We could probably save some driver calls here when there are
-        // actually zero instances, but that feels like a very rare case
+        // For a single page of instances a full-screen depth reduction costs
+        // more than drawing the occluded geometry. Keep GPU frustum culling.
+        boolean useDepthPyramid = instances > ObjectStorage.PAGE_SIZE;
+        if (useDepthPyramid) {
+            depthPyramid.generate();
+        }
 
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
 
         matrixBuffer.bind();
 
-        depthPyramid.bindForCull();
+        if (useDepthPyramid) {
+            depthPyramid.bindForCull();
+        }
 
         for (var group : cullingGroups.values()) {
-            group.dispatchCull();
+            group.dispatchCull(useDepthPyramid);
         }
 
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);

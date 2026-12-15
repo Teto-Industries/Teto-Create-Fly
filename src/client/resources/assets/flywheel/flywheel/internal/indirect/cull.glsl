@@ -28,6 +28,7 @@ layout(std430, binding = _FLW_MATRIX_BUFFER_BINDING) restrict readonly buffer Ma
 };
 
 layout(binding = 0) uniform sampler2D _flw_depthPyramid;
+uniform bool _flw_useDepthPyramid;
 
 // Disgustingly vectorized sphere frustum intersection taking advantage of ahead of time packing.
 // Only uses 6 fmas and some boolean ops.
@@ -83,7 +84,7 @@ bool _flw_isVisible(uint instanceIndex, uint modelIndex) {
 
     bool isVisible = _flw_testSphere(center, radius);
 
-    if (isVisible) {
+    if (isVisible && _flw_useDepthPyramid) {
         transformBoundingSphere(flw_view, center, radius);
 
         vec4 aabb;

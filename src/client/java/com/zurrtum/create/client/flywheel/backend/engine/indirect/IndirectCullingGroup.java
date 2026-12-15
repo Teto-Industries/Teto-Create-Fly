@@ -111,9 +111,14 @@ public class IndirectCullingGroup<I extends Instance> {
         needsDrawBarrier = true;
     }
 
-    public void dispatchCull() {
+    int instanceCount() {
+        return instanceCountThisFrame;
+    }
+
+    public void dispatchCull(boolean useDepthPyramid) {
         Uniforms.bindAll();
         cullProgram.bind();
+        cullProgram.setBool("_flw_useDepthPyramid", useDepthPyramid);
 
         buffers.bindForCull();
         glDispatchCompute(buffers.objectStorage.capacity(), 1, 1);
