@@ -65,6 +65,9 @@ import com.zurrtum.create.infrastructure.packet.c2s.ToolboxEquipPacket;
 import com.zurrtum.create.infrastructure.packet.c2s.TrainRelocationPacket;
 import com.zurrtum.create.infrastructure.packet.s2c.ContraptionSeatMappingPacket;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.fabricmc.fabric.api.transfer.v1.fluid.FluidStorage;
+import net.fabricmc.fabric.api.transfer.v1.fluid.FluidVariant;
+import net.fabricmc.fabric.api.transfer.v1.transaction.Transaction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -489,15 +492,31 @@ public final class CreateParityGameTests {
         var tank = (FluidTankBlockEntity) level.getBlockEntity(pos);
         var pipe = FluidHelper.getFluidInventoryCache(level, pos, Direction.NORTH);
         var storage = pipe.get();
+        var lava = FluidVariant.of(Fluids.LAVA);
+        try (var tx = Transaction.openOuter()) {
+            if (FluidStorage.SIDED.find(level, pos, Direction.NORTH).insert(lava, 1, tx) != 1) {
+                throw helper.assertionException("Normal tank rejected lava");
+            }
+        }
         tank.boiler.attachedEngines = 1;
         tank.refreshCapability();
         if (storage == tank.fluidCapability || pipe.get() != tank.fluidCapability) {
             throw helper.assertionException("Pipe still feeds normal storage after boiler conversion");
         }
+        try (var tx = Transaction.openOuter()) {
+            if (FluidStorage.SIDED.find(level, pos, Direction.NORTH).insert(lava, 1, tx) != 0) {
+                throw helper.assertionException("Fabric still inserts lava into the boiler");
+            }
+        }
         tank.boiler.attachedEngines = 0;
         tank.refreshCapability();
         if (pipe.get() != storage) {
             throw helper.assertionException("Pipe still feeds a detached boiler");
+        }
+        try (var tx = Transaction.openOuter()) {
+            if (FluidStorage.SIDED.find(level, pos, Direction.NORTH).insert(lava, 1, tx) != 1) {
+                throw helper.assertionException("Fabric still feeds a detached boiler");
+            }
         }
         helper.succeed();
     }
