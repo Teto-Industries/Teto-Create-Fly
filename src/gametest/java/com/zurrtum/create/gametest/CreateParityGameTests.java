@@ -17,10 +17,12 @@ import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import com.zurrtum.create.content.logistics.chute.SmartChuteBlockEntity;
 import com.zurrtum.create.content.logistics.packagePort.postbox.PostboxBlock;
 import com.zurrtum.create.content.redstone.thresholdSwitch.ThresholdSwitchBlockEntity;
+import com.zurrtum.create.content.trains.track.TrackBlock;
 import com.zurrtum.create.foundation.blockEntity.behaviour.animatedContainer.AnimatedContainerBehaviour;
 import com.zurrtum.create.foundation.blockEntity.behaviour.filtering.ServerFilteringBehaviour;
 import com.zurrtum.create.infrastructure.fluids.FluidStack;
 import com.zurrtum.create.infrastructure.packet.c2s.ConfigureThresholdSwitchPacket;
+import com.zurrtum.create.infrastructure.packet.c2s.CurvedTrackDestroyPacket;
 import com.zurrtum.create.infrastructure.packet.c2s.ToolboxEquipPacket;
 import com.zurrtum.create.infrastructure.packet.c2s.TrainRelocationPacket;
 import com.zurrtum.create.infrastructure.packet.s2c.ContraptionSeatMappingPacket;
@@ -302,6 +304,25 @@ public final class CreateParityGameTests {
             new TrainRelocationPacket(UUID.randomUUID(), pos, Vec3.ZERO, -1, false, null).handle(player.connection);
         } finally {
             helper.getLevel().getServer().getPlayerList().remove(player);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void missingCurveLeavesTrackIntact(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        var track = AllBlocks.TRACK.defaultBlockState().setValue(TrackBlock.HAS_BE, true);
+        level.setBlockAndUpdate(pos, track);
+        var player = helper.makeMockServerPlayerInLevel();
+        try {
+            player.setPos(Vec3.atCenterOf(pos));
+            new CurvedTrackDestroyPacket(pos, pos.east(), pos, true).handle(player.connection);
+            if (level.getBlockState(pos) != track) {
+                throw helper.assertionException("Stale curve removal changed track");
+            }
+        } finally {
+            level.getServer().getPlayerList().remove(player);
         }
         helper.succeed();
     }

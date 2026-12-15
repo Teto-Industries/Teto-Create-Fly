@@ -371,6 +371,9 @@ public class AllHandle {
 
                     BlockPos targetPos = packet.targetPos();
                     BezierConnection bezierConnection = be.getConnections().get(targetPos);
+                    if (bezierConnection == null) {
+                        return false;
+                    }
 
                     be.removeConnection(targetPos);
                     if (world.getBlockEntity(targetPos) instanceof TrackBlockEntity other) {
@@ -387,10 +390,10 @@ public class AllHandle {
                             1,
                             world.getRandom().nextFloat() * 0.5f + 0.5f
                         );
-                        if (!player.isCreative() && bezierConnection != null) {
+                        if (!player.isCreative()) {
                             bezierConnection.addItemsToPlayer(player);
                         }
-                    } else if (!player.isCreative() && bezierConnection != null) {
+                    } else if (!player.isCreative()) {
                         bezierConnection.spawnItems(world);
                     }
 
