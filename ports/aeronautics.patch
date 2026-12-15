@@ -397,6 +397,236 @@ index 1244658..e7f98f1 100644
          SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.PROPELLER_BEARING.get()).factory(PropellerBearingVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.GYROSCOPIC_PROPELLER_BEARING.get()).factory(GyroscopicPropellerBearingVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.ENVELOPE_ENCASED_SHAFT.get()).factory(SingleAxisRotatingVisual::shaft).apply();
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeBlock.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeBlock.java
+new file mode 100644
+index 0000000..21cd1ce
+--- /dev/null
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeBlock.java
+@@ -0,0 +1,18 @@
++package dev.eriksonn.aeronautics.content.blocks.levitite;
++
++import net.minecraft.core.BlockPos;
++import net.minecraft.util.RandomSource;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.Block;
++import net.minecraft.world.level.block.state.BlockState;
++
++public final class LevititeBlock extends Block {
++    public LevititeBlock(Properties properties) {
++        super(properties);
++    }
++
++    @Override
++    public void animateTick(BlockState state, Level level, BlockPos pos, RandomSource random) {
++        LevititeShaderManager.animate(state, level, pos, random);
++    }
++}
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeShaderManager.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeShaderManager.java
+index be79f4c..90b48f8 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeShaderManager.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeShaderManager.java
+@@ -1,88 +1,49 @@
+ package dev.eriksonn.aeronautics.content.blocks.levitite;
+
++import dev.eriksonn.aeronautics.content.components.Levitating;
+ import dev.eriksonn.aeronautics.index.AeroBlocks;
+-import dev.ryanhcode.sable.companion.math.Pose3dc;
+-import dev.ryanhcode.sable.physics.config.block_properties.PhysicsBlockPropertyHelper;
++import dev.ryanhcode.sable.Sable;
+ import dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData;
+-import dev.ryanhcode.sable.physics.floating_block.FloatingBlockMaterial;
+ import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+-import dev.ryanhcode.sable.util.SableMathUtils;
+-import org.joml.Matrix3f;
+-import org.joml.Quaterniond;
+-import org.joml.Vector3d;
+-
+-import java.util.HashMap;
+-import java.util.Iterator;
+-import java.util.Map;
+-
+-public class LevititeShaderManager {
+-    private static final double SMOOTHING_SPEED = 0.5;
+-
+-    private static final Vector3d linearVelocity = new Vector3d();
+-    private static final Vector3d angularVelocity = new Vector3d();
+-    private static final Vector3d temp = new Vector3d();
+-    private static final Vector3d currentPos = new Vector3d();
+-    private static final Quaterniond currentOrientation = new Quaterniond();
+-    private static final Vector3d offset = new Vector3d();
+-    private static final Vector3d gravityVector1 = new Vector3d();
+-
+-    public static HashMap<ClientSubLevel, LevititeShaderManager> managers = new HashMap<>();
+-
+-    private final Vector3d smoothedLinearVelocity = new Vector3d();
+-    private final Vector3d lastSmoothedLinearVelocity = new Vector3d();
+-    private final Vector3d smoothedAngularVelocity = new Vector3d();
+-    private final Vector3d lastSmoothedAngularVelocity = new Vector3d();
+-    private final Vector3d accumulatedPosition = new Vector3d();
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
++import net.minecraft.util.RandomSource;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.phys.Vec3;
++
++/** Motion feedback without a Veil terrain pass. Sable already samples nearby plot blocks for animateTick. */
++public final class LevititeShaderManager {
++    private static final int MAX_SPARKLES_PER_TICK = 8;
++    private static int sparkles;
+
+     public static void tick() {
+-        if (managers.isEmpty()) {
+-            return;
+-        }
+-
+-        Iterator<Map.Entry<ClientSubLevel, LevititeShaderManager>> iterator = managers.entrySet().iterator();
+-        while (iterator.hasNext()) {
+-            Map.Entry<ClientSubLevel, LevititeShaderManager> entry = iterator.next();
+-
+-            ClientSubLevel subLevel = entry.getKey();
+-            if (subLevel.isRemoved()) {
+-                iterator.remove();
+-                continue;
+-            }
+-
+-            entry.getValue().internalTick(subLevel);
+-        }
++        sparkles = 0;
+     }
+
+-    public static LevititeShaderManager getInstance(ClientSubLevel subLevel) {
+-        managers.putIfAbsent(subLevel, new LevititeShaderManager());
+-        return managers.get(subLevel);
+-    }
+-
+-    public static void disableShader() {
+-    }
+-
+-    void internalTick(ClientSubLevel subLevel) {
+-        lastSmoothedLinearVelocity.set(smoothedLinearVelocity);
+-        lastSmoothedAngularVelocity.set(smoothedAngularVelocity);
++    static void animate(BlockState state, Level level, BlockPos pos, RandomSource random) {
++        if (sparkles >= MAX_SPARKLES_PER_TICK || !(Sable.HELPER.getContaining(level, pos) instanceof ClientSubLevel plot))
++            return;
+
+-        subLevel.logicalPose().position().sub(subLevel.lastPose().position(), linearVelocity);
+-        subLevel.logicalPose().rotationPoint().sub(subLevel.lastPose().rotationPoint(), temp);
+-        DimensionPhysicsData.getGravity(subLevel.getLevel(), subLevel.logicalPose().position(), gravityVector1);
+-        subLevel.logicalPose().orientation().transform(temp);
+-        linearVelocity.sub(temp);
+-        SableMathUtils.getAngularVelocity(subLevel.lastPose().orientation(), subLevel.logicalPose().orientation(), angularVelocity);
++        Direction face = Direction.from3DDataValue(random.nextInt(6));
++        if (!level.getBlockState(pos.relative(face)).isAir())
++            return;
+
+-        smoothedLinearVelocity.lerp(linearVelocity, SMOOTHING_SPEED);
+-        smoothedAngularVelocity.lerp(angularVelocity, SMOOTHING_SPEED);
+-        accumulatedPosition.add(smoothedLinearVelocity);
+-        accumulatedPosition.set(
+-                (accumulatedPosition.x % 10000),
+-                (accumulatedPosition.y % 10000),
+-                (accumulatedPosition.z % 10000));
++        // Compare the same surface point in consecutive poses so rotation also leaves a trail.
++        Vec3 local = Vec3.atCenterOf(pos).add(face.getStepX() * 0.53, face.getStepY() * 0.53, face.getStepZ() * 0.53);
++        Vec3 world = plot.logicalPose().transformPosition(local);
++        Vec3 motion = world.subtract(plot.lastPose().transformPosition(local));
++        if (motion.lengthSqr() <= 1e-6
++                || DimensionPhysicsData.getGravity(level, plot.logicalPose().position()).lengthSquared() <= 0.001)
++            return;
+
++        Levitating material = state.is(AeroBlocks.LEVITITE.get()) ? Levitating.LEVITITE : Levitating.PEARLESCENT_LEVITITE;
++        Vec3 drift = motion.scale(0.2);
++        level.addParticle(material.particle().orElseThrow(), world.x, world.y, world.z, drift.x, drift.y, drift.z);
++        sparkles++;
+     }
+
+-    public static boolean isEnabled() {
+-        return false;
++    public static void disableShader() {
++        // Ponder's render hook has no global shader state to reset on Fabric.
+     }
+ }
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeSpriteShift.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeSpriteShift.java
+new file mode 100644
+index 0000000..2220e53
+--- /dev/null
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeSpriteShift.java
+@@ -0,0 +1,74 @@
++package dev.eriksonn.aeronautics.content.blocks.levitite;
++
++import com.zurrtum.create.client.catnip.render.StitchedSprite;
++import com.zurrtum.create.client.foundation.block.connected.CTSpriteShiftEntry;
++import com.zurrtum.create.client.foundation.block.connected.CTType;
++import com.zurrtum.create.client.foundation.model.BakedModelHelper;
++import dev.eriksonn.aeronautics.Aeronautics;
++import net.minecraft.client.model.geom.builders.UVPair;
++import net.minecraft.client.renderer.texture.TextureAtlasSprite;
++import net.minecraft.client.resources.model.geometry.BakedQuad;
++import net.minecraft.client.resources.model.geometry.BakedQuad.MaterialInfo;
++
++import static com.zurrtum.create.client.catnip.render.SpriteShiftEntry.getUnInterpolatedU;
++import static com.zurrtum.create.client.catnip.render.SpriteShiftEntry.getUnInterpolatedV;
++
++/** Fly normally stitches one sprite per connection. Both Levitite variants ship one Create 8x8 sheet. */
++public final class LevititeSpriteShift extends CTSpriteShiftEntry {
++    private static final CTType SHEET = new CTType(Aeronautics.path("levitite_sheet"), 1, CTType.ALL) {
++        @Override
++        public int getTextureIndex(int context) {
++            // Fly tests a diagonal only when both of its adjacent edges connect.
++            int edges = context & AXIS_ALIGNED_FLAGS;
++            int x = edges & (UP_FLAG | DOWN_FLAG);
++            int y = edges >> 2;
++            int top = (context >> 4) & 3;
++            int bottom = (context >> 6) & 3;
++            if ((top | bottom) == 0)
++                return x + 8 * y;
++            // Create's omnidirectional layout: corners, three-way junctions, then interiors.
++            if (Integer.bitCount(edges) == 2)
++                return x + 3 + 8 * y;
++            if (y == 1) return 32 + bottom + 2 * top - 1;
++            if (y == 2) return 40 + (bottom >> 1) + top - 1;
++            if (x == 1) return 48 + top - 1;
++            if (x == 2) return 56 + bottom - 1;
++            return 3 + (top >> 1) + 2 * (top & 1) + 8 * (3 + bottom);
++        }
++    };
++
++    private final StitchedSprite sheet;
++
++    public LevititeSpriteShift(String name) {
++        super(SHEET, Aeronautics.path(name), Aeronautics.path(name + "_connected"));
++        sheet = new StitchedSprite(Aeronautics.path(name + "_connected"));
++    }
++
++    @Override
++    public TextureAtlasSprite getTarget(int index) {
++        return sheet.get();
++    }
++
++    @Override
++    public float getTargetU(float u, int index) {
++        return sheet.get().getU(((index & 7) + getUnInterpolatedU(getOriginal(), u)) / 8f);
++    }
++
++    @Override
++    public float getTargetV(float v, int index) {
++        return sheet.get().getV(((index >> 3) + getUnInterpolatedV(getOriginal(), v)) / 8f);
++    }
++
++    private long shift(long uv, int index) {
++        return UVPair.pack(getTargetU(UVPair.unpackU(uv), index), getTargetV(UVPair.unpackV(uv), index));
++    }
++
++    @Override
++    public BakedQuad replaceQuad(int index, BakedQuad quad, MaterialInfo info) {
++        MaterialInfo material = new MaterialInfo(sheet.get(), info.layer(), info.itemRenderType(),
++                info.itemGlintRenderType(), info.itemGlintSpecialRenderType(), info.tintIndex(),
++                info.shadeDirectionOverride(), info.lightEmission());
++        return BakedModelHelper.replaceBakedQuadUV(quad, shift(quad.packedUV0(), index),
++                shift(quad.packedUV1(), index), shift(quad.packedUV2(), index), shift(quad.packedUV3(), index), material);
++    }
++}
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java
 index d8669e6..9570512 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java
@@ -556,6 +786,83 @@ index 3f8ac1b..f8004e7 100644
          }
      }
 
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroBlocks.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroBlocks.java
+index e1ec22d..1f72e18 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroBlocks.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroBlocks.java
+@@ -5,7 +5,6 @@ import com.zurrtum.create.AllItems;
+ import com.zurrtum.create.api.behaviour.display.DisplaySource;
+ import com.zurrtum.create.content.decoration.encasing.EncasingRegistry;
+ import com.zurrtum.create.foundation.block.DyedBlockList;
+-import com.zurrtum.create.client.foundation.block.connected.SimpleCTBehaviour;
+ import com.zurrtum.create.foundation.data.AssetLookup;
+ import com.zurrtum.create.foundation.data.BlockStateGen;
+ import com.zurrtum.create.foundation.data.SharedProperties;
+@@ -21,6 +20,7 @@ import dev.eriksonn.aeronautics.content.blocks.hot_air.envelope.EnvelopeBlock;
+ import dev.eriksonn.aeronautics.content.blocks.hot_air.envelope.EnvelopeEncasedShaftBlock;
+ import dev.eriksonn.aeronautics.content.blocks.hot_air.hot_air_burner.HotAirBurnerBlock;
+ import dev.eriksonn.aeronautics.content.blocks.hot_air.steam_vent.SteamVentBlock;
++import dev.eriksonn.aeronautics.content.blocks.levitite.LevititeBlock;
+ import dev.eriksonn.aeronautics.content.blocks.mounted_potato_cannon.MountedPotatoCannonBlock;
+ import dev.eriksonn.aeronautics.content.blocks.propeller.bearing.gyroscopic_propeller_bearing.GyroscopicPropellerBearingBlock;
+ import dev.eriksonn.aeronautics.content.blocks.propeller.bearing.propeller_bearing.PropellerBearingBlock;
+@@ -35,6 +35,8 @@ import dev.simulated_team.simulated.index.SimItems;
+ import dev.simulated_team.simulated.index.sounds.SimLazySoundType;
+ import dev.simulated_team.simulated.registrate.SimulatedRegistrate;
+ import dev.simulated_team.simulated.registrate.simulated_tab.CreativeTabItemTransforms;
++import net.fabricmc.api.EnvType;
++import net.fabricmc.loader.api.FabricLoader;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.Direction;
+ import net.minecraft.core.registries.Registries;
+@@ -356,7 +358,7 @@ public class AeroBlocks {
+                     .transform(customItemModel())
+                     .register();
+
+-    public static final BlockEntry<Block> LEVITITE = REGISTRATE.block("levitite", Block::new)
++    public static final BlockEntry<LevititeBlock> LEVITITE = REGISTRATE.block("levitite", LevititeBlock::new)
+             .properties(p -> p.lightLevel($ -> 10))
+             .properties(BlockBehaviour.Properties::noLootTable)
+             .properties(p -> p.strength(7, 20))
+@@ -367,6 +369,7 @@ public class AeroBlocks {
+                     () -> SoundEvents.AMETHYST_BLOCK_HIT,
+                     () -> SoundEvents.AMETHYST_BLOCK_FALL)))
+             .tag(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE, AeroTags.BlockTags.LEVITITE)
++            .onRegister(AeroBlocks::registerLevititeModel)
+             .tag(SableTags.ALWAYS_CHUNK_RENDERING)
+             // 26.3 的区块渲染层由模型纹理透明度推导，不再有运行时注册；
+             // 这里声明半透明，RegistrateBlockstateProvider#simpleBlock 才会生成带
+@@ -379,8 +382,8 @@ public class AeroBlocks {
+             .register();
+
+
+-    public static final BlockEntry<Block> PEARLESCENT_LEVITITE =
+-            REGISTRATE.block("pearlescent_levitite", Block::new)
++    public static final BlockEntry<LevititeBlock> PEARLESCENT_LEVITITE =
++            REGISTRATE.block("pearlescent_levitite", LevititeBlock::new)
+                     .properties(p -> p.lightLevel($ -> 10))
+                     .properties(BlockBehaviour.Properties::noLootTable)
+                     .properties(p -> p.strength(7, 20))
+@@ -391,6 +394,7 @@ public class AeroBlocks {
+                             () -> SoundEvents.AMETHYST_BLOCK_HIT,
+                             () -> SoundEvents.AMETHYST_BLOCK_FALL)))
+                     .tag(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE, AeroTags.BlockTags.LEVITITE)
++                    .onRegister(AeroBlocks::registerLevititeModel)
+                     .tag(SableTags.ALWAYS_CHUNK_RENDERING)
+                     // 同 LEVITITE：声明半透明才会生成带 force_translucent 的模型
+                     .addLayer(() -> net.minecraft.client.renderer.rendertype.RenderTypes::translucentMovingBlock)
+@@ -400,6 +404,11 @@ public class AeroBlocks {
+                     .build()
+                     .register();
+
++    private static void registerLevititeModel(Block block) {
++        if (FabricLoader.getInstance().getEnvironmentType() == EnvType.CLIENT)
++            AeroSpriteShift.register(block);
++    }
++
+     private static <B extends Block, R> NonNullUnaryOperator<BlockBuilder<B, R>> flammable(final int encouragement, final int flamability) {
+         return builder -> builder.onRegisterAfter(Registries.BLOCK, block ->
+                 FlammableBlockRegistry.getInstance(Blocks.FIRE).add(block, encouragement, flamability));
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroEntityTypes.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroEntityTypes.java
 index 31ab96a..1f1b183 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroEntityTypes.java
@@ -597,6 +904,40 @@ index 31ab96a..1f1b183 100644
 
 -	public static void init() {}
 +    public static void init() {}
+ }
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroSpriteShift.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroSpriteShift.java
+index 1c5dd57..f71e808 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroSpriteShift.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroSpriteShift.java
+@@ -1,18 +1,18 @@
+ package dev.eriksonn.aeronautics.index;
+
++import com.zurrtum.create.client.AllModels;
+ import com.zurrtum.create.client.foundation.block.connected.CTSpriteShiftEntry;
+-import com.zurrtum.create.client.foundation.block.connected.CTSpriteShifter;
+-import dev.eriksonn.aeronautics.Aeronautics;
+-
+-import static com.zurrtum.create.client.foundation.block.connected.AllCTTypes.OMNIDIRECTIONAL;
++import com.zurrtum.create.client.foundation.block.connected.SimpleCTBehaviour;
++import com.zurrtum.create.client.infrastructure.model.CTModel;
++import dev.eriksonn.aeronautics.content.blocks.levitite.LevititeSpriteShift;
++import net.minecraft.world.level.block.Block;
+
+ public class AeroSpriteShift {
+-	public static final CTSpriteShiftEntry LEVITITE = omni("block/levitite");
+-	public static final CTSpriteShiftEntry PEARLESCENT_LEVITITE = omni("block/pearlescent_levitite");
++    public static final CTSpriteShiftEntry LEVITITE = new LevititeSpriteShift("block/levitite");
++    public static final CTSpriteShiftEntry PEARLESCENT_LEVITITE = new LevititeSpriteShift("block/pearlescent_levitite");
+
+-	static CTSpriteShiftEntry omni(String name) {
+-		return CTSpriteShifter.getCT(OMNIDIRECTIONAL,
+-				Aeronautics.path(name),
+-				Aeronautics.path(name + "_connected"));
+-	}
++    static void register(Block block) {
++        CTSpriteShiftEntry shift = block == AeroBlocks.LEVITITE.get() ? LEVITITE : PEARLESCENT_LEVITITE;
++        AllModels.register(block, CTModel.of(new SimpleCTBehaviour(shift)));
++    }
  }
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/network/packets/LevititeCatalystCrystallizationPacket.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/network/packets/LevititeCatalystCrystallizationPacket.java
 index 7e5f3c0..5171c89 100644

@@ -4,6 +4,8 @@ import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import dev.eriksonn.aeronautics.index.AeroBlocks;
+import dev.eriksonn.aeronautics.index.AeroSpriteShift;
 import dev.ryanhcode.sable.SableClientConfig;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -23,6 +25,7 @@ import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
@@ -93,6 +96,7 @@ public final class VisualParityClientTest implements FabricClientGameTest {
                 disassemble(context, server, cycle);
                 checkInstances(context, 0);
             }
+            levitite(context, server);
             System.out.println("VISUAL_OK");
         } finally {
             context.restoreDefaultGameOptions();
@@ -170,6 +174,56 @@ public final class VisualParityClientTest implements FabricClientGameTest {
             if (brighter < h * h / 100) throw new AssertionError("Bottom face stayed dark after roll");
         } finally {
             context.runOnClient(c -> SableClientConfig.SUB_LEVEL_DYNAMIC_SHADING.set(true));
+        }
+    }
+
+    private static void levitite(ClientGameTestContext context, TestServerContext server) {
+        BlockPos target = SITE.above(24);
+        server.runOnServer(mc -> {
+            var level = mc.overworld();
+            level.clockManager().setTotalTicks(level.dimensionType().defaultClock().orElseThrow(), 6000L);
+            var player = mc.getPlayerList().getPlayers().getFirst();
+            player.setGameMode(GameType.CREATIVE);
+            player.getAbilities().flying = true;
+            player.onUpdateAbilities();
+            player.teleportTo(target.getX() + 0.5, target.getY() - 1.12, target.getZ() + 7.5);
+            for (int x : new int[]{-2, 2}) {
+                level.setBlockAndUpdate(target.offset(x, 0, 0), (x < 0 ? AeroBlocks.LEVITITE : AeroBlocks.PEARLESCENT_LEVITITE).getDefaultState());
+            }
+        });
+        context.waitFor(c -> c.player.getAbilities().flying && c.level.getBlockState(target.east(2)).is(AeroBlocks.PEARLESCENT_LEVITITE.get()));
+        context.runOnClient(c -> {
+            c.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(target));
+            for (var shift : List.of(AeroSpriteShift.LEVITITE, AeroSpriteShift.PEARLESCENT_LEVITITE)) {
+                if (shift.getType().getTextureIndex(255) != 54 || shift.getOriginal() == shift.getTarget(54)) {
+                    throw new AssertionError("Missing 8x8 Levitite interior");
+                }
+            }
+        });
+        context.waitTicks(20);
+        var single = screenshot(context, "isolated");
+        server.runOnServer(mc -> {
+            for (int x = -3; x <= 3; x++) {
+                if (x == 0) continue;
+                for (int y = -1; y <= 1; y++) {
+                    mc.overworld().setBlockAndUpdate(target.offset(x, y, 0),
+                            (x < 0 ? AeroBlocks.LEVITITE : AeroBlocks.PEARLESCENT_LEVITITE).getDefaultState());
+                }
+            }
+        });
+        context.waitTicks(20);
+        var panels = screenshot(context, "panels");
+        for (int sign : new int[]{-1, 1}) {
+            int changed = 0;
+            int h = panels.getHeight();
+            for (int x = h * 17 / 100; x < h * 26 / 100; x++) {
+                for (int y = h * 46 / 100; y < h * 54 / 100; y++) {
+                    int px = panels.getWidth() / 2 + sign * x;
+                    if (Math.abs((single.getRGB(px, y) & 255) - (panels.getRGB(px, y) & 255)) > 8) changed++;
+                }
+            }
+            System.out.println("VISUAL panel=" + sign + " changed=" + changed);
+            if (changed < 30) throw new AssertionError("Unchanged Levitite center " + sign);
         }
     }
 
