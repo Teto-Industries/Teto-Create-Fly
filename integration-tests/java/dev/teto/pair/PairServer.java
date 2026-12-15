@@ -1,6 +1,7 @@
 package dev.teto.pair;
 
 import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.SableConfig;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.simulated_team.simulated.content.blocks.steering_wheel.SteeringWheelBlockEntity;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
@@ -79,7 +80,14 @@ public final class PairServer implements DedicatedServerModInitializer {
                 level.setBlockAndUpdate(pair.plot().above(2), Blocks.TORCH.defaultBlockState());
                 expect(Phase.ADDED);
             }
-            case ADDED -> {
+            case ADDED, DARK -> {
+                boolean enabled = phase == Phase.DARK;
+                SableConfig.SUB_LEVEL_DYNAMIC_LIGHTS.set(enabled);
+                SableConfig.DYNAMIC_LIGHT_MOVEMENT_INTERVAL.set(enabled ? 2 : 5);
+                SableConfig.SUB_LEVEL_DYNAMIC_LIGHTS.save();
+                expect(enabled ? Phase.RELIT : Phase.DARK);
+            }
+            case RELIT -> {
                 level.removeBlock(pair.plot().above(2), false);
                 // Direct writes during relocation skip Level.sendBlockUpdated.
                 level.getChunkAt(pair.plot()).setBlockState(pair.plot().above(), Blocks.DIAMOND_BLOCK.defaultBlockState(), 0);

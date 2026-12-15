@@ -1,6 +1,8 @@
 package dev.teto.pair;
 
 import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.SableConfig;
+import dev.ryanhcode.sable.render.SubLevelDynamicLights;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.simulated_team.simulated.content.blocks.steering_wheel.SteeringWheelBlockEntity;
 import dev.simulated_team.simulated.content.blocks.throttle_lever.ThrottleLeverBlockEntity;
@@ -27,7 +29,7 @@ record Pair(UUID id, BlockPos plot) {
     static final Path SYNC = Path.of(System.getProperty("teto.pair"));
 
     enum Phase {
-        TERRAIN, ASSEMBLED, BOTH, ADDED, REPLACED, PISTON, POWERED, EXTENDED, AWAY, EDITED, RETURNED, CONTROLS, RIGHT, LEFT, DRIVE, SAMPLED, RESTORED;
+        TERRAIN, ASSEMBLED, BOTH, ADDED, DARK, RELIT, REPLACED, PISTON, POWERED, EXTENDED, AWAY, EDITED, RETURNED, CONTROLS, RIGHT, LEFT, DRIVE, SAMPLED, RESTORED;
 
         boolean separated() {
             return this == AWAY || this == EDITED;
@@ -65,11 +67,20 @@ record Pair(UUID id, BlockPos plot) {
                 || !(level.getBlockEntity(pos) instanceof BarrelBlockEntity)
                 || !level.getBlockState(pos.below()).is(Blocks.SLIME_BLOCK)) return false;
         var edit = switch (phase) {
-            case ADDED -> Blocks.GOLD_BLOCK;
+            case ADDED, DARK, RELIT -> Blocks.GOLD_BLOCK;
             case REPLACED, PISTON, POWERED, EXTENDED, AWAY, EDITED, RETURNED, CONTROLS, RIGHT, LEFT, DRIVE, SAMPLED, RESTORED -> Blocks.DIAMOND_BLOCK;
             default -> Blocks.AIR;
         };
         if (!level.getBlockState(pos.above()).is(edit)) return false;
+        if (phase == Phase.ADDED || phase == Phase.DARK || phase == Phase.RELIT) {
+            var lamp = SITE.above(2);
+            var body = Sable.HELPER.getContaining(level, pos);
+            boolean enabled = phase != Phase.DARK;
+            if (body == null || SableConfig.SUB_LEVEL_DYNAMIC_LIGHTS.getAsBoolean() != enabled
+                    || SableConfig.DYNAMIC_LIGHT_MOVEMENT_INTERVAL.getAsInt() != (enabled ? 2 : 5)
+                    || SubLevelDynamicLights.getOwnLightMask(level.getLightEngine(), body).upperBound(lamp.asLong()) != (enabled ? 14 : 0)
+                    || level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, lamp.above()) != (enabled ? 13 : 0)) return false;
+        }
         if (phase == Phase.ADDED || phase == Phase.REPLACED) {
             boolean lit = phase == Phase.ADDED;
             if (level.getBlockState(pos.above(2)).is(Blocks.TORCH) != lit) return false;

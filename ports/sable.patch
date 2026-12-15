@@ -79,28 +79,35 @@ index 9040782..8bf3816 100644
              plot.updateBoundingBox();
              // Only grow the plot when a block is placed. Removing blocks (for
 diff --git a/src/main/java/dev/ryanhcode/sable/SableConfig.java b/src/main/java/dev/ryanhcode/sable/SableConfig.java
-index 6a1780f..2ecca30 100644
+index 6a1780f..2140162 100644
 --- a/src/main/java/dev/ryanhcode/sable/SableConfig.java
 +++ b/src/main/java/dev/ryanhcode/sable/SableConfig.java
-@@ -6,6 +6,8 @@ public final class SableConfig {
+@@ -5,7 +5,10 @@ import net.neoforged.neoforge.common.ModConfigSpec;
+ public final class SableConfig {
 
      public static final ModConfigSpec SPEC;
++    public static final ModConfigSpec SERVER_SPEC;
 
 +    public static final ModConfigSpec.BooleanValue SUB_LEVEL_DYNAMIC_LIGHTS;
 +    public static final ModConfigSpec.IntValue DYNAMIC_LIGHT_MOVEMENT_INTERVAL;
      public static final ModConfigSpec.BooleanValue SUB_LEVEL_SPLITTING;
      public static final ModConfigSpec.IntValue SUB_LEVEL_SPLITTING_HEATMAP_STEPS_PER_TICK;
      public static final ModConfigSpec.DoubleValue SUB_LEVEL_TRACKING_RANGE;
-@@ -24,6 +26,12 @@ public final class SableConfig {
-     static {
-         final ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
+@@ -22,8 +25,16 @@ public final class SableConfig {
+     public static final ModConfigSpec.BooleanValue SUB_LEVEL_SAVING_LOG_MESSAGE;
 
-+        SUB_LEVEL_DYNAMIC_LIGHTS = builder
+     static {
+-        final ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
++        final ModConfigSpec.Builder server = new ModConfigSpec.Builder();
++        SUB_LEVEL_DYNAMIC_LIGHTS = server
 +                .comment("Project light from sub-levels into the parent world")
 +                .define("sub_level_dynamic_lights", true);
-+        DYNAMIC_LIGHT_MOVEMENT_INTERVAL = builder
++        DYNAMIC_LIGHT_MOVEMENT_INTERVAL = server
 +                .comment("Ticks between moving light projections. Block changes and removals are immediate.")
 +                .defineInRange("dynamic_light_movement_interval", 2, 1, 20);
++        SERVER_SPEC = server.build();
+
++        final ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
          SUB_LEVEL_SPLITTING = builder
                  .comment("Whether sub-levels can split when parts are separated")
                  .define("sub_level_splitting", true);
@@ -163,6 +170,18 @@ index ba4c8fa..5df2ccf 100644
      }
 
      /**
+diff --git a/src/main/java/dev/ryanhcode/sable/fabric/SableFabric.java b/src/main/java/dev/ryanhcode/sable/fabric/SableFabric.java
+index 4f97568..6b1e632 100644
+--- a/src/main/java/dev/ryanhcode/sable/fabric/SableFabric.java
++++ b/src/main/java/dev/ryanhcode/sable/fabric/SableFabric.java
+@@ -54,6 +54,7 @@ public final class SableFabric implements ModInitializer {
+         ServerLifecycleEvents.SYNC_DATA_PACK_CONTENTS.register((player, joined) -> SableCommonEvents.syncDataPacket(dev.ryanhcode.sable.network.tcp.SablePacketSink.player(player)));
+
+         ConfigRegistry.INSTANCE.register(Sable.MOD_ID, ModConfig.Type.COMMON, SableConfig.SPEC);
++        ConfigRegistry.INSTANCE.register(Sable.MOD_ID, ModConfig.Type.SERVER, SableConfig.SERVER_SPEC);
+     }
+
+     private static <T extends SableTCPPacket> void registerPacket(final SableTCPPackets.Entry<T> entry) {
 diff --git a/src/main/java/dev/ryanhcode/sable/fabric/client/SableFabricClient.java b/src/main/java/dev/ryanhcode/sable/fabric/client/SableFabricClient.java
 index d7e32f7..769372b 100644
 --- a/src/main/java/dev/ryanhcode/sable/fabric/client/SableFabricClient.java

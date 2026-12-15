@@ -1,6 +1,7 @@
 package dev.teto.pair;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import dev.ryanhcode.sable.SableConfig;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.simulated_team.simulated.content.blocks.steering_wheel.SteeringWheelBlockEntity;
 import dev.simulated_team.simulated.index.SimClickInteractions;
@@ -182,6 +183,11 @@ public final class PairClient implements ClientModInitializer {
         if (!observed || client.level.players().size() != expectedPlayers) {
             stable = 0;
             if (++waiting % 100 == 0) {
+                if (phase == Phase.ADDED || phase == Phase.DARK || phase == Phase.RELIT) {
+                    throw new AssertionError("Projection did not settle at " + phase + " enabled="
+                            + SableConfig.SUB_LEVEL_DYNAMIC_LIGHTS.getAsBoolean()
+                            + " parent=" + client.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, SITE.above(3)));
+                }
                 System.out.println("TETO_PAIR_PENDING " + name + " " + phase + " players=" + client.level.players().size()
                         + " hit=" + client.hitResult + " expected=" + target + " blocks=" + client.level.getBlockState(target)
                         + " / " + client.level.getBlockState(target.above()) + " end=" + client.level.getBlockState(target.east(SPAN))
