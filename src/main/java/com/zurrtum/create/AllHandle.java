@@ -362,6 +362,9 @@ public class AllHandle {
             listener, pos, AllConfigs.server().trains.maxTrackPlacementLength.get() + 16, blockEntity -> {
                 if (blockEntity instanceof TrackBlockEntity be) {
                     ServerPlayer player = listener.player;
+                    if (packet.wrench() && !player.isCreative() && !player.getMainHandItem().is(AllItems.WRENCH)) {
+                        return false;
+                    }
                     ServerLevel world = player.level();
                     int verifyDistance = AllConfigs.server().trains.maxTrackPlacementLength.get() * 4;
                     if (!player.isWithinBlockInteractionRange(be.getBlockPos(), verifyDistance)) {

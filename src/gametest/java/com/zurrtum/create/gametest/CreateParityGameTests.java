@@ -1,5 +1,6 @@
 package com.zurrtum.create.gametest;
 
+import com.mojang.authlib.GameProfile;
 import com.zurrtum.create.AllBlockTags;
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.AllDataComponents;
@@ -65,6 +66,7 @@ import com.zurrtum.create.infrastructure.packet.c2s.CurvedTrackDestroyPacket;
 import com.zurrtum.create.infrastructure.packet.c2s.ToolboxEquipPacket;
 import com.zurrtum.create.infrastructure.packet.c2s.TrainRelocationPacket;
 import com.zurrtum.create.infrastructure.packet.s2c.ContraptionSeatMappingPacket;
+import com.zurrtum.create.infrastructure.player.FakePlayerEntity;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.fabricmc.fabric.api.transfer.v1.fluid.FluidStorage;
 import net.fabricmc.fabric.api.transfer.v1.fluid.FluidVariant;
@@ -372,6 +374,7 @@ public final class CreateParityGameTests {
         var player = helper.makeMockServerPlayerInLevel();
         try {
             player.setPos(Vec3.atCenterOf(pos));
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(AllItems.WRENCH));
             new CurvedTrackDestroyPacket(pos, pos.east(), pos, true).handle(player.connection);
             if (level.getBlockState(pos) != track) {
                 throw helper.assertionException("Stale curve removal changed track");
@@ -853,25 +856,27 @@ public final class CreateParityGameTests {
                 true, false, AllTrackMaterials.ANDESITE);
         first.addConnection(curve);
         last.addConnection(curve.secondary());
-        var player = helper.makeMockServerPlayerInLevel();
-        try {
-            player.setGameMode(GameType.SURVIVAL);
-            var distance = AllConfigs.server().trains.maxTrackPlacementLength.get() + 22.5;
-            player.setPos(Vec3.atCenterOf(start).add(distance, 0, 0));
-            var reach = player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE);
-            var packet = new CurvedTrackDestroyPacket(start, end, start, true);
-            reach.setBaseValue(4);
-            packet.handle(player.connection);
-            if (!first.getConnections().containsKey(end) || !last.getConnections().containsKey(start)) {
-                throw helper.assertionException("Removed curve beyond wrench reach");
-            }
-            reach.setBaseValue(8);
-            packet.handle(player.connection);
-            if (first.getConnections().containsKey(end) || last.getConnections().containsKey(start)) {
-                throw helper.assertionException("Extended reach left a dangling curve");
-            }
-        } finally {
-            level.getServer().getPlayerList().remove(player);
+        var player = new FakePlayerEntity(level, new GameProfile(UUID.randomUUID(), "curve-tester"));
+        player.setGameMode(GameType.SURVIVAL);
+        var distance = AllConfigs.server().trains.maxTrackPlacementLength.get() + 22.5;
+        player.setPos(Vec3.atCenterOf(start).add(distance, 0, 0));
+        var reach = player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE);
+        var packet = new CurvedTrackDestroyPacket(start, end, start, true);
+        reach.setBaseValue(8);
+        packet.handle(player.connection);
+        if (!first.getConnections().containsKey(end) || !last.getConnections().containsKey(start)) {
+            throw helper.assertionException("Removed curve without holding a wrench");
+        }
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(AllItems.WRENCH));
+        reach.setBaseValue(4);
+        packet.handle(player.connection);
+        if (!first.getConnections().containsKey(end) || !last.getConnections().containsKey(start)) {
+            throw helper.assertionException("Removed curve beyond wrench reach");
+        }
+        reach.setBaseValue(8);
+        packet.handle(player.connection);
+        if (first.getConnections().containsKey(end) || last.getConnections().containsKey(start)) {
+            throw helper.assertionException("Extended reach left a dangling curve");
         }
         helper.succeed();
     }
