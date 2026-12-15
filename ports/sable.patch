@@ -185,6 +185,71 @@ index 2563050..fb86c9e 100644
      )
      /**
       * 目标方法是 static，因此本回调也必须声明为 static（Mixin 不允许 static 目标用非 static 回调）。
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/GhostBlockRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/GhostBlockRendererMixin.java
+index e96cfba..7b8a6dd 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/GhostBlockRendererMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/GhostBlockRendererMixin.java
+@@ -29,7 +29,7 @@ import org.spongepowered.asm.mixin.injection.At;
+  * <p>改用子关卡的 renderPose：把 plot 坐标投影到世界坐标，并补上子关卡朝向，使虚影与它要
+  * 预览的子关卡方块重合（写法与 {@code ValueBoxMixin}、{@code block_decal_render} 一致）。
+  *
+- * <p>两个内部实现类结构完全一致，故拆成两个单目标 mixin 分别处理。
++ * <p>默认渲染器调用 PoseStack.translate，透明渲染器调用 PoseStack.Pose.translate。
+  *
+  * <p>仅在 {@code create} 已加载时生效（{@code compatibility.<modId>} 包名约定）。
+  *
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/TransparentGhostBlockRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/TransparentGhostBlockRendererMixin.java
+index 5ff8671..7f04879 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/TransparentGhostBlockRendererMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/TransparentGhostBlockRendererMixin.java
+@@ -20,7 +20,7 @@ import org.spongepowered.asm.mixin.injection.At;
+ /**
+  * {@code GhostBlockRenderer$TransparentGhostBlockRenderer} —— 放置预览（齿轮等的虚影）走的实现。
+  *
+- * <p>与 {@link GhostBlockRendererMixin} 完全同源同修法：{@code ms.translate(pos - camera)} 里的
++ * <p>与 {@link GhostBlockRendererMixin} 完全同源同修法：{@code pose.translate(pos - camera)} 里的
+  * {@code pos} 是 plot 坐标，需要投影到世界坐标并补子关卡朝向。
+  *
+  * <p>仅在 {@code create} 已加载时生效（{@code compatibility.<modId>} 包名约定）。
+@@ -33,25 +33,28 @@ public class TransparentGhostBlockRendererMixin {
+             method = "render(Lnet/minecraft/client/renderer/block/BlockStateModelSet;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/world/phys/Vec3;Lcom/zurrtum/create/client/catnip/ghostblock/GhostBlockParams;)V",
+             at = @At(
+                     value = "INVOKE",
+-                    target = "Lcom/mojang/blaze3d/vertex/PoseStack;translate(DDD)V"
++                    target = "Lcom/mojang/blaze3d/vertex/PoseStack$Pose;translate(FFF)Lorg/joml/Matrix4f;"
+             )
+     )
+-    private void sable$projectGhostOntoSubLevel(final PoseStack poseStack, final double x, final double y, final double z,
+-                                                 final Operation<Void> original,
+-                                                 @Local(argsOnly = true) final Vec3 camera,
+-                                                 @Local final BlockPos pos) {
++    private Matrix4f sable$projectGhostOntoSubLevel(final PoseStack.Pose pose, final float x, final float y, final float z,
++                                                    final Operation<Matrix4f> original,
++                                                    @Local(argsOnly = true) final Vec3 camera,
++                                                    @Local final BlockPos pos) {
+         final ClientSubLevel subLevel = this.sable$getSubLevel(pos);
+         if (subLevel == null) {
+-            original.call(poseStack, x, y, z);
+-            return;
++            return original.call(pose, x, y, z);
+         }
+
+         final Pose3dc renderPose = subLevel.renderPose();
+         final Vec3 projectedPos = renderPose.transformPosition(Vec3.atLowerCornerOf(pos));
+
+-        original.call(poseStack, projectedPos.x - camera.x, projectedPos.y - camera.y, projectedPos.z - camera.z);
+-        // 原本的 translate 是轴对齐的；子关卡可能带朝向，补上旋转让虚影贴到结构上。
+-        poseStack.mulPose(new Matrix4f().rotate(new Quaternionf(renderPose.orientation())));
++        // Project before narrowing: plot coordinates lose block precision as floats.
++        final Matrix4f translated = original.call(pose, (float) (projectedPos.x - camera.x),
++                (float) (projectedPos.y - camera.y), (float) (projectedPos.z - camera.z));
++        final Quaternionf rotation = new Quaternionf(renderPose.orientation());
++        pose.pose().rotate(rotation);
++        pose.normal().rotate(rotation);
++        return translated;
+     }
+
+     private ClientSubLevel sable$getSubLevel(final BlockPos pos) {
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderDispatcherMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderDispatcherMixin.java
 index 01189d3..f240364 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderDispatcherMixin.java

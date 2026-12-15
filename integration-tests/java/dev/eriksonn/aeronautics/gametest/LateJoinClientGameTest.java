@@ -1,5 +1,6 @@
 package dev.eriksonn.aeronautics.gametest;
 
+import com.zurrtum.create.client.catnip.ghostblock.GhostBlocks;
 import com.zurrtum.create.content.contraptions.AssemblyException;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
@@ -34,6 +35,7 @@ import java.net.ServerSocket;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class LateJoinClientGameTest implements FabricClientGameTest {
@@ -63,6 +65,7 @@ public final class LateJoinClientGameTest implements FabricClientGameTest {
                 context.takeScreenshot("late-join-assembled-barrel");
                 checkTracking(context, dedicated, cargo);
                 checkCompass(context, cargo.plot().east());
+                checkPreview(context, cargo.plot().above());
 
                 dedicated.runOnServer(server -> disassemble(server.overworld(), cargo));
                 context.waitFor(client -> client.level != null
@@ -73,9 +76,22 @@ public final class LateJoinClientGameTest implements FabricClientGameTest {
                 awaitTarget(context, CARGO);
                 context.takeScreenshot("late-join-disassembled-barrel");
                 checkCompass(context, CARGO.east());
+                checkPreview(context, CARGO.above());
                 System.out.println("AERONAUTICS_LATE_JOIN client tracked disassembly: " + cargo);
             }
         }
+    }
+
+    private static void checkPreview(ClientGameTestContext context, BlockPos pos) {
+        // The transparent renderer is transformed lazily on the first placement preview.
+        var rendered = new AtomicBoolean();
+        context.runOnClient(client -> GhostBlocks.getInstance()
+                .showGhostState(pos, Blocks.STONE.defaultBlockState(), 10).at(pos).alpha(() -> {
+                    rendered.set(true);
+                    return 1f;
+                }));
+        context.waitTicks(12);
+        if (!rendered.get()) throw new AssertionError("No placement preview rendered at " + pos);
     }
 
     private static void checkCompass(ClientGameTestContext context, BlockPos pos) {
