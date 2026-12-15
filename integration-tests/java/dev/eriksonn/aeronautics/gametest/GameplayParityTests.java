@@ -1,8 +1,14 @@
 package dev.eriksonn.aeronautics.gametest;
 
+import dev.ryanhcode.offroad.Offroad;
+import dev.ryanhcode.offroad.content.blocks.wheel_mount.WheelMountBlockEntity;
+import dev.ryanhcode.offroad.index.OffroadBlocks;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
+import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterBlockEntity;
 import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterEntries.KeyboardEntry;
 import dev.simulated_team.simulated.index.SimBlocks;
@@ -12,6 +18,7 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.PacketSendListener;
 import net.minecraft.network.chat.Component;
@@ -27,7 +34,10 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.chunk.LevelChunk;
+
+import java.util.List;
 
 public final class GameplayParityTests {
     @GameTest
@@ -97,6 +107,54 @@ public final class GameplayParityTests {
             body.markRemoved();
         }
         helper.succeed();
+    }
+
+    @GameTest(maxTicks = 20, skyAccess = true)
+    public void smallTireFollowsAxleAndTread(final GameTestHelper helper) {
+        final BlockPos mount = new BlockPos(1, 3, 2);
+        helper.setBlock(mount, OffroadBlocks.WHEEL_MOUNT.getDefaultState()
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST));
+        final BlockPos source = helper.absolutePos(mount);
+        final ServerSubLevel body = SubLevelAssemblyHelper.assembleBlocks(helper.getLevel(), source,
+                List.of(source), new BoundingBox3i(source, source));
+        try {
+            final var wheel = (WheelMountBlockEntity) helper.getLevel().getBlockEntity(body.getPlot().getCenterBlock());
+            wheel.getInventory().setItem(0, BuiltInRegistries.ITEM.getOptional(Offroad.path("small_tire"))
+                    .orElseThrow().getDefaultInstance());
+            wheel.setSpeed(64);
+            // Shift the visible axle just over a lateral edge, leaving the mount's neighbor behind it.
+            final var pose = body.logicalPose();
+            pose.position().add(0.25, 0, 0.375);
+            SubLevelPhysicsSystem.get(helper.getLevel()).getPipeline().teleport(body, pose.position(), pose.orientation());
+            body.updateLastPose();
+            body.updateBoundingBox();
+            final BlockPos tread = mount.east(2).below();
+            helper.setBlock(tread.west(), Blocks.STONE);
+            helper.setBlock(tread.below(), Blocks.STONE);
+            checkWheelDistance(helper, body, wheel, 1.5, "Suspension rode on an inboard ledge");
+            helper.setBlock(tread, Blocks.STONE_SLAB);
+            helper.setBlock(tread.north(), Blocks.STONE_SLAB);
+            helper.setBlock(tread.south(), Blocks.STONE_SLAB);
+            checkWheelDistance(helper, body, wheel, 1.0, "Incorrect flat-road suspension");
+            // The north face is 0.875 away, outside a small tire's 0.75 radius.
+            helper.setBlock(tread.north(), Blocks.STONE);
+            checkWheelDistance(helper, body, wheel, 1.0, "Wheel climbed a distant obstacle");
+            // Each shoulder is 0.6 from center; its vertical reach is sqrt(.75² - .6²) = .45.
+            helper.setBlock(tread.south(), Blocks.STONE);
+            checkWheelDistance(helper, body, wheel, 0.8, "Wheel hovered over a bump");
+        } finally {
+            body.markRemoved();
+        }
+        helper.succeed();
+    }
+
+    private static void checkWheelDistance(final GameTestHelper helper, final ServerSubLevel body,
+                                           final WheelMountBlockEntity wheel, final double expected, final String reason) {
+        wheel.sable$physicsTick(body, RigidBodyHandle.of(body), 0.01);
+        WheelMountBlockEntity.applyAllBatchedForces(helper.getLevel(), 0.01);
+        final double actual = wheel.getLerpedExtension(1);
+        helper.assertTrue(Math.abs(actual - expected) < 1e-5,
+                Component.literal(reason + ": expected " + expected + ", got " + actual));
     }
 
     @GameTest
