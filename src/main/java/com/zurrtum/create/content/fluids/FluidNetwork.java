@@ -25,7 +25,6 @@ public class FluidNetwork {
     BlockFace start;
 
     Supplier<@Nullable FluidInventory> sourceSupplier;
-    @Nullable FluidInventory source;
     int transferSpeed;
 
     int pauseBeforePropagation;
@@ -158,14 +157,12 @@ public class FluidNetwork {
 
         //		drawDebugOutlines();
 
-        if (source == null) {
-            source = sourceSupplier.get();
-        }
+        FluidInventory source = sourceSupplier.get();
         if (source == null) {
             return;
         }
 
-        keepPortableFluidInterfaceEngaged();
+        keepPortableFluidInterfaceEngaged(source);
 
         if (targets.isEmpty()) {
             return;
@@ -236,7 +233,7 @@ public class FluidNetwork {
     //				.colored(0xfaaa33);
     //	}
 
-    private void keepPortableFluidInterfaceEngaged() {
+    private void keepPortableFluidInterfaceEngaged(FluidInventory source) {
         if (!(source instanceof InterfaceFluidHandler)) {
             return;
         }

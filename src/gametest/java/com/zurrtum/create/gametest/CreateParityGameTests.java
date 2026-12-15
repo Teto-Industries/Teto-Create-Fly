@@ -5,10 +5,12 @@ import com.zurrtum.create.AllItems;
 import com.zurrtum.create.AllSynchedDatas;
 import com.zurrtum.create.api.behaviour.BlockEntityBehaviour;
 import com.zurrtum.create.api.packager.InventoryIdentifier;
+import com.zurrtum.create.catnip.math.BlockFace;
 import com.zurrtum.create.content.contraptions.MountedStorageManager;
 import com.zurrtum.create.content.contraptions.actors.harvester.HarvesterMovementBehaviour;
 import com.zurrtum.create.content.equipment.toolbox.ToolboxBlockEntity;
 import com.zurrtum.create.content.equipment.toolbox.ToolboxMenu;
+import com.zurrtum.create.content.fluids.FluidNetwork;
 import com.zurrtum.create.content.fluids.spout.FillingBySpout;
 import com.zurrtum.create.content.fluids.tank.FluidTankBlockEntity;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
@@ -27,6 +29,7 @@ import com.zurrtum.create.foundation.blockEntity.behaviour.animatedContainer.Ani
 import com.zurrtum.create.foundation.blockEntity.behaviour.filtering.ServerFilteringBehaviour;
 import com.zurrtum.create.foundation.fluid.FluidHelper;
 import com.zurrtum.create.foundation.item.ItemHelper;
+import com.zurrtum.create.infrastructure.fluids.FluidInventory;
 import com.zurrtum.create.infrastructure.fluids.FluidStack;
 import com.zurrtum.create.infrastructure.packet.c2s.ConfigureThresholdSwitchPacket;
 import com.zurrtum.create.infrastructure.packet.c2s.CurvedTrackDestroyPacket;
@@ -462,6 +465,29 @@ public final class CreateParityGameTests {
         tank.refreshCapability();
         if (pipe.get() != storage) {
             throw helper.assertionException("Pipe still feeds a detached boiler");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void fluidNetworkRechecksSourceAfterReplacement(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        var state = AllBlocks.FLUID_TANK.defaultBlockState();
+        level.setBlockAndUpdate(pos, state);
+        var pipe = FluidHelper.getFluidInventoryCache(level, pos, Direction.NORTH);
+        var seen = new java.util.concurrent.atomic.AtomicReference<FluidInventory>();
+        var network = new FluidNetwork(level, new BlockFace(pos.north(), Direction.SOUTH), () -> {
+            seen.set(pipe.get());
+            return seen.get();
+        });
+        for (int i = 0; i < 3; i++) network.tick();
+        var original = seen.get();
+        level.removeBlock(pos, false);
+        level.setBlockAndUpdate(pos, state);
+        network.tick();
+        if (original == null || seen.get() == original || seen.get() != pipe.get()) {
+            throw helper.assertionException("Fluid network retained a detached source");
         }
         helper.succeed();
     }
