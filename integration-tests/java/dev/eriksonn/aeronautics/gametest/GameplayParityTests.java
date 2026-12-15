@@ -217,16 +217,55 @@ public final class GameplayParityTests {
             var stack = new ItemStack(SimBlocks.LINKED_TYPEWRITER.get());
             stack.set(DataComponents.CUSTOM_NAME, Component.literal("Bridge"));
             pilot.setItemInHand(InteractionHand.OFF_HAND, stack);
+            var clock = new ItemStack(Items.CLOCK, 32);
+            clock.set(DataComponents.CUSTOM_NAME, Component.literal("Do not store"));
             for (var entry : new KeyboardEntry[]{
                     KeyboardEntry.createFromCodec(new ItemStack(Items.EMERALD), ItemStack.EMPTY, 65),
                     KeyboardEntry.createFromCodec(ItemStack.EMPTY, new ItemStack(Items.GOLD_INGOT), 66),
-                    KeyboardEntry.createFromCodec(new ItemStack(Items.CLOCK), new ItemStack(Items.DIAMOND), 65)}) {
+                    KeyboardEntry.createFromCodec(clock, new ItemStack(Items.DIAMOND), 65)}) {
                 new TypewriterSaveKeyToItemPacket(InteractionHand.OFF_HAND, entry).handle(context);
             }
             var data = stack.get(DataComponents.BLOCK_ENTITY_DATA);
             helper.assertTrue(data != null && data.copyTagWithoutId().getListOrEmpty("Keys").size() == 2,
                     Component.literal("Rebinding must replace, not append"));
             checkTypewriterPlacement(helper, helper.makeMockPlayer(GameType.SURVIVAL), stack.copy(), "item binding");
+
+            for (int key : new int[]{-1, 0, 3, 41, 232, 256, 349, Integer.MAX_VALUE}) {
+                new TypewriterSaveKeyToItemPacket(InteractionHand.OFF_HAND,
+                        KeyboardEntry.createFromCodec(clock, ItemStack.EMPTY, key)).handle(context);
+                helper.assertTrue(stack.get(DataComponents.BLOCK_ENTITY_DATA) == data,
+                        Component.literal("Invalid key accepted: " + key));
+            }
+            var packet = new TypewriterSaveKeyToItemPacket(InteractionHand.OFF_HAND,
+                    KeyboardEntry.createFromCodec(clock, ItemStack.EMPTY, 67));
+            var buf = new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), pilot.registryAccess());
+            try {
+                TypewriterSaveKeyToItemPacket.CODEC.encode(buf, packet);
+                buf.setInt(0, 2);
+                TypewriterSaveKeyToItemPacket.CODEC.decode(buf);
+                throw new AssertionError("Invalid hand decoded");
+            } catch (io.netty.handler.codec.DecoderException expected) {
+                // Reject the hand before reading the rest of the payload.
+            } finally {
+                buf.release();
+            }
+            for (int count : new int[]{1, 129}) {
+                var tag = data.copyTagWithoutId();
+                var keys = new net.minecraft.nbt.ListTag();
+                for (int i = 0; i < count; i++) {
+                    keys.add(count == 1 ? net.minecraft.nbt.IntTag.valueOf(42) : tag.getListOrEmpty("Keys").getFirst());
+                }
+                tag.put("Keys", keys);
+                var invalid = net.minecraft.world.item.component.TypedEntityData
+                        .<net.minecraft.world.level.block.entity.BlockEntityType<?>>of(data.type(), tag);
+                for (var target : new ItemStack[]{new ItemStack(Items.CHEST), stack}) {
+                    target.set(DataComponents.BLOCK_ENTITY_DATA, invalid);
+                    pilot.setItemInHand(InteractionHand.OFF_HAND, target);
+                    packet.handle(context);
+                    helper.assertTrue(target.get(DataComponents.BLOCK_ENTITY_DATA) == invalid,
+                            Component.literal("Malformed or excessive bindings rewritten"));
+                }
+            }
         } finally {
             helper.getLevel().getServer().getPlayerList().remove(pilot);
         }
@@ -247,6 +286,7 @@ public final class GameplayParityTests {
         var b = keys.getEntry(66);
         helper.assertTrue(keys.getSize() == 2 && a != null && b != null && pos.equals(a.getLocation()) && pos.equals(b.getLocation())
                 && a.getFirstAsItemStack().is(Items.CLOCK) && a.getSecondAsItemStack().is(Items.DIAMOND)
+                && a.getFirstAsItemStack().getCount() == 1 && !a.getFirstAsItemStack().has(DataComponents.CUSTOM_NAME)
                 && b.getFirstAsItemStack().isEmpty() && b.getSecondAsItemStack().is(Items.GOLD_INGOT),
                 Component.literal(source + ": missing or mislocated bindings"));
         level.destroyBlock(pos, false);

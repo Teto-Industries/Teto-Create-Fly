@@ -1407,11 +1407,37 @@ index 37c1895..1fb6e67 100644
          return true;
      }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterEntries.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterEntries.java
-index 6ce86b2..57a2660 100644
+index 6ce86b2..9139d60 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterEntries.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterEntries.java
-@@ -33,14 +33,10 @@ public class LinkedTypewriterEntries {
+@@ -1,6 +1,5 @@
+ package dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter;
 
+-import com.mojang.datafixers.util.Pair;
+ import com.mojang.serialization.Codec;
+ import com.mojang.serialization.DataResult;
+ import com.mojang.serialization.codecs.RecordCodecBuilder;
+@@ -12,7 +11,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
+ import com.zurrtum.create.catnip.data.Couple;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.HolderLookup;
+-import net.minecraft.core.RegistryAccess;
++import net.minecraft.core.component.DataComponents;
+ import net.minecraft.nbt.ListTag;
+ import net.minecraft.nbt.NbtOps;
+ import net.minecraft.nbt.Tag;
+@@ -31,31 +30,31 @@ import java.util.*;
+
+ public class LinkedTypewriterEntries {
+
++    public static final int MAX_BINDINGS = 128;
++
++    // 26.3 InputConstants uses SDL scancodes, despite the legacy glfwKeyCode field.
++    // A through F24 except Escape, extended keypad, and left/right modifiers.
++    public static boolean isBindableKey(final int key) {
++        return key >= 4 && key <= 115 && key != 41 || key == 220 || key >= 224 && key <= 231;
++    }
++
      private final Int2ObjectLinkedOpenHashMap<KeyboardEntry> keyMap;
 
 -    private final Set<KeyboardEntry> newlyActivatedKeyboardEntries;
@@ -1426,7 +1452,26 @@ index 6ce86b2..57a2660 100644
      }
 
      public static LinkedTypewriterEntries readKeys(final HolderLookup.Provider registryAccess, final ListTag tags, final BlockPos pos) {
-@@ -65,43 +61,40 @@ public class LinkedTypewriterEntries {
+         final LinkedTypewriterEntries keys = new LinkedTypewriterEntries();
+
+-        for (final Tag tag : tags) {
+-            final RegistryOps<Tag> ops = registryAccess.createSerializationContext(NbtOps.INSTANCE);
+-            final DataResult<Pair<KeyboardEntry, Tag>> result = KeyboardEntry.CODEC.decode(ops, tag);
+-            if (result.isError()) { //if there was an error saving the entry, we want to output to the console instead of crashing
+-                Simulated.LOGGER.error(result.error().get().message());
+-            } else {
+-                final KeyboardEntry entry = result.getOrThrow().getFirst();
++        final RegistryOps<Tag> ops = registryAccess.createSerializationContext(NbtOps.INSTANCE);
++        for (int i = 0; i < Math.min(tags.size(), MAX_BINDINGS); i++) {
++            KeyboardEntry.CODEC.parse(ops, tags.get(i)).result().ifPresent(entry -> {
+                 entry.setLocation(pos);
+                 keys.setKey(entry.glfwKeyCode, entry);
+-            }
++            });
+         }
+
+         return keys;
+@@ -65,43 +64,40 @@ public class LinkedTypewriterEntries {
       * Handles all redstoneLinkFrequency handling when adding and removing and updating to the server handler
       */
      public void updateNetworks(final Level level) {
@@ -1486,27 +1531,31 @@ index 6ce86b2..57a2660 100644
      }
 
      /**
-@@ -111,16 +104,12 @@ public class LinkedTypewriterEntries {
+@@ -111,16 +107,16 @@ public class LinkedTypewriterEntries {
       * @param keyboardEntry Nullable. The key to set to the given key Index. If null, removes the given index.
       */
      public void setKey(final int index, @Nullable final LinkedTypewriterEntries.KeyboardEntry keyboardEntry) {
-+        this.deactivateKey(index);
-         if (keyboardEntry == null) {
-             this.keyMap.remove(index);
--            return;
-+        } else {
-+            this.keyMap.put(index, keyboardEntry);
+-        if (keyboardEntry == null) {
+-            this.keyMap.remove(index);
++        if (keyboardEntry != null && (index != keyboardEntry.glfwKeyCode || !isBindableKey(index)
++                || this.keyMap.size() >= MAX_BINDINGS && !this.keyMap.containsKey(index))) {
+             return;
          }
 -
 -        if (this.keyMap.containsKey(index)) {
 -            this.keyMap.get(index).deactivate();
--        }
++        this.deactivateKey(index);
++        if (keyboardEntry == null) {
++            this.keyMap.remove(index);
++        } else {
++            this.keyMap.put(index, keyboardEntry);
+         }
 -
 -        this.keyMap.put(index, keyboardEntry);
      }
 
      public KeyboardEntry getEntry(final int key) {
-@@ -130,12 +119,10 @@ public class LinkedTypewriterEntries {
+@@ -130,12 +126,10 @@ public class LinkedTypewriterEntries {
      public void clearAll() {
          this.deactivateAll();
          this.keyMap.clear();
@@ -1520,6 +1569,55 @@ index 6ce86b2..57a2660 100644
      }
 
      public ListTag saveKeys(final HolderLookup.Provider registryAccess) {
+@@ -198,16 +192,12 @@ public class LinkedTypewriterEntries {
+         private BlockPos pos;
+
+         public KeyboardEntry(RedstoneLinkNetworkHandler.Frequency first, RedstoneLinkNetworkHandler.Frequency second, final int constant, final BlockPos pos) {
+-            if (first == null) {
+-                first = RedstoneLinkNetworkHandler.Frequency.EMPTY;
+-            }
+-
+-            if (second == null) {
+-                second = RedstoneLinkNetworkHandler.Frequency.EMPTY;
+-            }
++            this(first == null ? ItemStack.EMPTY : first.getStack(), second == null ? ItemStack.EMPTY : second.getStack(), constant, pos);
++        }
+
+-            this.first = first;
+-            this.second = second;
++        private KeyboardEntry(final ItemStack first, final ItemStack second, final int constant, final BlockPos pos) {
++            this.first = frequency(first);
++            this.second = frequency(second);
+
+             this.currentlyActive = false;
+             this.pos = pos;
+@@ -215,14 +205,20 @@ public class LinkedTypewriterEntries {
+             this.glfwKeyCode = constant;
+         }
+
+-        private KeyboardEntry(final RedstoneLinkNetworkHandler.Frequency first, final RedstoneLinkNetworkHandler.Frequency second, final int constant) {
+-            this(first, second, constant, null);
++        public static KeyboardEntry createFromCodec(final ItemStack first, final ItemStack second, final int glfwKey) {
++            return new KeyboardEntry(first, second, glfwKey, null);
+         }
+
+-        public static KeyboardEntry createFromCodec(final ItemStack first, final ItemStack second, final int glfwKey) {
+-            final RedstoneLinkNetworkHandler.Frequency firstFreq = RedstoneLinkNetworkHandler.Frequency.of(first);
+-            final RedstoneLinkNetworkHandler.Frequency secondFreq = RedstoneLinkNetworkHandler.Frequency.of(second);
+-            return new KeyboardEntry(firstFreq, secondFreq, glfwKey);
++        // Create compares only item and dye color. Never embed arbitrary item data in the binding.
++        private static RedstoneLinkNetworkHandler.Frequency frequency(final ItemStack stack) {
++            if (stack.isEmpty()) {
++                return RedstoneLinkNetworkHandler.Frequency.EMPTY;
++            }
++            final ItemStack normalized = new ItemStack(stack.getItem());
++            if (stack.has(DataComponents.DYED_COLOR)) {
++                normalized.set(DataComponents.DYED_COLOR, stack.get(DataComponents.DYED_COLOR));
++            }
++            return RedstoneLinkNetworkHandler.Frequency.of(normalized);
+         }
+
+         private static Optional<Item> mapItem(final Item item) {
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterInteractionHandler.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterInteractionHandler.java
 index d488fdc..20dd837 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterInteractionHandler.java
@@ -1540,11 +1638,76 @@ index d488fdc..20dd837 100644
          }
 
          VeilPacketManager.server().sendPacket(new TypewriterKeySavePacket(newKeyBindings, blockPos, false));
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItem.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItem.java
+index 58ef062..86fd4d2 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItem.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItem.java
+@@ -1,23 +1,14 @@
+ package dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter;
+
+ import com.zurrtum.create.content.redstone.link.RedstoneLinkBlockEntity;
+-import com.zurrtum.create.content.redstone.link.RedstoneLinkNetworkHandler;
+ import com.zurrtum.create.client.foundation.utility.RaycastHelper;
+ import dev.simulated_team.simulated.content.blocks.redstone.AbstractLinkedReceiverBlockEntity;
+-import dev.simulated_team.simulated.mixin.accessor.RedstoneLinkBlockEntityAccessor;
+-import com.zurrtum.create.catnip.data.Couple;
+-import net.minecraft.ChatFormatting;
+ import net.minecraft.core.BlockPos;
+-import net.minecraft.core.component.DataComponents;
+-import net.minecraft.nbt.CompoundTag;
+-import net.minecraft.network.chat.Component;
+ import net.minecraft.world.InteractionHand;
+ import net.minecraft.world.InteractionResult;
+ import net.minecraft.world.entity.ai.attributes.Attributes;
+ import net.minecraft.world.entity.player.Player;
+ import net.minecraft.world.item.BlockItem;
+-import net.minecraft.world.item.ItemStack;
+-import net.minecraft.world.item.TooltipFlag;
+ import net.minecraft.world.item.context.UseOnContext;
+ import net.minecraft.world.level.Level;
+ import net.minecraft.world.level.block.Block;
+@@ -25,8 +16,6 @@ import net.minecraft.world.level.block.entity.BlockEntity;
+ import net.minecraft.world.phys.BlockHitResult;
+ import net.minecraft.world.phys.HitResult;
+
+-import java.util.List;
+-
+ public class LinkedTypewriterItem extends BlockItem {
+     public LinkedTypewriterItem(final Block block, final Properties properties) {
+         super(block, properties);
+@@ -39,16 +28,8 @@ public class LinkedTypewriterItem extends BlockItem {
+
+         final BlockPos clickedPos = context.getClickedPos();
+
+-        Couple<RedstoneLinkNetworkHandler.Frequency> frequency = null;
+         final BlockEntity be = level.getBlockEntity(clickedPos);
+-        if (be instanceof final AbstractLinkedReceiverBlockEntity abe) {
+-            frequency = abe.getFrequency();
+-        } else if (be instanceof final RedstoneLinkBlockEntity lbe) {
+-            frequency = ((RedstoneLinkBlockEntityAccessor) lbe).getLink().getNetworkKey();
+-        }
+-
+-        //should never be null here, but whatever
+-        if (frequency != null) {
++        if (be instanceof AbstractLinkedReceiverBlockEntity || be instanceof RedstoneLinkBlockEntity) {
+             if (!level.isClientSide()) {
+                 return InteractionResult.CONSUME;
+             }
+@@ -60,8 +41,7 @@ public class LinkedTypewriterItem extends BlockItem {
+             }
+
+             //the rest of this needs to be handled on the client...
+-            LinkedTypewriterInteractionHandler.setMode(LinkedTypewriterInteractionHandler.Mode.BINDING_FROM_ITEM);
+-            LinkedTypewriterItemBindHandler.setClickedPos(clickedPos);
++            LinkedTypewriterItemBindHandler.begin(context);
+             return InteractionResult.SUCCESS;
+         } else if (level.isClientSide()) {
+             LinkedTypewriterItemBindHandler.reset();
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItemBindHandler.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItemBindHandler.java
-index cae9ba0..3361308 100644
+index cae9ba0..61a6fe3 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItemBindHandler.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItemBindHandler.java
-@@ -1,11 +1,94 @@
+@@ -1,11 +1,106 @@
  package dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter;
 
 +import com.mojang.blaze3d.platform.InputConstants;
@@ -1563,11 +1726,17 @@ index cae9ba0..3361308 100644
 +import net.minecraft.client.input.KeyEvent;
  import net.minecraft.core.BlockPos;
 +import net.minecraft.world.InteractionHand;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.item.context.UseOnContext;
++import net.minecraft.world.level.Level;
 +import net.minecraft.world.level.block.entity.BlockEntity;
 
  public final class LinkedTypewriterItemBindHandler {
 +    private static BlockPos clickedPos;
 +    private static InteractionHand hand;
++    private static Level level;
++    private static ItemStack original;
++    private static ItemStack snapshot;
 +
      private LinkedTypewriterItemBindHandler() {}
 -    public static void tick() {}
@@ -1575,15 +1744,17 @@ index cae9ba0..3361308 100644
 -    public static void reset() {}
 -    public static void setClickedPos(BlockPos pos) {}
 +
-+    public static void setClickedPos(final BlockPos pos) {
++    public static void begin(final UseOnContext context) {
 +        final var player = Minecraft.getInstance().player;
-+        if (pos == null || player == null) {
-+            reset();
++        if (player == null) {
 +            return;
 +        }
-+        clickedPos = pos.immutable();
-+        hand = player.getMainHandItem().getItem() instanceof LinkedTypewriterItem
-+                ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
++        clickedPos = context.getClickedPos().immutable();
++        hand = context.getHand();
++        level = context.getLevel();
++        original = context.getItemInHand();
++        snapshot = original.copy();
++        LinkedTypewriterInteractionHandler.setMode(LinkedTypewriterInteractionHandler.Mode.BINDING_FROM_ITEM);
 +        player.sendOverlayMessage(SimLang.translate("linked_typewriter.bind_item").component());
 +    }
 +
@@ -1605,8 +1776,8 @@ index cae9ba0..3361308 100644
 +    }
 +
 +    private static Couple<Frequency> frequency(final Minecraft mc) {
-+        if (clickedPos == null || mc.level == null || mc.player == null || mc.gui.screen() != null
-+                || !(mc.player.getItemInHand(hand).getItem() instanceof LinkedTypewriterItem)) {
++        if (clickedPos == null || mc.level != level || mc.player == null || mc.gui.screen() != null
++                || mc.player.getItemInHand(hand) != original || !ItemStack.matches(original, snapshot)) {
 +            return null;
 +        }
 +        final BlockEntity target = mc.level.getBlockEntity(clickedPos);
@@ -1614,7 +1785,8 @@ index cae9ba0..3361308 100644
 +            return receiver.getFrequency();
 +        }
 +        if (target instanceof RedstoneLinkBlockEntity link) {
-+            return ((RedstoneLinkBlockEntityAccessor) link).getLink().getNetworkKey();
++            final var behaviour = ((RedstoneLinkBlockEntityAccessor) link).getLink();
++            return behaviour == null ? null : behaviour.getNetworkKey();
 +        }
 +        return null;
 +    }
@@ -1625,7 +1797,7 @@ index cae9ba0..3361308 100644
 +        }
 +        final Minecraft mc = Minecraft.getInstance();
 +        final Couple<Frequency> frequency = frequency(mc);
-+        if (frequency != null && key != InputConstants.KEY_ESCAPE && key >= 0) {
++        if (frequency != null && LinkedTypewriterEntries.isBindableKey(key)) {
 +            final var entry = new LinkedTypewriterEntries.KeyboardEntry(frequency.getFirst(), frequency.getSecond(), key, BlockPos.ZERO);
 +            VeilPacketManager.server().sendPacket(new TypewriterSaveKeyToItemPacket(hand, entry));
 +            LinkedTypewriterInteractionHandler.preventPress(key, scanCode);
@@ -1638,6 +1810,9 @@ index cae9ba0..3361308 100644
 +    public static void reset() {
 +        clickedPos = null;
 +        hand = null;
++        level = null;
++        original = null;
++        snapshot = null;
 +        if (LinkedTypewriterInteractionHandler.getMode() == LinkedTypewriterInteractionHandler.Mode.BINDING_FROM_ITEM) {
 +            LinkedTypewriterInteractionHandler.setMode(LinkedTypewriterInteractionHandler.Mode.IDLE);
 +        }
@@ -2673,6 +2848,125 @@ index 04d9f71..1137e44 100644
 +            if (entries.getSize() >= 26) {
                  SimAdvancements.I_PAID_FOR_THE_WHOLE_TYPEWRITER.awardTo(context.player());
              }
+
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/linked_typewriter/TypewriterSaveKeyToItemPacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/linked_typewriter/TypewriterSaveKeyToItemPacket.java
+index cbbe3d4..a933af1 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/linked_typewriter/TypewriterSaveKeyToItemPacket.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/linked_typewriter/TypewriterSaveKeyToItemPacket.java
+@@ -1,81 +1,64 @@
+ package dev.simulated_team.simulated.network.packets.linked_typewriter;
+
+-import com.mojang.serialization.DataResult;
+ import dev.simulated_team.simulated.Simulated;
+ import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterEntries;
+-import dev.simulated_team.simulated.index.SimBlocks;
++import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterItem;
+ import dev.simulated_team.simulated.index.SimBlockEntityTypes;
+ import foundry.veil.api.network.handler.ServerPacketContext;
++import io.netty.handler.codec.DecoderException;
++import net.minecraft.core.BlockPos;
+ import net.minecraft.core.component.DataComponents;
+ import net.minecraft.nbt.CompoundTag;
+-import net.minecraft.nbt.ListTag;
+-import net.minecraft.nbt.NbtOps;
+-import net.minecraft.nbt.Tag;
+-import net.minecraft.network.FriendlyByteBuf;
+ import net.minecraft.network.RegistryFriendlyByteBuf;
+ import net.minecraft.network.codec.ByteBufCodecs;
+ import net.minecraft.network.codec.StreamCodec;
+ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+-import net.minecraft.resources.RegistryOps;
+-import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.world.InteractionHand;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraft.world.item.component.TypedEntityData;
+-import net.minecraft.world.level.block.entity.BlockEntityType;
+-import net.minecraft.world.level.Level;
+
+ public record TypewriterSaveKeyToItemPacket(InteractionHand hand, LinkedTypewriterEntries.KeyboardEntry entry) implements CustomPacketPayload {
+
+-    public static Type<TypewriterSaveKeyToItemPacket> TYPE = new Type<>(Simulated.path("linked_typewriter_bind_item"));
++    public static final Type<TypewriterSaveKeyToItemPacket> TYPE = new Type<>(Simulated.path("linked_typewriter_bind_item"));
+
+-    public static StreamCodec<RegistryFriendlyByteBuf, TypewriterSaveKeyToItemPacket> CODEC = StreamCodec.composite(
+-            ByteBufCodecs.INT, (packet) -> packet.hand.ordinal(),
++    public static final StreamCodec<RegistryFriendlyByteBuf, TypewriterSaveKeyToItemPacket> CODEC = StreamCodec.composite(
++            ByteBufCodecs.INT.map(id -> switch (id) {
++                case 0 -> InteractionHand.MAIN_HAND;
++                case 1 -> InteractionHand.OFF_HAND;
++                default -> throw new DecoderException("Invalid typewriter hand: " + id);
++            }, InteractionHand::ordinal), TypewriterSaveKeyToItemPacket::hand,
+             LinkedTypewriterEntries.KeyboardEntry.STREAM_CODEC, TypewriterSaveKeyToItemPacket::entry,
+-            (h, e) -> new TypewriterSaveKeyToItemPacket(InteractionHand.values()[h], e));
++            TypewriterSaveKeyToItemPacket::new);
+
+     public void handle(final ServerPacketContext context) {
+-        final ServerPlayer player = context.player();
+-        final ItemStack item = player.getItemInHand(this.hand);
+-
+-        CompoundTag currentTag = new CompoundTag();
+-        if (item.has(DataComponents.BLOCK_ENTITY_DATA)) {
+-            currentTag = item.get(DataComponents.BLOCK_ENTITY_DATA).copyTagWithoutId();
++        final ItemStack item = context.player().getItemInHand(this.hand);
++        if (!(item.getItem() instanceof LinkedTypewriterItem) || !LinkedTypewriterEntries.isBindableKey(this.entry.glfwKeyCode)) {
++            return;
+         }
+-
+-        final RegistryOps<Tag> ops = context.level().registryAccess().createSerializationContext(NbtOps.INSTANCE);
+-        final DataResult<Tag> result = LinkedTypewriterEntries.KeyboardEntry.CODEC.encodeStart(ops, this.entry);
+-        if (result.isError()) {
+-            Simulated.LOGGER.warn("Unable to process entry for item saving!: {}", result.error().get().message());
++        final var data = item.get(DataComponents.BLOCK_ENTITY_DATA);
++        if (data != null && data.type() != SimBlockEntityTypes.LINKED_TYPEWRITER.get()) {
+             return;
+         }
+-
+-        final CompoundTag entryTag = (CompoundTag) result.getOrThrow();
+-        if (!currentTag.contains("Keys")) {
+-            currentTag.put("Keys", new ListTag());
++        final CompoundTag tag = data == null ? new CompoundTag() : data.copyTagWithoutId();
++        if (tag.contains("Keys") && tag.getList("Keys").isEmpty()) {
++            return;
+         }
+-
+-        final ListTag keys = currentTag.getListOrEmpty("Keys");
+-        boolean alreadyPresent = false;
+-
+-        for (int i = 0; i < keys.size(); i++) {
+-            final Tag key = keys.get(i);
+-            final int glfwKey = ((CompoundTag) key).getIntOr("GLFWKey", 0);
+-
+-            if (glfwKey == this.entry.glfwKeyCode) {
+-                alreadyPresent = true;
+-                keys.set(i, entryTag);
+-                break;
+-            }
++        final var tags = tag.getListOrEmpty("Keys");
++        if (tags.size() > LinkedTypewriterEntries.MAX_BINDINGS) {
++            return;
+         }
+-
+-        if (!alreadyPresent) {
+-            keys.add(entryTag);
++        final var registries = context.level().registryAccess();
++        final var keys = LinkedTypewriterEntries.readKeys(registries, tags, BlockPos.ZERO);
++        // Never overwrite malformed or duplicate bindings with a partial decode.
++        if (keys.getSize() != tags.size() || keys.getSize() == LinkedTypewriterEntries.MAX_BINDINGS
++                && keys.getEntry(this.entry.glfwKeyCode) == null) {
++            return;
+         }
+-
+-        currentTag.put("Keys", keys);
+-        if (item.is(SimBlocks.LINKED_TYPEWRITER.asItem())) {
+-            item.set(DataComponents.BLOCK_ENTITY_DATA,
+-                    TypedEntityData.of(SimBlockEntityTypes.LINKED_TYPEWRITER.get(), currentTag));
++        keys.setKey(this.entry.glfwKeyCode, this.entry);
++        final var saved = keys.saveKeys(registries);
++        if (saved.size() == keys.getSize()) {
++            tag.put("Keys", saved);
++            item.set(DataComponents.BLOCK_ENTITY_DATA, TypedEntityData.of(SimBlockEntityTypes.LINKED_TYPEWRITER.get(), tag));
+         }
+     }
 
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/name_plate/NameplateChangeNamePacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/name_plate/NameplateChangeNamePacket.java
 index bfc548f..225684d 100644

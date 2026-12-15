@@ -74,16 +74,20 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
             world.getServer().runOnServer(server -> {
                 var pilot = server.getPlayerList().getPlayers().getFirst();
                 pilot.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(SimBlocks.LINKED_TYPEWRITER.get()));
+                pilot.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(SimBlocks.LINKED_TYPEWRITER.get()));
                 server.overworld().setBlockAndUpdate(writerPos, SimBlocks.LINKED_TYPEWRITER.get().defaultBlockState());
             });
             context.waitFor(mc -> mc.player.getMainHandItem().is(SimBlocks.LINKED_TYPEWRITER.asItem())
+                    && mc.player.getOffhandItem().is(SimBlocks.LINKED_TYPEWRITER.asItem())
                     && mc.level.getBlockEntity(writerPos) instanceof LinkedTypewriterBlockEntity);
             context.runOnClient(GameplayParityClientTest::type);
             context.waitTicks(10);
             world.getServer().runOnServer(server -> {
                 var pilot = server.getPlayerList().getPlayers().getFirst();
-                var data = pilot.getMainHandItem().get(DataComponents.BLOCK_ENTITY_DATA);
-                if (data == null) throw new AssertionError("Missing binding on " + pilot.getMainHandItem());
+                var data = pilot.getOffhandItem().get(DataComponents.BLOCK_ENTITY_DATA);
+                if (data == null || pilot.getMainHandItem().has(DataComponents.BLOCK_ENTITY_DATA)) {
+                    throw new AssertionError("Binding must only update the clicked off-hand typewriter");
+                }
                 var tag = data.copyTagWithoutId();
                 var keys = LinkedTypewriterEntries.readKeys(server.registryAccess(), tag.getListOrEmpty("Keys"), writerPos);
                 var entry = keys.getEntry(InputConstants.KEY_A);
@@ -91,6 +95,7 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
                         || !entry.getSecondAsItemStack().is(Items.DIAMOND)) {
                     throw new AssertionError("Link frequencies did not reach the server inventory");
                 }
+                pilot.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
                 pilot.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(AllItems.LINKED_CONTROLLER));
             });
             context.waitFor(mc -> mc.player.getMainHandItem().is(AllItems.LINKED_CONTROLLER));
@@ -269,7 +274,7 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
     private static void type(Minecraft mc) {
         var player = mc.player;
         var level = mc.level;
-        var hand = InteractionHand.MAIN_HAND;
+        var hand = InteractionHand.OFF_HAND;
         var original = player.getItemInHand(hand);
         var pos = player.blockPosition().east(2).above(2);
         var state = level.getBlockState(pos);
@@ -283,6 +288,19 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
             link.frequencyLast = Frequency.of(new ItemStack(Items.DIAMOND));
             var stack = new ItemStack(SimBlocks.LINKED_TYPEWRITER.get());
             player.setItemInHand(hand, stack);
+            stack.useOn(new UseOnContext(player, hand, hit));
+            player.setItemInHand(hand, stack.copy());
+            LinkedTypewriterInteractionHandler.tick();
+            if (LinkedTypewriterInteractionHandler.getMode() != Mode.IDLE) {
+                throw new AssertionError("Switching to an identical typewriter must cancel binding");
+            }
+            player.setItemInHand(hand, stack);
+            stack.useOn(new UseOnContext(player, hand, hit));
+            stack.set(DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Changed"));
+            LinkedTypewriterInteractionHandler.tick();
+            if (LinkedTypewriterInteractionHandler.getMode() != Mode.IDLE) {
+                throw new AssertionError("Changing the bound stack must cancel binding");
+            }
             stack.useOn(new UseOnContext(player, hand, hit));
             LinkedTypewriterInteractionHandler.tick();
             SimulatedCommonClientEvents.onAfterKeyPress(InputConstants.KEY_A, 0, InputConstants.RELEASE, 0);
