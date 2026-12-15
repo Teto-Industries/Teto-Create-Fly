@@ -45,7 +45,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Explosion;
@@ -61,6 +63,19 @@ import net.minecraft.world.phys.Vec3;
 public final class TetoGameTests {
     private static final BlockState SHAFT = AllBlocks.SHAFT.defaultBlockState()
             .setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+
+    @GameTest
+    public void eyeCheckDoesNotLoadChunk(final GameTestHelper helper) {
+        final var level = helper.getLevel();
+        // Structure generation saves zombies before their chunk is available.
+        final var zombie = new Zombie(level);
+        final var pos = helper.absolutePos(BlockPos.ZERO).east(4096);
+        zombie.setPos(Vec3.atBottomCenterOf(pos));
+        if (level.hasChunkAt(pos)) throw helper.assertionException("Expected an unloaded chunk");
+        zombie.isEyeInFluid(FluidTags.WATER);
+        if (level.hasChunkAt(pos)) throw helper.assertionException("Eye query loaded a chunk during world generation");
+        helper.succeed();
+    }
 
     @GameTest
     public void cardboardStaysLight(final GameTestHelper helper) {

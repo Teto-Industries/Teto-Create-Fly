@@ -1,6 +1,7 @@
 package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.content.contraptions.ControlledContraptionEntity;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import dev.eriksonn.aeronautics.content.blocks.propeller.bearing.contraption.PropellerBearingContraptionEntity;
 import dev.eriksonn.aeronautics.content.blocks.propeller.bearing.propeller_bearing.PropellerBearingBlockEntity;
@@ -28,6 +29,12 @@ public final class RotorClientGameTest implements FabricClientGameTest {
 
     @Override
     public void runTest(ClientGameTestContext context) {
+        checkRotation(context, PropellerBearingContraptionEntity.class, "rotor");
+        checkRotation(context, ControlledContraptionEntity.class, "sail");
+    }
+
+    private static void checkRotation(ClientGameTestContext context, Class<? extends ControlledContraptionEntity> type,
+                                      String name) {
         try (var world = context.worldBuilder().create()) {
             context.waitFor(client -> client.player != null && client.gui.screen() == null);
             Vec3 eyeBase = Vec3.atBottomCenterOf(VIEW);
@@ -35,50 +42,59 @@ public final class RotorClientGameTest implements FabricClientGameTest {
                 var level = server.overworld();
                 level.setBlockAndUpdate(VIEW.below(), Blocks.STONE.defaultBlockState());
                 server.getPlayerList().getPlayers().getFirst().teleportTo(eyeBase.x, eyeBase.y, eyeBase.z);
-                buildRotor(level);
+                buildRotor(level, type == ControlledContraptionEntity.class);
             });
             context.waitFor(client -> client.player.position().distanceToSqr(eyeBase) < 0.01
                     && client.level.isEmptyBlock(HUB.east()) && client.level.isEmptyBlock(HUB.west())
-                    && !client.level.getEntitiesOfClass(PropellerBearingContraptionEntity.class, new AABB(HUB)).isEmpty());
+                    && !client.level.getEntitiesOfClass(type, new AABB(HUB)).isEmpty());
             context.runOnClient(client -> client.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(HUB)));
             context.waitTicks(55);
             context.runOnClient(client -> {
                 client.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(HUB));
                 System.out.println("TETO_ROTOR viewer=" + client.player.position() + " hub=" + HUB
-                        + " rotor=" + rotorAngle(client.level));
+                        + " rotor=" + rotorAngle(client.level, type));
             });
             context.waitTicks(5);
-            float angle = context.computeOnClient(client -> rotorAngle(client.level));
-            double[] first = redBlade(context.takeScreenshot("rotor-start"));
+            float angle = context.computeOnClient(client -> rotorAngle(client.level, type));
+            double[] first = redBlade(context.takeScreenshot(name + "-start"));
             context.waitTicks(16);
-            float turned = context.computeOnClient(client -> rotorAngle(client.level));
+            float turned = context.computeOnClient(client -> rotorAngle(client.level, type));
             if (Math.abs(turned - angle) < 10) {
                 throw new AssertionError("Motor did not turn the client rotor: " + angle + " -> " + turned);
             }
-            double[] second = redBlade(context.takeScreenshot("rotor-turned"));
+            double[] second = redBlade(context.takeScreenshot(name + "-turned"));
             if (Math.hypot(first[0] - second[0], first[1] - second[1]) < 0.06) {
                 throw new AssertionError("Entity angle changed but the rendered red blade stayed still");
             }
         }
     }
 
-    private static float rotorAngle(ClientLevel level) {
-        var rotor = level.getEntitiesOfClass(PropellerBearingContraptionEntity.class, new AABB(HUB)).getFirst();
+    private static float rotorAngle(ClientLevel level, Class<? extends ControlledContraptionEntity> type) {
+        var rotor = level.getEntitiesOfClass(type, new AABB(HUB)).getFirst();
         if (rotor.getContraption() == null || rotor.getContraption().getBlocks().size() != 3) {
-            throw new AssertionError("Expected the hub and both wool blades on the client rotor");
+            throw new AssertionError("Expected the hub and both blades on the client rotor");
         }
         return rotor.getAngle(1);
     }
 
-    private static void buildRotor(ServerLevel level) {
+    private static void buildRotor(ServerLevel level, boolean sails) {
         BlockPos bearing = HUB.north();
         BlockPos motor = bearing.north();
         level.setBlockAndUpdate(motor, AllBlocks.CREATIVE_MOTOR.defaultBlockState()
                 .setValue(BlockStateProperties.FACING, Direction.SOUTH));
         ((CreativeMotorBlockEntity) level.getBlockEntity(motor)).generatedSpeed.setValue(8);
+        level.setBlockAndUpdate(HUB, Blocks.SLIME_BLOCK.defaultBlockState());
+        if (sails) {
+            level.setBlockAndUpdate(bearing, AllBlocks.MECHANICAL_BEARING.defaultBlockState()
+                    .setValue(BlockStateProperties.FACING, Direction.SOUTH));
+            level.setBlockAndUpdate(HUB.east(), AllBlocks.SAIL.red().defaultBlockState()
+                    .setValue(BlockStateProperties.FACING, Direction.SOUTH));
+            level.setBlockAndUpdate(HUB.west(), AllBlocks.SAIL.white().defaultBlockState()
+                    .setValue(BlockStateProperties.FACING, Direction.SOUTH));
+            return;
+        }
         level.setBlockAndUpdate(bearing, AeroBlocks.PROPELLER_BEARING.getDefaultState()
                 .setValue(BlockStateProperties.FACING, Direction.SOUTH));
-        level.setBlockAndUpdate(HUB, Blocks.SLIME_BLOCK.defaultBlockState());
         level.setBlockAndUpdate(HUB.east(), Blocks.WOOL.red().defaultBlockState());
         level.setBlockAndUpdate(HUB.west(), Blocks.WOOL.white().defaultBlockState());
         ((PropellerBearingBlockEntity) level.getBlockEntity(bearing)).setAssembleNextTick(true);
@@ -103,7 +119,7 @@ public final class RotorClientGameTest implements FabricClientGameTest {
                 }
             }
             if (count < h * h * 0.002) {
-                throw new AssertionError("No visible red wool blade in " + screenshot);
+                throw new AssertionError("No visible red blade in " + screenshot);
             }
             return new double[]{sumX / count / h, sumY / count / h};
         } catch (IOException e) {
