@@ -1,6 +1,7 @@
 {
   "required": true,
   "package": "dev.teto.pair.mixin",
+  "server": ["PlotSnapshotProbe"],
   "client": ["PlotPacketProbe"],
   "injectors": {"defaultRequire": 1}
 }

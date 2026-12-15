@@ -9,6 +9,7 @@ import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
 import net.minecraft.network.Connection;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 
 import java.util.Arrays;
@@ -16,7 +17,14 @@ import java.util.Locale;
 import java.util.concurrent.atomic.AtomicLong;
 
 /** Continuous edits in both plot chunks with two observers. Excludes the TPS limiter. */
-final class PairSoak {
+public final class PairSoak {
+    private static ChunkPos firstChunk, secondChunk;
+    private static int snapshots;
+
+    public static void onSnapshot(ChunkPos pos) {
+        if (pos.equals(firstChunk) || pos.equals(secondChunk)) snapshots++;
+    }
+
     static final int WARMUP = Pair.SOAK ? 2400 : 20;
     static final int SAMPLES = Pair.SOAK ? 6000 : 100;
     private final long[] work = new long[SAMPLES];
@@ -30,6 +38,8 @@ final class PairSoak {
         var level = server.overworld();
         if (tick == -WARMUP) {
             for (Connection connection : server.getConnection().getConnections()) countBytes(connection);
+            firstChunk = ChunkPos.containing(pair.plot().east());
+            secondChunk = ChunkPos.containing(pair.plot().east(Pair.SPAN - 1));
             System.out.println("TETO_PAIR_SOAK warmup");
         }
         if (tick == 0) {
@@ -37,6 +47,10 @@ final class PairSoak {
             start = tickStart;
         }
         if (tick == work.length) {
+            System.out.println("TETO_PAIR_SNAPSHOTS " + snapshots);
+            if (snapshots != 2 * (WARMUP + SAMPLES)) {
+                throw new AssertionError("Expected one snapshot per dirty chunk, got " + snapshots);
+            }
             if (fleet != null) {
                 fleet.checkGround(level);
                 fleet.peaks.publish();
