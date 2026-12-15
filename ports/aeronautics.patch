@@ -336,10 +336,10 @@ index 63f9019..be2ffab 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..6900123 100644
+index d94a701..7c91824 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,22 @@
+@@ -6,16 +6,23 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -356,6 +356,7 @@ index d94a701..6900123 100644
 -      "dev.eriksonn.aeronautics.gametest.ModelTextureClientGameTest",
 -      "dev.eriksonn.aeronautics.gametest.PlungerLauncherClientGameTest",
 -      "dev.eriksonn.aeronautics.gametest.Issue6ClientGameTest",
++      "dev.eriksonn.aeronautics.gametest.ReceiverClientGameTest",
 +      "com.zurrtum.create.gametest.ModifierClientGameTest",
 +      "com.zurrtum.create.gametest.ClipboardClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.PlungerClientGameTest",
@@ -946,10 +947,18 @@ index 3c8d2e0..7e88dd2 100644
                              new EntityLoaderData(20, 40, 1, 1, 0, false, true, false)))
                      .register();
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java b/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
-index a5ca634..9f23845 100644
+index a5ca634..fa84b0a 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
-@@ -376,7 +376,7 @@ public class SimulatedClient {
+@@ -345,6 +345,7 @@ public class SimulatedClient {
+     }
+
+     private static void registerBlockEntityBehaviours() {
++        AllBlockEntityBehaviours.add(SimBlockEntityTypes.DIRECTIONAL_LINKED_RECEIVER.get(), LinkBehaviour::new);
+         AllBlockEntityBehaviours.add(SimBlockEntityTypes.MODULATING_LINKED_RECEIVER.get(), LinkBehaviour::new);
+         AllBlockEntityBehaviours.add(SimBlockEntityTypes.SIMPLE_BE.get(), LegacyKineticTooltipBehaviour::new, KineticAudioBehaviour::new);
+         AllBlockEntityBehaviours.add(SimBlockEntityTypes.TORSION_SPRING.get(), LegacyKineticTooltipBehaviour::new, KineticAudioBehaviour::new, LegacyScrollValueClientBehaviour::new);
+@@ -376,7 +377,7 @@ public class SimulatedClient {
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.SWIVEL_BEARING.get()).factory(SwivelBearingVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.STEERING_WHEEL.get()).factory(SteeringWheelVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.THROTTLE_LEVER.get()).factory(ThrottleLeverVisual::new).apply();
