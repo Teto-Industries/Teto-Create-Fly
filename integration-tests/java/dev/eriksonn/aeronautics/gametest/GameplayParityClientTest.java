@@ -6,6 +6,8 @@ import dev.ryanhcode.sable.mixinterface.entity.entity_sublevel_collision.EntityM
 import dev.ryanhcode.sable.mixinterface.player_freezing.PlayerFreezeExtension;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
+import dev.ryanhcode.sable.sublevel.water_occlusion.WaterOcclusionContainer;
+import dev.ryanhcode.sable.util.BoundedBitVolume3i;
 import dev.simulated_team.simulated.content.navigation_targets.lodestone_compass_compatability.ClientLodestonePositions;
 import dev.simulated_team.simulated.index.SimDataComponents;
 import dev.simulated_team.simulated.util.hold_interaction.BlockHoldInteraction;
@@ -19,11 +21,14 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.LodestoneTracker;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.material.FogType;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 public final class GameplayParityClientTest implements FabricClientGameTest {
@@ -35,6 +40,7 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
             context.runOnClient(GameplayParityClientTest::freeze);
             context.runOnClient(GameplayParityClientTest::hold);
             context.runOnClient(GameplayParityClientTest::compass);
+            context.runOnClient(GameplayParityClientTest::water);
         }
     }
 
@@ -124,6 +130,30 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
             }
         } finally {
             positions.remove(id);
+        }
+    }
+
+    private static void water(Minecraft mc) {
+        var level = mc.level;
+        var camera = mc.gameRenderer.mainCamera();
+        var pos = camera.blockPosition().immutable();
+        var original = level.getBlockState(pos);
+        var above = level.getBlockState(pos.above());
+        var regions = WaterOcclusionContainer.getContainer(level);
+        if (regions == null) throw new AssertionError("No client water occlusion container");
+        try {
+            level.setBlockAndUpdate(pos, Blocks.WATER.defaultBlockState());
+            level.setBlockAndUpdate(pos.above(), Blocks.WATER.defaultBlockState());
+            var cabin = regions.addRegion(BoundedBitVolume3i.fromBlocks(Set.of(pos)));
+            try {
+                if (camera.getFluidInCamera() != FogType.NONE) throw new AssertionError("Underwater fog in cabin");
+            } finally {
+                regions.removeRegion(cabin);
+            }
+            if (camera.getFluidInCamera() != FogType.WATER) throw new AssertionError("No fog after flooding");
+        } finally {
+            level.setBlockAndUpdate(pos, original);
+            level.setBlockAndUpdate(pos.above(), above);
         }
     }
 }

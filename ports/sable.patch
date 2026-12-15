@@ -1,5 +1,5 @@
 diff --git a/build.gradle b/build.gradle
-index bd83ab1..b39d551 100644
+index bd83ab1..4e43a0c 100644
 --- a/build.gradle
 +++ b/build.gradle
 @@ -1,6 +1,6 @@
@@ -19,7 +19,15 @@ index bd83ab1..b39d551 100644
      maven { url = 'https://raw.githubusercontent.com/Fuzss/modresources/main/maven/' }
      maven {
          name = 'Modrinth'
-@@ -47,8 +45,6 @@ sourceSets {
+@@ -34,7 +32,6 @@ sourceSets {
+             exclude 'dev/ryanhcode/sable/fabric/mixin/dynamic_directional_shading/**'
+             exclude 'dev/ryanhcode/sable/mixin/debug_render/DebugRendererMixin.java'
+             exclude 'dev/ryanhcode/sable/mixin/debug_render/DebugScreenOverlayMixin.java'
+-            exclude 'dev/ryanhcode/sable/mixin/water_occlusion/**'
+             exclude 'dev/ryanhcode/sable/mixinhelpers/compatibility/shouldersurfing/**'
+             exclude 'dev/ryanhcode/sable/render/region/SimpleCulledRenderRegion.java'
+             exclude 'dev/ryanhcode/sable/sublevel/render/staging/DSAStagingBuffer.java'
+@@ -47,8 +44,6 @@ sourceSets {
              exclude 'dev/ryanhcode/sable/mixin/udp/**'
              exclude 'dev/ryanhcode/sable/mixin/particle/TerrainParticleMixin.java'
              exclude 'dev/ryanhcode/sable/mixin/plot/container/**'
@@ -28,7 +36,7 @@ index bd83ab1..b39d551 100644
              exclude '**/mixin/loaded_chunk_debug/**'
              exclude '**/mixin/udp/**'
              // mc26.3 renderpearl rewrite: the legacy Sodium immediate block-model
-@@ -118,14 +114,7 @@ dependencies {
+@@ -118,14 +113,7 @@ dependencies {
      compileOnly("maven.modrinth:scalablelux:${scalablelux_version}") {
          transitive = false
      }
@@ -44,7 +52,7 @@ index bd83ab1..b39d551 100644
      if (project.findProperty('scalablelux_runtime') == 'true') {
          modLocalRuntime("maven.modrinth:scalablelux:${scalablelux_version}") {
              transitive = false
-@@ -173,7 +162,6 @@ tasks.withType(JavaCompile).configureEach {
+@@ -173,7 +161,6 @@ tasks.withType(JavaCompile).configureEach {
  }
 
  jar {
@@ -539,6 +547,437 @@ index b42abe2..6d4f5a3 100644
              final CallbackInfo ci
      ) {
          this.sable$extractSubLevelBlockEntities(camera, partialTick, levelRenderState);
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/CameraMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/CameraMixin.java
+index e32ff0f..ed40255 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/CameraMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/CameraMixin.java
+@@ -1,18 +1,17 @@
+ package dev.ryanhcode.sable.mixin.water_occlusion;
+
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+ import dev.ryanhcode.sable.mixinterface.water_occlusion.CameraWaterOcclusionExtension;
+ import dev.ryanhcode.sable.sublevel.water_occlusion.WaterOcclusionContainer;
+ import net.minecraft.client.Camera;
+-import net.minecraft.world.level.BlockGetter;
+ import net.minecraft.world.level.Level;
+-import net.minecraft.world.level.material.FogType;
++import net.minecraft.world.level.material.FluidState;
++import net.minecraft.world.level.material.Fluids;
+ import net.minecraft.world.phys.Vec3;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.Shadow;
+ import org.spongepowered.asm.mixin.Unique;
+ import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.Inject;
+-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+ @Mixin(Camera.class)
+ public class CameraMixin implements CameraWaterOcclusionExtension {
+@@ -21,24 +20,20 @@ public class CameraMixin implements CameraWaterOcclusionExtension {
+     private Vec3 position;
+
+     @Shadow
+-    private BlockGetter level;
++    private Level level;
+
+     @Unique
+     private boolean sable$ignoreOcclusion = false;
+
+-    @Inject(method = "getFluidInCamera", at = @At("RETURN"), cancellable = true)
+-    public void sable$getFluidInCamera(final CallbackInfoReturnable<FogType> cir) {
+-        if (this.sable$ignoreOcclusion) {
+-            return;
+-        }
+-
+-        if (cir.getReturnValue() == FogType.WATER || cir.getReturnValue() == FogType.LAVA) {
+-            final boolean occluded = this.sable$isOccluded();
+-
+-            if (occluded) {
+-                cir.setReturnValue(FogType.NONE);
+-            }
++    // GameRenderer.extractCamera and FogRenderer.getFogType both consume this
++    // result. Filter world samples before entity_swimming adds plot fluids.
++    @ModifyExpressionValue(method = "getFluidInCamera", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/level/Level;getFluidState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/material/FluidState;"))
++    private FluidState sable$worldFluidInCamera(final FluidState state) {
++        if (!state.isEmpty() && !this.sable$ignoreOcclusion && this.sable$isOccluded()) {
++            return Fluids.EMPTY.defaultFluidState();
+         }
++        return state;
+     }
+
+     @Override
+@@ -53,7 +48,7 @@ public class CameraMixin implements CameraWaterOcclusionExtension {
+
+     @Override
+     public boolean sable$isOccluded() {
+-        final WaterOcclusionContainer<?> container = WaterOcclusionContainer.getContainer((Level) this.level);
++        final WaterOcclusionContainer<?> container = WaterOcclusionContainer.getContainer(this.level);
+
+         if (container == null)
+             return false;
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/ClientLevelMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/ClientLevelMixin.java
+index b100a90..b5fbbb4 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/ClientLevelMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/ClientLevelMixin.java
+@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.Unique;
+
+ /**
+- * Adds a {@link WaterOcclusionContainer} to the server levels
++ * Adds a {@link WaterOcclusionContainer} to client levels
+  */
+ @Mixin(ClientLevel.class)
+ public class ClientLevelMixin implements WaterOcclusionContainerHolder {
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/EntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/EntityMixin.java
+index 0989b11..6a80507 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/EntityMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/EntityMixin.java
+@@ -1,86 +1,25 @@
+ package dev.ryanhcode.sable.mixin.water_occlusion;
+
+-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+ import dev.ryanhcode.sable.sublevel.water_occlusion.WaterOcclusionContainer;
+-import net.minecraft.core.BlockPos;
+-import net.minecraft.tags.TagKey;
+ import net.minecraft.world.entity.Entity;
+-import net.minecraft.world.level.Level;
+-import net.minecraft.world.level.material.Fluid;
+-import net.minecraft.world.level.material.FluidState;
+-import net.minecraft.world.level.material.Fluids;
+-import net.minecraft.world.phys.AABB;
+-import net.minecraft.world.phys.Vec3;
++import net.minecraft.world.entity.EntityFluidInteraction;
+ import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.Shadow;
+-import org.spongepowered.asm.mixin.Unique;
+ import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.Inject;
+-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+-/**
+- * Makes entities not think they're in water when in occluded regions
+- */
+-@Mixin(Entity.class)
+-public abstract class EntityMixin {
++@Mixin(EntityFluidInteraction.class)
++public class EntityMixin {
+
+-    @Shadow
+-    private Level level;
+-
+-    @Shadow
+-    public abstract Vec3 position();
+-
+-    @Shadow
+-    public abstract AABB getBoundingBox();
+-
+-    @Shadow public abstract double getX();
+-
+-    @Shadow public abstract double getEyeY();
+-
+-    @Shadow public abstract double getZ();
+-
+-    @Inject(method = "updateFluidHeightAndDoFluidPushing", at = @At("HEAD"), cancellable = true)
+-    public void sable$updateFluidHeightAndDoFluidPushing(final TagKey<Fluid> tagKey, final double d, final CallbackInfoReturnable<Boolean> cir) {
+-        final boolean occluded = this.sable$isOccluded();
+-
+-        if (occluded) {
+-            cir.setReturnValue(false);
+-        }
+-    }
+-
+-    @Unique
+-    private boolean sable$isOccluded() {
+-        final WaterOcclusionContainer<?> container = WaterOcclusionContainer.getContainer(this.level);
+-
+-        if (container == null)
++    // In 26.3 this check follows tracker reset and gates both eye and body samples.
++    // Skip only the world scan: entity_swimming still tracks fluid carried by the plot.
++    @ModifyExpressionValue(method = "update", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/entity/EntityFluidInteraction;hasFluidAndLoaded(Lnet/minecraft/world/level/Level;IIIIII)Z"))
++    private boolean sable$scanWorldFluid(final boolean hasFluid, final Entity entity, final boolean ignoreCurrent) {
++        if (!hasFluid) {
+             return false;
+-
+-        return container.isOccluded(this.getBoundingBox().getCenter()) ||
+-                container.isOccluded(this.position());
+-    }
+-
+-    @WrapOperation(method = "updateSwimming", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;setSwimming(Z)V"))
+-    public void sable$inWaterCheck(final Entity instance, final boolean swimming, final Operation<Void> original) {
+-        if (swimming && this.sable$isOccluded()) {
+-            original.call(instance, false);
+-            return;
+-        }
+-
+-        original.call(instance, swimming);
+-    }
+-
+-    @WrapOperation(method = "updateFluidOnEyes", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;getFluidState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/material/FluidState;"))
+-    public FluidState sable$occludeFluidOnEyes(final Level instance, final BlockPos pos, final Operation<FluidState> original) {
+-        final FluidState originalState = original.call(instance, pos);
+-
+-        final WaterOcclusionContainer<?> container = WaterOcclusionContainer.getContainer(this.level);
+-
+-        if (!originalState.isEmpty() && container != null && container.isOccluded(new Vec3(this.getX(), this.getEyeY(), this.getZ()))) {
+-            // If we're occluded, we don't want to return a fluid state
+-            return Fluids.EMPTY.defaultFluidState();
+         }
+-
+-        return originalState;
++        final var container = WaterOcclusionContainer.getContainer(entity.level());
++        return container == null || !(container.isOccluded(entity.getBoundingBox().getCenter())
++                || container.isOccluded(entity.position()));
+     }
+ }
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/FogRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/FogRendererMixin.java
+deleted file mode 100644
+index 8de0b4b..0000000
+--- a/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/FogRendererMixin.java
++++ /dev/null
+@@ -1,28 +0,0 @@
+-package dev.ryanhcode.sable.mixin.water_occlusion;
+-
+-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+-import dev.ryanhcode.sable.mixinterface.water_occlusion.CameraWaterOcclusionExtension;
+-import net.minecraft.client.Camera;
+-import net.minecraft.client.Minecraft;
+-import net.minecraft.client.renderer.fog.FogRenderer;
+-import net.minecraft.world.level.material.FogType;
+-import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.injection.At;
+-
+-/**
+- * For now, we're okay with water fog in the camera.
+- */
+-@Mixin(FogRenderer.class)
+-public class FogRendererMixin {
+-
+-    @WrapOperation(method = "*", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;getFluidInCamera()Lnet/minecraft/world/level/material/FogType;"))
+-    private static FogType sable$getFluidinCamera(final Camera instance, final Operation<FogType> original) {
+-        final CameraWaterOcclusionExtension camera = (CameraWaterOcclusionExtension) Minecraft.getInstance().gameRenderer.mainCamera();
+-        camera.sable$setIgnoreOcclusion(true);
+-        final FogType type = original.call(instance);
+-        camera.sable$setIgnoreOcclusion(false);
+-        return type;
+-    }
+-
+-}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/GameRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/GameRendererMixin.java
+deleted file mode 100644
+index 9a10ce0..0000000
+--- a/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/GameRendererMixin.java
++++ /dev/null
+@@ -1,18 +0,0 @@
+-package dev.ryanhcode.sable.mixin.water_occlusion;
+-
+-import dev.ryanhcode.sable.SableClient;
+-import net.minecraft.client.DeltaTracker;
+-import net.minecraft.client.renderer.GameRenderer;
+-import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.Inject;
+-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+-
+-@Mixin(GameRenderer.class)
+-public class GameRendererMixin {
+-
+-    @Inject(method = "render", at = @At("HEAD"))
+-    public void sable$updateWaterOcclusionManager(final DeltaTracker deltaTracker, final boolean bl, final CallbackInfo ci) {
+-        SableClient.WATER_OCCLUSION_RENDERER.update();
+-    }
+-}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/LevelChunkMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/LevelChunkMixin.java
+new file mode 100644
+index 0000000..b8d45de
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/LevelChunkMixin.java
+@@ -0,0 +1,43 @@
++package dev.ryanhcode.sable.mixin.water_occlusion;
++
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.sublevel.water_occlusion.WaterOcclusionContainer;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.level.chunk.LevelChunk;
++import org.spongepowered.asm.mixin.Final;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
++
++/** Mirror SableCommonEvents' server-side invalidation for plot changes received by clients. */
++@Mixin(LevelChunk.class)
++public class LevelChunkMixin {
++    @Shadow @Final private Level level;
++
++    @Inject(method = "replaceWithPacketData", at = @At("RETURN"))
++    private void sable$refreshCabins(final CallbackInfo ci) {
++        this.sable$invalidateHull(((LevelChunk) (Object) this).getPos().getWorldPosition());
++    }
++
++    @Inject(method = "setBlockState", at = @At("RETURN"))
++    private void sable$updateCabins(final BlockPos pos, final BlockState state, final int flags,
++                                    final CallbackInfoReturnable<BlockState> cir) {
++        if (this.level.isClientSide() && cir.getReturnValue() != null) {
++            this.sable$invalidateHull(pos);
++        }
++    }
++
++    @Unique
++    private void sable$invalidateHull(final BlockPos pos) {
++        final var container = WaterOcclusionContainer.getContainer(this.level);
++        if (container != null && Sable.HELPER.getContaining(this.level, pos) != null) {
++            container.markDirty(pos);
++        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/WaterFluidMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/WaterFluidMixin.java
+index 08fcc52..f5a06c0 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/WaterFluidMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/WaterFluidMixin.java
+@@ -20,11 +20,7 @@ public class WaterFluidMixin {
+     public void sable$addUnderwaterParticle(final Level level, final ParticleOptions particleOptions, final double x, final double y, final double z, final double g, final double h, final double i, final Operation<Void> original) {
+         final WaterOcclusionContainer<?> container = WaterOcclusionContainer.getContainer(level);
+
+-        if (container == null)
+-            return;
+-
+-        final Vec3 pos = new Vec3(x, y, z);
+-        if (container.isOccluded(pos)) {
++        if (container != null && container.isOccluded(new Vec3(x, y, z))) {
+             return;
+         }
+
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/WaterOcclusionContainerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/WaterOcclusionContainerMixin.java
+new file mode 100644
+index 0000000..5bf0367
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/WaterOcclusionContainerMixin.java
+@@ -0,0 +1,115 @@
++package dev.ryanhcode.sable.mixin.water_occlusion;
++
++import com.llamalad7.mixinextras.injector.ModifyReturnValue;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
++import dev.ryanhcode.sable.companion.math.BoundingBox3d;
++import dev.ryanhcode.sable.physics.chunk.VoxelNeighborhoodState;
++import dev.ryanhcode.sable.sublevel.SubLevel;
++import dev.ryanhcode.sable.sublevel.water_occlusion.WaterOcclusionContainer;
++import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
++import it.unimi.dsi.fastutil.longs.LongArrayList;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
++import net.minecraft.world.level.ChunkPos;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Final;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++import java.util.Map;
++import java.util.WeakHashMap;
++
++/** Discover enclosed air on demand, even without Simulated's optional absorber block. */
++@Mixin(value = WaterOcclusionContainer.class, remap = false)
++public abstract class WaterOcclusionContainerMixin {
++    @Shadow @Final private Level level;
++
++    @Unique private static final byte SABLE_OPEN = 1;
++    @Unique private static final byte SABLE_SEALED = 2;
++    @Unique private static final byte SABLE_PENDING = 3;
++    @Unique private static final Direction[] SABLE_FACES = Direction.values();
++
++    // Plot coordinates remain valid as the hull moves. Values must not retain unloaded plots.
++    @Unique private final Map<SubLevel, Long2ByteOpenHashMap> sable$cabins = new WeakHashMap<>();
++
++    @Inject(method = "markDirty", at = @At("HEAD"))
++    private void sable$invalidateCabins(final BlockPos pos, final CallbackInfo ci) {
++        if (!this.sable$cabins.isEmpty()) {
++            this.sable$cabins.remove(Sable.HELPER.getContaining(this.level, pos));
++        }
++    }
++
++    @ModifyReturnValue(method = "isOccluded", at = @At("RETURN"))
++    private boolean sable$insideCabin(final boolean explicitRegion, final Vec3 location) {
++        if (explicitRegion) {
++            return true;
++        }
++        final var plots = SubLevelContainer.getContainer(this.level);
++        if (plots == null || plots.getAllSubLevels().isEmpty()) {
++            return false;
++        }
++        for (final SubLevel body : plots.queryIntersecting(new BoundingBox3d(BlockPos.containing(location)))) {
++            if (!body.isRemoved() && this.sable$isSealed(body, BlockPos.containing(body.logicalPose().transformPositionInverse(location)))) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    @Unique
++    private boolean sable$isWall(final SubLevel body, final BlockPos pos) {
++        final var plot = body.getPlot();
++        final var chunk = plot.getChunk(plot.toLocal(ChunkPos.containing(pos)));
++        return chunk != null && VoxelNeighborhoodState.isSolid(this.level, pos, chunk.getBlockState(pos));
++    }
++
++    @Unique
++    private boolean sable$isSealed(final SubLevel body, final BlockPos start) {
++        final var cells = this.sable$cabins.computeIfAbsent(body, ignored -> new Long2ByteOpenHashMap());
++        final byte cached = cells.get(start.asLong());
++        if (cached != 0) {
++            return cached == SABLE_SEALED;
++        }
++        if (this.sable$isWall(body, start)) {
++            return false;
++        }
++
++        final var bounds = body.getPlot().getBoundingBox();
++        final var air = new LongArrayList();
++        air.add(start.asLong());
++        cells.put(start.asLong(), SABLE_PENDING);
++        byte result = SABLE_SEALED;
++        search: for (int i = 0; i < air.size(); ++i) {
++            final var pos = BlockPos.of(air.getLong(i));
++            // Fail open for unbounded spaces; never scan an entire sparse plot.
++            if (air.size() > 8192 || pos.getX() <= bounds.minX() || pos.getX() >= bounds.maxX()
++                    || pos.getY() <= bounds.minY() || pos.getY() >= bounds.maxY()
++                    || pos.getZ() <= bounds.minZ() || pos.getZ() >= bounds.maxZ()) {
++                result = SABLE_OPEN;
++                break;
++            }
++            for (final Direction face : SABLE_FACES) {
++                final var next = pos.relative(face);
++                final byte adjacent = cells.get(next.asLong());
++                if (adjacent == SABLE_OPEN) {
++                    result = SABLE_OPEN;
++                    break search;
++                }
++                if (adjacent == 0 && !this.sable$isWall(body, next)) {
++                    cells.put(next.asLong(), SABLE_PENDING);
++                    air.add(next.asLong());
++                }
++            }
++        }
++        for (int i = 0; i < air.size(); ++i) {
++            cells.put(air.getLong(i), result);
++        }
++        return result == SABLE_SEALED;
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
 index 3143252..4b65f1b 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
@@ -761,7 +1200,7 @@ index be4563d..c5533d5 100644
        "mixin.entity.collisions.unpushable_cramming": false,
        "mixin.world.chunk_access": false,
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..7792bd8 100644
+index 039132e..1c4c9d2 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -51,6 +51,7 @@
@@ -772,7 +1211,18 @@ index 039132e..7792bd8 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -203,6 +204,7 @@
+@@ -77,6 +78,10 @@
+     "sublevel_sounds.ClientLevelMixin",
+     "sublevel_sounds.SoundEngineMixin",
+     "toast.IntegratedServerMixin",
++    "water_occlusion.CameraMixin",
++    "water_occlusion.ClientLevelMixin",
++    "water_occlusion.LevelChunkMixin",
++    "water_occlusion.WaterFluidMixin",
+     "world_border.ClientLevelMixin"
+   ],
+   "mixins": [
+@@ -203,6 +208,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -780,3 +1230,13 @@ index 039132e..7792bd8 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
+@@ -212,6 +218,9 @@
+     "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
+     "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
+     "voxel_shape_iteration.VoxelShapeMixin",
++    "water_occlusion.EntityMixin",
++    "water_occlusion.ServerLevelMixin",
++    "water_occlusion.WaterOcclusionContainerMixin",
+     "world_border.LevelMixin",
+     "world_border.WorldBorderMixin"
+   ],
