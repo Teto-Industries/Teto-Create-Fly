@@ -38,14 +38,22 @@ def selected(mods, side, profile):
 VOXY_REMOVE = {
     'sodium-fabric-0.9.2+mc26.3.jar', 'sodium-extra-fabric-0.9.5+mc26.3.jar',
     'bbe-fabric-1.4.0+mc26.3-mod.jar', 'moreculling-fabric-26.3-1.9.1.jar',
-    'iris-fabric-1.11.7+mc26.3.jar', 'EuphoriaPatcher-1.11.6-r5.10.1-fabric.jar',
+    'iris-fabric-1.11.7+mc26.3.jar', 'EuphoriaPatcher-1.11.7-r5.10.1-fabric.jar',
 }
 VOXY_ADD = {
-    'sodium-fabric-0.9.3+mc26.3.jar', 'sodium-extra-fabric-0.9.6+mc26.3.jar',
+    'sodium-fabric-0.9.4+mc26.3.jar', 'sodium-extra-fabric-0.9.7+mc26.3.jar',
     'bbe-fabric-1.4.1+mc26.3-mod.jar', 'moreculling-fabric-26.3-1.9.2.jar',
 }
 
 
+VOXY_PIN = {
+    'url': 'https://cdn.modrinth.com/data/fxxUqruK/versions/5tsTC1sY/voxy-0.2.21-beta.jar',
+    'size': 16703281,
+    'hash': 'sha256-uMQxr0LNEAraaR35Yu03y0vfvFoTphWdNE3/WTSLusw=',
+    'sha1': 'aa67d42e163f25edacc9d69ebbfa4e7312288f3c',
+    'sha512': 'b9620d4afcc465e62ee4fa1542f53bd509a645d122bfb1175f3928db8625da3d'
+              '1daca0a1389e932d31d5d9a03a98ddc454d3a6cbc6db3b608fff8e5ffb61a28b',
+}
 SODIUM_BETA = 'sodium-fabric-0.9.3-beta.3+mc26.3.jar'
 SODIUM_BETA_PIN = {
     'url': 'https://cdn.modrinth.com/data/AANobbMI/versions/aFVpk3tG/sodium-fabric-0.9.3-beta.3%2Bmc26.3.jar',
@@ -62,7 +70,7 @@ def voxy_trial(mods, downloads, shaders):
     active = {name for name, mod in downloads.items() if not mod.get('disabled')}
     required = VOXY_REMOVE | {'voxy-0.2.20-beta.jar', 'voxy-server-side-fabric.jar'}
     # Sodium Extra's stable pin excludes beta.3. Keep the pack's Iris and shader patcher.
-    keep = {'iris-fabric-1.11.7+mc26.3.jar', 'EuphoriaPatcher-1.11.6-r5.10.1-fabric.jar'} if shaders else set()
+    keep = {'iris-fabric-1.11.7+mc26.3.jar', 'EuphoriaPatcher-1.11.7-r5.10.1-fabric.jar'} if shaders else set()
     additions = {name for name in VOXY_ADD if not shaders or not name.startswith('sodium-')}
     if not required <= active or any(name not in dh or dh[name].get('disabled') for name in additions):
         raise ValueError('Voxy or DH pins changed; recheck renderer compatibility')
@@ -70,6 +78,9 @@ def voxy_trial(mods, downloads, shaders):
     trial.update({name: dh[name] for name in sorted(additions)})
     if shaders:
         trial[SODIUM_BETA] = SODIUM_BETA_PIN
+    else:
+        del trial['voxy-0.2.20-beta.jar']
+        trial['voxy-0.2.21-beta.jar'] = VOXY_PIN
     return trial
 
 
@@ -173,7 +184,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True, help='new instance directory')
     trial = parser.add_mutually_exclusive_group()
     trial.add_argument('--voxy-without-shaders', action='store_true',
-                       help='stage Voxy with DH renderer pins and without Iris or EuphoriaPatcher')
+                       help='stage Voxy 0.2.21-beta with Sodium 0.9.4 and without Iris or EuphoriaPatcher')
     trial.add_argument('--voxy-with-iris', action='store_true',
                        help='keep Iris and EuphoriaPatcher, use Sodium 0.9.3-beta.3 without Sodium Extra')
     args = parser.parse_args()

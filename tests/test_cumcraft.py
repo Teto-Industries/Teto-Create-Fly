@@ -76,10 +76,14 @@ class StageTest(unittest.TestCase):
         self.reject('server', '--profile', 'voxy-opengl', opt)
         with patch.dict(self.mods[next(iter(cumcraft.VOXY_ADD))], {'disabled': True}):
             self.reject('client', '--profile', 'voxy-opengl', opt)
-        names = self.build('client', '--profile', 'voxy-opengl', opt)
+        self.add('latest', ['client'], profiles=['test-only'])
+        with patch.object(cumcraft, 'VOXY_PIN', self.mods['latest.jar']):
+            names = self.build('client', '--profile', 'voxy-opengl', opt)
         self.assertTrue(cumcraft.VOXY_ADD <= names)
         self.assertFalse(cumcraft.VOXY_REMOVE & names)
-        self.assertTrue({'voxy-0.2.20-beta.jar', 'voxy-server-side-fabric.jar'} <= names)
+        self.assertNotIn('voxy-0.2.20-beta.jar', names)
+        self.assertTrue({'voxy-0.2.21-beta.jar', 'voxy-server-side-fabric.jar',
+                         'sodium-fabric-0.9.4+mc26.3.jar', 'sodium-extra-fabric-0.9.7+mc26.3.jar'} <= names)
         self.assertNotIn('dh.jar', names)
 
     def test_voxy_iris_trial_uses_beta_without_sodium_extra(self):
@@ -95,7 +99,7 @@ class StageTest(unittest.TestCase):
         with patch.object(cumcraft, 'SODIUM_BETA_PIN', self.mods['beta.jar']):
             names = self.build('client', '--profile', 'voxy-opengl', opt)
         self.assertEqual({name for name in names if name.startswith('sodium-')}, {cumcraft.SODIUM_BETA})
-        self.assertTrue({'iris-fabric-1.11.7+mc26.3.jar', 'EuphoriaPatcher-1.11.6-r5.10.1-fabric.jar',
+        self.assertTrue({'iris-fabric-1.11.7+mc26.3.jar', 'EuphoriaPatcher-1.11.7-r5.10.1-fabric.jar',
                          'voxy-0.2.20-beta.jar', 'moreculling-fabric-26.3-1.9.2.jar',
                          'bbe-fabric-1.4.1+mc26.3-mod.jar'} <= names)
 
