@@ -7,7 +7,9 @@ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
 import dev.ryanhcode.sable.sublevel.system.SubLevelTrackingSystem;
+import dev.simulated_team.simulated.content.blocks.nav_table.NavTableBlockEntity;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
+import dev.simulated_team.simulated.index.SimBlocks;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import it.unimi.dsi.fastutil.longs.LongCollection;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -18,6 +20,8 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerCon
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
@@ -33,6 +37,7 @@ import java.util.UUID;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class LateJoinClientGameTest implements FabricClientGameTest {
+    public static volatile boolean watchingCompass;
     private static final BlockPos CARGO = new BlockPos(8, -58, 8);
 
     @Override
@@ -57,6 +62,7 @@ public final class LateJoinClientGameTest implements FabricClientGameTest {
                 awaitTarget(context, cargo.plot());
                 context.takeScreenshot("late-join-assembled-barrel");
                 checkTracking(context, dedicated, cargo);
+                checkCompass(context, cargo.plot().east());
 
                 dedicated.runOnServer(server -> disassemble(server.overworld(), cargo));
                 context.waitFor(client -> client.level != null
@@ -66,8 +72,21 @@ public final class LateJoinClientGameTest implements FabricClientGameTest {
                         && client.level.getBlockEntity(CARGO) instanceof BarrelBlockEntity);
                 awaitTarget(context, CARGO);
                 context.takeScreenshot("late-join-disassembled-barrel");
+                checkCompass(context, CARGO.east());
                 System.out.println("AERONAUTICS_LATE_JOIN client tracked disassembly: " + cargo);
             }
+        }
+    }
+
+    private static void checkCompass(ClientGameTestContext context, BlockPos pos) {
+        context.waitFor(client -> client.level.getBlockEntity(pos) instanceof NavTableBlockEntity table
+                && table.getHeldItem().is(Items.COMPASS));
+        watchingCompass = true;
+        try {
+            context.waitTicks(20);
+            if (watchingCompass) throw new AssertionError("No navigation item drawn at " + pos);
+        } finally {
+            watchingCompass = false;
         }
     }
 
@@ -122,6 +141,9 @@ public final class LateJoinClientGameTest implements FabricClientGameTest {
     private static CargoBody assemble(final ServerLevel level) {
         level.setBlockAndUpdate(CARGO.below(), Blocks.SLIME_BLOCK.defaultBlockState());
         level.setBlockAndUpdate(CARGO, Blocks.BARREL.defaultBlockState());
+        level.setBlockAndUpdate(CARGO.below().east(), Blocks.SLIME_BLOCK.defaultBlockState());
+        level.setBlockAndUpdate(CARGO.east(), SimBlocks.NAVIGATION_TABLE.get().defaultBlockState());
+        ((NavTableBlockEntity) level.getBlockEntity(CARGO.east())).setHeldItem(new ItemStack(Items.COMPASS));
         try {
             final var assembly = SimAssemblyHelper.assembleFromSingleBlock(level, CARGO, CARGO.below(), true, true);
             if (assembly == null || !(assembly.subLevel() instanceof ServerSubLevel body)) {

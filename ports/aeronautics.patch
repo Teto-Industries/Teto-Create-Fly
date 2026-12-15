@@ -312,10 +312,10 @@ index bcde8c6..be56006 100644
          return 1;
      }
 diff --git a/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json b/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
-index 63f9019..d18d136 100644
+index 63f9019..f6f0fc1 100644
 --- a/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
 +++ b/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
-@@ -4,15 +4,12 @@
+@@ -4,15 +4,13 @@
    "package": "dev.eriksonn.aeronautics.gametest.mixin",
    "compatibilityLevel": "JAVA_25",
    "mixins": [
@@ -330,16 +330,17 @@ index 63f9019..d18d136 100644
 -    "PlungerLauncherItemModelProbe",
 -    "PlungerRopeRenderProbe",
 -    "PlungerWorldProjectionProbe"
++    "NavigationItemProbe",
 +    "DirectEntityRenderProbe",
 +    "SkullRenderProbe"
    ],
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..bf48af1 100644
+index d94a701..48073d3 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,19 @@
+@@ -6,16 +6,24 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -348,14 +349,19 @@ index d94a701..bf48af1 100644
        "dev.eriksonn.aeronautics.gametest.FunctionalGameTests",
 -      "dev.eriksonn.aeronautics.gametest.Issue6GameTests"
 +      "dev.eriksonn.aeronautics.gametest.TetoGameTests",
++      "dev.eriksonn.aeronautics.gametest.SuspensionGameTests",
++      "dev.eriksonn.aeronautics.gametest.TypewriterGameTests",
 +      "dev.eriksonn.aeronautics.gametest.WheelGameTests"
      ],
      "fabric-client-gametest": [
 -      "dev.eriksonn.aeronautics.gametest.ModelTextureClientGameTest",
 -      "dev.eriksonn.aeronautics.gametest.PlungerLauncherClientGameTest",
 -      "dev.eriksonn.aeronautics.gametest.Issue6ClientGameTest",
++      "dev.eriksonn.aeronautics.gametest.ReceiverClientGameTest",
 +      "com.zurrtum.create.gametest.ModifierClientGameTest",
 +      "com.zurrtum.create.gametest.ClipboardClientGameTest",
++      "dev.eriksonn.aeronautics.gametest.PlungerClientGameTest",
++      "dev.eriksonn.aeronautics.gametest.RotorClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.DirectEntityRenderGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientSkullRenderGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientPhysicsCollisionGameTest",
@@ -363,6 +369,117 @@ index d94a701..bf48af1 100644
        "dev.eriksonn.aeronautics.gametest.ClientBeltGameTest"
      ]
    },
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/AeronauticsClient.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/AeronauticsClient.java
+index 1244658..e7f98f1 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/AeronauticsClient.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/AeronauticsClient.java
+@@ -1,5 +1,8 @@
+ package dev.eriksonn.aeronautics;
+
++import com.zurrtum.create.client.flywheel.lib.visualization.SimpleEntityVisualizer;
++import dev.eriksonn.aeronautics.content.blocks.propeller.bearing.contraption.PropellerContraptionVisual;
++import dev.eriksonn.aeronautics.index.AeroEntityTypes;
+ import com.zurrtum.create.client.AllBlockEntityBehaviours;
+ import com.zurrtum.create.client.content.kinetics.base.SingleAxisRotatingVisual;
+ import com.zurrtum.create.client.flywheel.lib.visualization.SimpleBlockEntityVisualizer;
+@@ -82,6 +85,8 @@ public class AeronauticsClient {
+     }
+
+     private static void registerVisuals() {
++        SimpleEntityVisualizer.builder(AeroEntityTypes.PROPELLER_CONTROLLED_CONTRAPTION.get())
++                .factory(PropellerContraptionVisual::new).neverSkipVanillaRender().apply();
+         SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.PROPELLER_BEARING.get()).factory(PropellerBearingVisual::new).apply();
+         SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.GYROSCOPIC_PROPELLER_BEARING.get()).factory(GyroscopicPropellerBearingVisual::new).apply();
+         SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.ENVELOPE_ENCASED_SHAFT.get()).factory(SingleAxisRotatingVisual::shaft).apply();
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java
+index d8669e6..9570512 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java
+@@ -82,16 +82,17 @@ public class PropellerBearingContraptionEntity extends ControlledContraptionEnti
+     }
+
+     public void applyLocalTransforms(final PoseStack poseStack, final float partialTicks) {
+-        //super.applyLocalTransforms(PoseStack, partialTicks);
+-        final float angle = this.getAngle(partialTicks);
+         final Direction.Axis axis = this.getRotationAxis();
++        if (axis == null)
++            return;
++        final float angle = this.getAngle(partialTicks);
+         Vec3 normal = new Vec3(this.direction.getStepX(), this.direction.getStepY(), this.direction.getStepZ());
+         normal = normal.scale(12 / 16.0);
+         TransformStack.of(poseStack)
+                 .nudge(this.getId())
+                 .center()
+                 .translate(normal.scale(-1))
+-                .rotate(this.getInterpolatedQuat(partialTicks))
++                .rotate(this.previousTiltQuat.slerp(this.tiltQuat, partialTicks, new Quaternionf()))
+                 .translate(normal)
+                 .rotateDegrees(angle, axis)
+                 .uncenter();
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerContraptionRenderer.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerContraptionRenderer.java
+new file mode 100644
+index 0000000..4b8cfdb
+--- /dev/null
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerContraptionRenderer.java
+@@ -0,0 +1,19 @@
++package dev.eriksonn.aeronautics.content.blocks.propeller.bearing.contraption;
++
++import com.mojang.blaze3d.vertex.PoseStack;
++import com.zurrtum.create.client.content.contraptions.render.ContraptionEntityRenderer;
++import com.zurrtum.create.client.content.contraptions.render.ContraptionEntityRenderer.AbstractContraptionState;
++import net.minecraft.client.renderer.entity.EntityRendererProvider;
++
++public final class PropellerContraptionRenderer extends ContraptionEntityRenderer<PropellerBearingContraptionEntity, AbstractContraptionState> {
++    public PropellerContraptionRenderer(EntityRendererProvider.Context context) {
++        super(context);
++    }
++
++    @Override
++    public PoseStack.Pose createTransform(PropellerBearingContraptionEntity entity, float partialTick) {
++        PoseStack stack = new PoseStack();
++        entity.applyLocalTransforms(stack, partialTick);
++        return stack.last();
++    }
++}
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerContraptionVisual.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerContraptionVisual.java
+new file mode 100644
+index 0000000..02a2993
+--- /dev/null
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerContraptionVisual.java
+@@ -0,0 +1,16 @@
++package dev.eriksonn.aeronautics.content.blocks.propeller.bearing.contraption;
++
++import com.mojang.blaze3d.vertex.PoseStack;
++import com.zurrtum.create.client.content.contraptions.render.ContraptionVisual;
++import com.zurrtum.create.client.flywheel.api.visualization.VisualizationContext;
++
++public final class PropellerContraptionVisual extends ContraptionVisual<PropellerBearingContraptionEntity> {
++    public PropellerContraptionVisual(VisualizationContext context, PropellerBearingContraptionEntity entity, float partialTick) {
++        super(context, entity, partialTick);
++    }
++
++    @Override
++    public void transform(PoseStack stack, float partialTick) {
++        entity.applyLocalTransforms(stack, partialTick);
++    }
++}
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingBlockEntity.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingBlockEntity.java
+index 033a501..7741707 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingBlockEntity.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingBlockEntity.java
+@@ -208,7 +208,12 @@ public class PropellerBearingBlockEntity extends MechanicalBearingBlockEntity im
+         this.insideMainTick = false;
+
+         if (this.movedContraption != null && !this.movedContraption.isAlive()) {
++            final var reason = this.movedContraption.getRemovalReason();
+             this.movedContraption = null;
++            if (!this.level.isClientSide() && reason != null && reason.shouldDestroy()) {
++                this.behavior.getLayers().clear();
++                super.disassemble();
++            }
+         }
+
+         if (this.movedContraption == null && !this.isVirtual()) {
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java
 index 63ec73d..04b2246 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java
@@ -433,6 +550,48 @@ index 3f8ac1b..f8004e7 100644
          }
      }
 
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroEntityTypes.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroEntityTypes.java
+index 31ab96a..1f1b183 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroEntityTypes.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroEntityTypes.java
+@@ -1,7 +1,6 @@
+ package dev.eriksonn.aeronautics.index;
+
+-import com.zurrtum.create.client.content.contraptions.render.ContraptionEntityRenderer;
+-import com.zurrtum.create.client.content.contraptions.render.ContraptionVisual;
++import dev.eriksonn.aeronautics.content.blocks.propeller.bearing.contraption.PropellerContraptionRenderer;
+ import dev.simulated_team.simulated.registrate.SimulatedRegistrate;
+ import com.tterrag.registrate.util.entry.EntityEntry;
+ import dev.eriksonn.aeronautics.Aeronautics;
+@@ -14,14 +13,14 @@ import static dev.simulated_team.simulated.index.SimEntityTypes.applyLoaderSpeci
+ import static dev.simulated_team.simulated.index.SimEntityTypes.EntityLoaderData;
+
+ public class AeroEntityTypes {
+-	private static final SimulatedRegistrate REGISTRATE = Aeronautics.getRegistrate();
++    private static final SimulatedRegistrate REGISTRATE = Aeronautics.getRegistrate();
+
+-	public static final EntityEntry<PropellerBearingContraptionEntity> PROPELLER_CONTROLLED_CONTRAPTION =
+-			REGISTRATE.entity("propeller_bearing_contraption", PropellerBearingContraptionEntity::new, MobCategory.MISC)
+-					.renderer(() -> ContraptionEntityRenderer::new)
+-					.transform(builder -> applyLoaderSpecificTransform(builder,
+-							new EntityLoaderData(20, 40, 1, 1, 0, true, true, false)))
+-					.register();
++    public static final EntityEntry<PropellerBearingContraptionEntity> PROPELLER_CONTROLLED_CONTRAPTION =
++            REGISTRATE.entity("propeller_bearing_contraption", PropellerBearingContraptionEntity::new, MobCategory.MISC)
++                    .renderer(() -> PropellerContraptionRenderer::new)
++                    .transform(builder -> applyLoaderSpecificTransform(builder,
++                            new EntityLoaderData(20, 40, 1, 1, 0, true, true, false)))
++                    .register();
+
+     public static final EntityEntry<GustEntity> GUST =
+             REGISTRATE.<GustEntity>entity("gust", GustEntity::new, MobCategory.MISC)
+@@ -30,5 +29,5 @@ public class AeroEntityTypes {
+                             new EntityLoaderData(20, 3, 1, 1, 0, true, true, false)))
+                     .register();
+
+-	public static void init() {}
++    public static void init() {}
+ }
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/network/packets/LevititeCatalystCrystallizationPacket.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/network/packets/LevititeCatalystCrystallizationPacket.java
 index 7e5f3c0..5171c89 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/network/packets/LevititeCatalystCrystallizationPacket.java
@@ -608,8 +767,74 @@ index d80390c..a4cc0a3 100644
      compileOnly "maven.modrinth:cc-tweaked:${computercraft_tweaked_version}"
      compileOnly "com.google.code.findbugs:jsr305:3.0.2"
      compileOnly "org.jspecify:jspecify:1.0.0"
+diff --git a/offroad/src/main/java/dev/ryanhcode/offroad/OffroadClient.java b/offroad/src/main/java/dev/ryanhcode/offroad/OffroadClient.java
+index 99c1273..347d605 100644
+--- a/offroad/src/main/java/dev/ryanhcode/offroad/OffroadClient.java
++++ b/offroad/src/main/java/dev/ryanhcode/offroad/OffroadClient.java
+@@ -1,5 +1,8 @@
+ package dev.ryanhcode.offroad;
+
++import com.zurrtum.create.client.flywheel.lib.visualization.SimpleEntityVisualizer;
++import com.zurrtum.create.client.content.contraptions.render.ControlledContraptionVisual;
++import dev.ryanhcode.offroad.index.OffroadEntityTypes;
+ import com.zurrtum.create.client.AllBlockEntityBehaviours;
+ import com.zurrtum.create.client.flywheel.lib.visualization.SimpleBlockEntityVisualizer;
+ import com.zurrtum.create.client.foundation.blockEntity.behaviour.audio.KineticAudioBehaviour;
+@@ -16,29 +19,31 @@ import dev.simulated_team.simulated.compat.create.LegacyScrollValueClientBehavio
+ import dev.simulated_team.simulated.compat.create.SableSubLevelRendererCompat;
+
+ public class OffroadClient {
+-	public static void init() {
+-		AllBlockEntityBehaviours.add(OffroadBlockEntityTypes.WHEEL_MOUNT.get(), LegacyCustomKineticTooltipBehaviour::new,
+-				KineticAudioBehaviour::new, LegacyScrollValueClientBehaviour::new);
+-		AllBlockEntityBehaviours.add(OffroadBlockEntityTypes.BOREHEAD_BEARING.get(), LegacyCustomKineticTooltipBehaviour::new,
+-				KineticAudioBehaviour::new);
+-		SimpleBlockEntityVisualizer.builder(OffroadBlockEntityTypes.BOREHEAD_BEARING.get())
+-				.factory(BoreheadBearingVisual::new).apply();
+-		registerSableImmediateRenderers();
++    public static void init() {
++        AllBlockEntityBehaviours.add(OffroadBlockEntityTypes.WHEEL_MOUNT.get(), LegacyCustomKineticTooltipBehaviour::new,
++                KineticAudioBehaviour::new, LegacyScrollValueClientBehaviour::new);
++        AllBlockEntityBehaviours.add(OffroadBlockEntityTypes.BOREHEAD_BEARING.get(), LegacyCustomKineticTooltipBehaviour::new,
++                KineticAudioBehaviour::new);
++        SimpleEntityVisualizer.builder(OffroadEntityTypes.BOREHEAD_CONTRAPTION_ENTITY.get())
++                .factory(ControlledContraptionVisual::new).neverSkipVanillaRender().apply();
++        SimpleBlockEntityVisualizer.builder(OffroadBlockEntityTypes.BOREHEAD_BEARING.get())
++                .factory(BoreheadBearingVisual::new).apply();
++        registerSableImmediateRenderers();
+
+-		LegacyItemTooltips.register(Offroad.getRegistrate());
++        LegacyItemTooltips.register(Offroad.getRegistrate());
+
+-		PonderIndex.addPlugin(new OffroadPonderPlugin());
+-		OffroadBlocks.ROCK_CUTTING_WHEEL_ACTOR.attachRender = new RockCuttingWheelActorRender();
++        PonderIndex.addPlugin(new OffroadPonderPlugin());
++        OffroadBlocks.ROCK_CUTTING_WHEEL_ACTOR.attachRender = new RockCuttingWheelActorRender();
+
+-		OffroadPartialModels.init();
+-	}
++        OffroadPartialModels.init();
++    }
+
+-	private static void registerSableImmediateRenderers() {
+-		SableSubLevelRendererCompat.registerLegacyRenderers(
+-				Offroad.LOGGER,
+-				OffroadBlockEntityTypes.BOREHEAD_BEARING.get(),
+-				OffroadBlockEntityTypes.ROCKCUTTING_WHEEL_BLOCK_ENTITY.get(),
+-				OffroadBlockEntityTypes.WHEEL_MOUNT.get()
+-		);
+-	}
++    private static void registerSableImmediateRenderers() {
++        SableSubLevelRendererCompat.registerLegacyRenderers(
++                Offroad.LOGGER,
++                OffroadBlockEntityTypes.BOREHEAD_BEARING.get(),
++                OffroadBlockEntityTypes.ROCKCUTTING_WHEEL_BLOCK_ENTITY.get(),
++                OffroadBlockEntityTypes.WHEEL_MOUNT.get()
++        );
++    }
+ }
 diff --git a/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountBlockEntity.java b/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountBlockEntity.java
-index 2841916..2882dc4 100644
+index 2841916..bb89efe 100644
 --- a/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountBlockEntity.java
 +++ b/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountBlockEntity.java
 @@ -134,6 +134,10 @@ public class WheelMountBlockEntity extends KineticBlockEntity implements BlockEn
@@ -623,15 +848,19 @@ index 2841916..2882dc4 100644
      @Override
      public void sable$physicsTick(final ServerSubLevel subLevel, final RigidBodyHandle handle, final double timeStep) {
          final ItemStack item = this.getHeldItem();
-@@ -202,11 +206,9 @@ public class WheelMountBlockEntity extends KineticBlockEntity implements BlockEn
+@@ -200,13 +204,11 @@ public class WheelMountBlockEntity extends KineticBlockEntity implements BlockEn
 
-         // damping
-         {
+         this.queuedForce.set(localForce.x, localForce.y, localForce.z);
+
+-        // damping
+-        {
 -            if (extensionToTerrain.minInteractingBlock() != null) {
 -                this.touchingFriction = fudgeFriction(PhysicsBlockPropertyHelper.getFriction(this.level.getBlockState(extensionToTerrain.minInteractingBlock())));
 -            } else {
 -                this.touchingFriction = 1.0;
 -            }
++        // Keep the extra suspension damping range, but only apply traction within tire reach.
++        if (maxExtension - radius <= MAX_ALLOWED_EXTENSION) {
 +            final BlockPos contact = extensionToTerrain.minInteractingBlock();
 +            final double surfaceFriction = contact == null ? 1.0 : PhysicsBlockPropertyHelper.getFriction(this.level.getBlockState(contact));
 +            this.touchingFriction = dampingFriction(tire, surfaceFriction);
@@ -697,6 +926,49 @@ index 7732c36..eacbce7 100644
          OffroadAdvancements.init();
          OffroadAdvancementTriggers.register();
          Offroad.getRegistrate().register();
+diff --git a/offroad/src/main/java/dev/ryanhcode/offroad/index/OffroadEntityTypes.java b/offroad/src/main/java/dev/ryanhcode/offroad/index/OffroadEntityTypes.java
+index 3c8d2e0..7e88dd2 100644
+--- a/offroad/src/main/java/dev/ryanhcode/offroad/index/OffroadEntityTypes.java
++++ b/offroad/src/main/java/dev/ryanhcode/offroad/index/OffroadEntityTypes.java
+@@ -1,7 +1,6 @@
+ package dev.ryanhcode.offroad.index;
+
+-import com.zurrtum.create.client.content.contraptions.render.ContraptionEntityRenderer;
+-import com.zurrtum.create.client.content.contraptions.render.ContraptionVisual;
++import com.zurrtum.create.client.content.contraptions.render.ControlledContraptionEntityRenderer;
+ import dev.simulated_team.simulated.registrate.SimulatedRegistrate;
+ import com.tterrag.registrate.util.entry.EntityEntry;
+ import dev.ryanhcode.offroad.Offroad;
+@@ -17,7 +16,7 @@ public class OffroadEntityTypes {
+
+     public static final EntityEntry<BoreheadContraptionEntity> BOREHEAD_CONTRAPTION_ENTITY =
+             REGISTRATE.entity("borehead_contraption_entity", BoreheadContraptionEntity::new, MobCategory.MISC)
+-                    .renderer(() -> ContraptionEntityRenderer::new)
++                    .renderer(() -> ControlledContraptionEntityRenderer::new)
+                     .transform(builder -> applyLoaderSpecificTransform(builder,
+                             new EntityLoaderData(20, 40, 1, 1, 0, false, true, false)))
+                     .register();
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java b/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
+index a5ca634..fa84b0a 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
+@@ -345,6 +345,7 @@ public class SimulatedClient {
+     }
+
+     private static void registerBlockEntityBehaviours() {
++        AllBlockEntityBehaviours.add(SimBlockEntityTypes.DIRECTIONAL_LINKED_RECEIVER.get(), LinkBehaviour::new);
+         AllBlockEntityBehaviours.add(SimBlockEntityTypes.MODULATING_LINKED_RECEIVER.get(), LinkBehaviour::new);
+         AllBlockEntityBehaviours.add(SimBlockEntityTypes.SIMPLE_BE.get(), LegacyKineticTooltipBehaviour::new, KineticAudioBehaviour::new);
+         AllBlockEntityBehaviours.add(SimBlockEntityTypes.TORSION_SPRING.get(), LegacyKineticTooltipBehaviour::new, KineticAudioBehaviour::new, LegacyScrollValueClientBehaviour::new);
+@@ -376,7 +377,7 @@ public class SimulatedClient {
+         SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.SWIVEL_BEARING.get()).factory(SwivelBearingVisual::new).apply();
+         SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.STEERING_WHEEL.get()).factory(SteeringWheelVisual::new).apply();
+         SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.THROTTLE_LEVER.get()).factory(ThrottleLeverVisual::new).apply();
+-        SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.NAVIGATION_TABLE.get()).factory(NavTableVisual::new).apply();
++        SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.NAVIGATION_TABLE.get()).factory(NavTableVisual::new).neverSkipVanillaRender().apply();
+         SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.MODULATING_LINKED_RECEIVER.get()).factory(ModulatingLinkVisual::new).apply();
+         SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.REDSTONE_INDUCTOR.get()).factory(RedstoneInductorVisual::new).apply();
+         SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.DIRECTIONAL_GEARSHIFT.get()).factory(SplitShaftVisual::new).apply();
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java
 index 58ae01e..2b7f643 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java
@@ -759,6 +1031,232 @@ index 47cf4e7..93d622c 100644
              this.level.destroyBlock(this.partnerPosition, true);
          }
      }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableBlockEntity.java
+index e38ec4e..7a6eff8 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableBlockEntity.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableBlockEntity.java
+@@ -17,6 +17,7 @@ import net.minecraft.core.HolderLookup;
+ import net.minecraft.core.Vec3i;
+ import net.minecraft.nbt.CompoundTag;
+ import net.minecraft.nbt.ListTag;
++import net.minecraft.nbt.NbtOps;
+ import net.minecraft.nbt.Tag;
+ import net.minecraft.world.Clearable;
+ import net.minecraft.world.entity.item.ItemEntity;
+@@ -250,7 +251,7 @@ public class NavTableBlockEntity extends SmartBlockEntity implements Clearable {
+
+     @Override
+     protected void write(final CompoundTag tag, final HolderLookup.Provider registries, final boolean clientPacket) {
+-        tag.put("CurrentStack", new CompoundTag());
++        tag.store("CurrentStack", ItemStack.OPTIONAL_CODEC, registries.createSerializationContext(NbtOps.INSTANCE), this.getHeldItem());
+
+         if (this.currentTarget != null) {
+             this.writeCurrentTarget(tag);
+@@ -263,7 +264,8 @@ public class NavTableBlockEntity extends SmartBlockEntity implements Clearable {
+
+     @Override
+     protected void read(final CompoundTag tag, final HolderLookup.Provider registries, final boolean clientPacket) {
+-        final ItemStack stack = ItemStack.EMPTY;
++        final ItemStack stack = tag.read("CurrentStack", ItemStack.OPTIONAL_CODEC, registries.createSerializationContext(NbtOps.INSTANCE))
++                .orElse(ItemStack.EMPTY);
+         this.inventory.slot.setStack(stack);
+
+         if (tag.contains("CurrentTarget")) {
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java
+index eb8120b..5b67cea 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java
+@@ -14,10 +14,10 @@ import com.zurrtum.create.client.catnip.render.CachedBuffers;
+ import com.zurrtum.create.client.catnip.render.SuperByteBuffer;
+ import net.minecraft.client.Minecraft;
+ import net.minecraft.client.renderer.SubmitNodeCollector;
+-import net.minecraft.client.renderer.rendertype.RenderType;
+-import net.minecraft.client.renderer.rendertype.RenderTypes;
++import net.minecraft.client.renderer.item.ItemStackRenderState;
+ import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
+ import net.minecraft.core.Direction;
++import net.minecraft.world.item.BlockItem;
+ import net.minecraft.world.item.ItemDisplayContext;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraft.world.level.block.state.BlockState;
+@@ -76,11 +76,12 @@ public class NavTableRenderer extends SmartBlockEntityRenderer<NavTableBlockEnti
+             ms.popPose();
+         }
+
+-        //keep item rendering outside of visual instances to allow for more flexability of custom renderers
+-        // Render Nav table's item
+-        ms.pushPose();
++        if (heldItem.isEmpty()) {
++            ms.popPose();
++            return;
++        }
+         ms.translate(0, 0.3, 0);
+-        final boolean blockItem = false;
++        final boolean blockItem = heldItem.getItem() instanceof BlockItem;
+         TransformStack.of(ms)
+                 .translate(0, blockItem ? 0.25f : 0.15f, 0)
+                 .rotate((float) Math.toRadians(90f), Direction.WEST)
+@@ -91,8 +92,11 @@ public class NavTableRenderer extends SmartBlockEntityRenderer<NavTableBlockEnti
+         } else {
+             if (heldItem.is(SimTags.Items.ROTATE_WITH_NAV_ARROW))
+                 ms.rotate(Axis.ZP, arrowAngle);
++            final var client = Minecraft.getInstance();
++            final var item = new ItemStackRenderState();
++            client.getItemModelResolver().updateForTopItem(item, heldItem, ItemDisplayContext.FIXED, client.level, null, 0);
++            item.submit(ms, buffer, light, overlay, 0);
+         }
+-        ms.popPose();
+
+         ms.popPose();
+     }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java
+index 37c1895..1fb6e67 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java
+@@ -306,6 +306,9 @@ public class LinkedTypewriterBlockEntity extends SmartBlockEntity implements Men
+         if (simulate) {
+             return true;
+         }
++        this.pressedKeys.clear();
++        this.entryMap.deactivateAll();
++        this.entryMap.updateNetworks(this.level);
+         this.entryMap = LinkedTypewriterEntries.readKeys(registries, tag.getListOrEmpty("Keys"), this.getBlockPos());
+         return true;
+     }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterEntries.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterEntries.java
+index 6ce86b2..57a2660 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterEntries.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterEntries.java
+@@ -33,14 +33,10 @@ public class LinkedTypewriterEntries {
+
+     private final Int2ObjectLinkedOpenHashMap<KeyboardEntry> keyMap;
+
+-    private final Set<KeyboardEntry> newlyActivatedKeyboardEntries;
+-    private final Set<KeyboardEntry> newlyDeactivatedKeyboardEntries;
++    private final Set<KeyboardEntry> pendingUpdates = new HashSet<>();
+
+     public LinkedTypewriterEntries() {
+         this.keyMap = new Int2ObjectLinkedOpenHashMap<>();
+-
+-        this.newlyActivatedKeyboardEntries = new HashSet<>();
+-        this.newlyDeactivatedKeyboardEntries = new HashSet<>();
+     }
+
+     public static LinkedTypewriterEntries readKeys(final HolderLookup.Provider registryAccess, final ListTag tags, final BlockPos pos) {
+@@ -65,43 +61,40 @@ public class LinkedTypewriterEntries {
+      * Handles all redstoneLinkFrequency handling when adding and removing and updating to the server handler
+      */
+     public void updateNetworks(final Level level) {
+-        if (!level.isClientSide()) { //Iterate through activated keys first then deactivated keys to make sure if a key is activated and deactivated in the same tick it always deactivates
+-            for (final KeyboardEntry keyboardEntry : this.newlyActivatedKeyboardEntries) {
+-                Create.REDSTONE_LINK_NETWORK_HANDLER.addToNetwork(level, keyboardEntry);
+-            }
+-            this.newlyActivatedKeyboardEntries.clear();
+-
+-            for (final KeyboardEntry keyboardEntry : this.newlyDeactivatedKeyboardEntries) {
+-                Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(level, keyboardEntry);
++        if (level.isClientSide()) {
++            return;
++        }
++        // A release and re-press can arrive between ticks. Publish only the final state.
++        for (final KeyboardEntry entry : this.pendingUpdates) {
++            if (entry.isAlive()) {
++                Create.REDSTONE_LINK_NETWORK_HANDLER.addToNetwork(level, entry);
++            } else {
++                Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(level, entry);
+             }
+-            this.newlyDeactivatedKeyboardEntries.clear();
+         }
++        this.pendingUpdates.clear();
+     }
+
+     public void activateKey(final int index, final LinkedTypewriterBlockEntity lbe) {
+         final KeyboardEntry frequency = this.getEntry(index);
+         if (frequency != null) {
+             frequency.activate();
+-            this.newlyActivatedKeyboardEntries.add(frequency);
++            this.pendingUpdates.add(frequency);
+         }
+     }
+
+     public void deactivateKey(final int index) {
+         final KeyboardEntry frequency = this.getEntry(index);
+-        if (frequency != null) {
++        if (frequency != null && frequency.isAlive()) {
+             frequency.deactivate();
+-            this.newlyDeactivatedKeyboardEntries.add(frequency);
++            this.pendingUpdates.add(frequency);
+         }
+     }
+
+     public void deactivateAll() {
+-        this.keyMap.forEach((index, key) -> {
+-            if (key.isAlive()) {
+-                this.newlyDeactivatedKeyboardEntries.add(key);
+-            }
+-
+-            key.deactivate();
+-        });
++        for (final int index : this.keyMap.keySet()) {
++            this.deactivateKey(index);
++        }
+     }
+
+     /**
+@@ -111,16 +104,12 @@ public class LinkedTypewriterEntries {
+      * @param keyboardEntry Nullable. The key to set to the given key Index. If null, removes the given index.
+      */
+     public void setKey(final int index, @Nullable final LinkedTypewriterEntries.KeyboardEntry keyboardEntry) {
++        this.deactivateKey(index);
+         if (keyboardEntry == null) {
+             this.keyMap.remove(index);
+-            return;
++        } else {
++            this.keyMap.put(index, keyboardEntry);
+         }
+-
+-        if (this.keyMap.containsKey(index)) {
+-            this.keyMap.get(index).deactivate();
+-        }
+-
+-        this.keyMap.put(index, keyboardEntry);
+     }
+
+     public KeyboardEntry getEntry(final int key) {
+@@ -130,12 +119,10 @@ public class LinkedTypewriterEntries {
+     public void clearAll() {
+         this.deactivateAll();
+         this.keyMap.clear();
+-        this.newlyDeactivatedKeyboardEntries.clear();
+-        this.newlyActivatedKeyboardEntries.clear();
+     }
+
+     public void addAll(final Map<Integer, KeyboardEntry> newMap) {
+-        this.keyMap.putAll(newMap);
++        newMap.forEach(this::setKey);
+     }
+
+     public ListTag saveKeys(final HolderLookup.Provider registryAccess) {
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterInteractionHandler.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterInteractionHandler.java
+index d488fdc..20dd837 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterInteractionHandler.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterInteractionHandler.java
+@@ -242,11 +242,14 @@ public class LinkedTypewriterInteractionHandler {
+             final int control = ((KeyMappingsAccessor) mapping).getKey().getValue();
+             final ItemStack first = linkedControllerItems.get(2 * controlIndex);
+             final ItemStack second = linkedControllerItems.get(2 * controlIndex + 1);
++            controlIndex++;
++            if (first.isEmpty() && second.isEmpty()) {
++                continue;
++            }
+             newKeyBindings.put(control, new LinkedTypewriterEntries.KeyboardEntry(RedstoneLinkNetworkHandler.Frequency.of(first),
+                     RedstoneLinkNetworkHandler.Frequency.of(second),
+                     control,
+                     blockPos));
+-            controlIndex++;
+         }
+
+         VeilPacketManager.server().sendPacket(new TypewriterKeySavePacket(newKeyBindings, blockPos, false));
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
 index 5f83112..9c68078 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
@@ -949,6 +1447,217 @@ index 7b5b331..b2798be 100644
      @Override
      public ItemRequirement getRequiredItems() {
          return new ItemRequirement(ItemRequirement.ItemUseType.DAMAGE, SimItems.HONEY_GLUE.get());
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/entities/launched_plunger/LaunchedPlungerEntityRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/entities/launched_plunger/LaunchedPlungerEntityRenderer.java
+index c9c8477..b7e9ec8 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/entities/launched_plunger/LaunchedPlungerEntityRenderer.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/entities/launched_plunger/LaunchedPlungerEntityRenderer.java
+@@ -48,13 +48,9 @@ import java.util.List;
+
+ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlungerEntity> {
+
+-    private static final Quaternionf POSITIVE_Y = new Quaternionf().setAngleAxis(Math.PI / 2, 1, 0, 0);
+-    private static final Quaternionf NEGATIVE_Y = new Quaternionf().setAngleAxis(-Math.PI / 2, 1, 0, 0);
+     private static final Matrix4f FRUSTUM = new Matrix4f();
+     private static final Matrix4f PROJECTION = new Matrix4f();
+
+-    private static final Quaternionf ORIENTATION = new Quaternionf();
+-    private static final Quaternionf NEXT_ORIENTATION = new Quaternionf();
+     private static final Vector3f POS = new Vector3f();
+     private static final Vector3f NORMAL = new Vector3f();
+     private static final Vector3f NEXT_NORMAL = new Vector3f();
+@@ -78,8 +74,8 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+     }
+
+     @Override
+-    public void render(final LaunchedPlungerEntity entity, final float f, final float pt, final PoseStack poseStack, final SubmitNodeCollector multiBufferSource, final int light) {
+-        super.render(entity, f, pt, poseStack, multiBufferSource, light);
++    public void render(final LaunchedPlungerEntity entity, final float yaw, final float pt, final PoseStack poseStack, final SubmitNodeCollector multiBufferSource, final int light) {
++        super.render(entity, yaw, pt, poseStack, multiBufferSource, light);
+
+         // render to sublevel and invert rotate rope to be accurate
+         final LaunchedPlungerEntity other = entity.getOther();
+@@ -95,8 +91,9 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+                 perpendicularNormal = Vec3.atLowerCornerOf(Direction.NORTH.getUnitVec3i());
+             }
+         } else {
+-            selfNormal = entity.calculateViewVector(-Mth.lerp(pt, entity.xRotO, entity.getXRot()),-Mth.lerp(pt, entity.yRotO, entity.getYRot())).reverse();
+-            perpendicularNormal = entity.calculateViewVector(-Mth.lerp(pt, entity.xRotO, entity.getXRot()),-Mth.lerp(pt, entity.yRotO, entity.getYRot())-90).reverse();
++            final float pitch = Mth.lerp(pt, entity.xRotO, entity.getXRot());
++            selfNormal = entity.calculateViewVector(-pitch, -yaw).reverse();
++            perpendicularNormal = entity.calculateViewVector(-pitch, -yaw - 90).reverse();
+         }
+
+         poseStack.pushPose();
+@@ -133,7 +130,8 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+                 final Direction otherDir = other.getData(LaunchedPlungerEntity.PLUNGED_DIRECTION);
+                 otherNormal = Vec3.atLowerCornerOf(otherDir.getUnitVec3i());
+             } else {
+-                otherNormal = other.calculateViewVector(-Mth.lerp(pt, other.xRotO, other.getXRot()),-Mth.lerp(pt, other.yRotO, other.getYRot())).reverse();
++                otherNormal = other.calculateViewVector(-Mth.lerp(pt, other.xRotO, other.getXRot()),
++                        -Mth.rotLerp(pt, other.yRotO, other.getYRot())).reverse();
+             }
+
+             Vec3 targetOldPos = new Vec3(other.xo, other.yo, other.zo);
+@@ -147,7 +145,7 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+                 targetNewPos = ((ClientSubLevel) targetSublevel).renderPose(pt).transformPosition(targetNewPos);
+                 otherNormal = ((ClientSubLevel) targetSublevel).renderPose(pt).transformNormal(otherNormal);
+             }
+-            final SubLevel targetOldSublevel = Sable.HELPER.getContainingClient(other.getPosition(pt));
++            final SubLevel targetOldSublevel = Sable.HELPER.getContainingClient(targetOldPos);
+             if (targetOldSublevel != null) {
+                 targetOldPos = ((ClientSubLevel) targetOldSublevel).renderPose(pt).transformPosition(targetOldPos);
+             }
+@@ -210,7 +208,7 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+         if (entity.isPlunged()) {
+             stack.rotate(dir.getRotation());
+         } else {
+-            poseStack.rotateDegrees(Axis.YP, Mth.lerp(pt, entity.yRotO, entity.getYRot() - 90.0F));
++            poseStack.rotateDegrees(Axis.YP, yaw - 90.0F);
+             poseStack.rotateDegrees(Axis.ZP, Mth.lerp(pt, entity.xRotO, entity.getXRot()));
+             stack.rotateZDegrees(90f);
+         }
+@@ -275,7 +273,6 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+     }
+
+     public static void renderRope(final List<Vec3> positions, final SubmitNodeCollector multiBufferSource, final BlockAndTintGetter level, final PoseStack poseStack) {
+-        final Vec3 first = positions.getFirst();
+         final Vector3d origin = new Vector3d();
+         final Vec3 cameraPosition = Minecraft.getInstance().gameRenderer.mainCamera().position();
+
+@@ -289,6 +286,13 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+
+         final List<Vec3> splinePoints = CatmulRomSpline.generateSpline(CABLE_POINTS, 4);
+
++        if (splinePoints.size() < 2) return;
++
++        final Quaternionf orientation = new Quaternionf();
++        final Quaternionf nextOrientation = new Quaternionf();
++        final Vec3 start = splinePoints.getFirst();
++        calculateOrientation(orientation, start.x, start.y, start.z, splinePoints.get(1));
++
+         final int color = 0xFFFFFFFF;
+         final float constantRadius = (2f / 16.0f) / 2.0f;
+         final float u = 2f / 16F;
+@@ -311,9 +315,9 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+             final double nextZ = nextPoint.z;
+
+             if (i < splinePoints.size() - 2) {
+-                calculateOrientation(NEXT_ORIENTATION, nextX, nextY, nextZ, splinePoints.get(i + 2));
++                calculateOrientation(nextOrientation, nextX, nextY, nextZ, splinePoints.get(i + 2));
+             } else {
+-                NEXT_ORIENTATION.set(ORIENTATION);
++                nextOrientation.set(orientation);
+             }
+
+             final int lightStart = LightCoordsUtil.getLightCoords(level, LIGHT_POS.set(x + cameraPosition.x, y + cameraPosition.y, z + cameraPosition.z));
+@@ -323,70 +327,70 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+             nextV = v + (float) (length * (17 / 16f));
+
+             // Down
+-            ORIENTATION.transform(NORMAL.set(0, -1, 0));
+-            NEXT_ORIENTATION.transform(NEXT_NORMAL.set(0, -1, 0));
++            orientation.transform(NORMAL.set(0, -1, 0));
++            nextOrientation.transform(NEXT_NORMAL.set(0, -1, 0));
+
+-            NEXT_ORIENTATION.transform(POS.set(-nextCableRadius, -nextCableRadius, 0));
++            nextOrientation.transform(POS.set(-nextCableRadius, -nextCableRadius, 0));
+             builder.addVertex((float) (nextX - origin.x() + POS.x), (float) (nextY - origin.y() + POS.y), (float) (nextZ - origin.z() + POS.z)).setColor(color).setUv(0, nextV).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightEnd).setNormal(NEXT_NORMAL.x, NEXT_NORMAL.y, NEXT_NORMAL.z);
+
+-            ORIENTATION.transform(POS.set(-cableRadius, -cableRadius, 0));
++            orientation.transform(POS.set(-cableRadius, -cableRadius, 0));
+             builder.addVertex((float) (x - origin.x() + POS.x), (float) (y - origin.y() + POS.y), (float) (z - origin.z() + POS.z)).setColor(color).setUv(0, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightStart).setNormal(NORMAL.x, NORMAL.y, NORMAL.z);
+
+-            ORIENTATION.transform(POS.set(cableRadius, -cableRadius, 0));
++            orientation.transform(POS.set(cableRadius, -cableRadius, 0));
+             builder.addVertex((float) (x - origin.x() + POS.x), (float) (y - origin.y() + POS.y), (float) (z - origin.z() + POS.z)).setColor(color).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightStart).setNormal(NORMAL.x, NORMAL.y, NORMAL.z);
+
+-            NEXT_ORIENTATION.transform(POS.set(nextCableRadius, -nextCableRadius, 0));
++            nextOrientation.transform(POS.set(nextCableRadius, -nextCableRadius, 0));
+             builder.addVertex((float) (nextX - origin.x() + POS.x), (float) (nextY - origin.y() + POS.y), (float) (nextZ - origin.z() + POS.z)).setColor(color).setUv(u, nextV).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightEnd).setNormal(NEXT_NORMAL.x, NEXT_NORMAL.y, NEXT_NORMAL.z);
+
+             // Up
+-            ORIENTATION.transform(NORMAL.set(0, 1, 0));
+-            NEXT_ORIENTATION.transform(NEXT_NORMAL.set(0, 1, 0));
++            orientation.transform(NORMAL.set(0, 1, 0));
++            nextOrientation.transform(NEXT_NORMAL.set(0, 1, 0));
+
+-            ORIENTATION.transform(POS.set(-cableRadius, cableRadius, 0));
++            orientation.transform(POS.set(-cableRadius, cableRadius, 0));
+             builder.addVertex((float) (x - origin.x() + POS.x), (float) (y - origin.y() + POS.y), (float) (z - origin.z() + POS.z)).setColor(color).setUv(0, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightStart).setNormal(NORMAL.x, NORMAL.y, NORMAL.z);
+
+-            NEXT_ORIENTATION.transform(POS.set(-nextCableRadius, nextCableRadius, 0));
++            nextOrientation.transform(POS.set(-nextCableRadius, nextCableRadius, 0));
+             builder.addVertex((float) (nextX - origin.x() + POS.x), (float) (nextY - origin.y() + POS.y), (float) (nextZ - origin.z() + POS.z)).setColor(color).setUv(0, nextV).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightEnd).setNormal(NEXT_NORMAL.x, NEXT_NORMAL.y, NEXT_NORMAL.z);
+
+-            NEXT_ORIENTATION.transform(POS.set(nextCableRadius, nextCableRadius, 0));
++            nextOrientation.transform(POS.set(nextCableRadius, nextCableRadius, 0));
+             builder.addVertex((float) (nextX - origin.x() + POS.x), (float) (nextY - origin.y() + POS.y), (float) (nextZ - origin.z() + POS.z)).setColor(color).setUv(u, nextV).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightEnd).setNormal(NEXT_NORMAL.x, NEXT_NORMAL.y, NEXT_NORMAL.z);
+
+-            ORIENTATION.transform(POS.set(cableRadius, cableRadius, 0));
++            orientation.transform(POS.set(cableRadius, cableRadius, 0));
+             builder.addVertex((float) (x - origin.x() + POS.x), (float) (y - origin.y() + POS.y), (float) (z - origin.z() + POS.z)).setColor(color).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightStart).setNormal(NORMAL.x, NORMAL.y, NORMAL.z);
+
+             // West
+-            ORIENTATION.transform(NORMAL.set(-1, 0, 0));
+-            NEXT_ORIENTATION.transform(NEXT_NORMAL.set(-1, 0, 0));
++            orientation.transform(NORMAL.set(-1, 0, 0));
++            nextOrientation.transform(NEXT_NORMAL.set(-1, 0, 0));
+
+-            NEXT_ORIENTATION.transform(POS.set(-nextCableRadius, -nextCableRadius, 0));
++            nextOrientation.transform(POS.set(-nextCableRadius, -nextCableRadius, 0));
+             builder.addVertex((float) (nextX - origin.x() + POS.x), (float) (nextY - origin.y() + POS.y), (float) (nextZ - origin.z() + POS.z)).setColor(color).setUv(u, nextV).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightEnd).setNormal(NEXT_NORMAL.x, NEXT_NORMAL.y, NEXT_NORMAL.z);
+
+-            NEXT_ORIENTATION.transform(POS.set(-nextCableRadius, nextCableRadius, 0));
++            nextOrientation.transform(POS.set(-nextCableRadius, nextCableRadius, 0));
+             builder.addVertex((float) (nextX - origin.x() + POS.x), (float) (nextY - origin.y() + POS.y), (float) (nextZ - origin.z() + POS.z)).setColor(color).setUv(0, nextV).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightEnd).setNormal(NEXT_NORMAL.x, NEXT_NORMAL.y, NEXT_NORMAL.z);
+
+-            ORIENTATION.transform(POS.set(-cableRadius, cableRadius, 0));
++            orientation.transform(POS.set(-cableRadius, cableRadius, 0));
+             builder.addVertex((float) (x - origin.x() + POS.x), (float) (y - origin.y() + POS.y), (float) (z - origin.z() + POS.z)).setColor(color).setUv(0, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightStart).setNormal(NORMAL.x, NORMAL.y, NORMAL.z);
+
+-            ORIENTATION.transform(POS.set(-cableRadius, -cableRadius, 0));
++            orientation.transform(POS.set(-cableRadius, -cableRadius, 0));
+             builder.addVertex((float) (x - origin.x() + POS.x), (float) (y - origin.y() + POS.y), (float) (z - origin.z() + POS.z)).setColor(color).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightStart).setNormal(NORMAL.x, NORMAL.y, NORMAL.z);
+
+             // East
+-            ORIENTATION.transform(NORMAL.set(1, 0, 0));
+-            NEXT_ORIENTATION.transform(NEXT_NORMAL.set(1, 0, 0));
++            orientation.transform(NORMAL.set(1, 0, 0));
++            nextOrientation.transform(NEXT_NORMAL.set(1, 0, 0));
+
+-            ORIENTATION.transform(POS.set(cableRadius, -cableRadius, 0));
++            orientation.transform(POS.set(cableRadius, -cableRadius, 0));
+             builder.addVertex((float) (x - origin.x() + POS.x), (float) (y - origin.y() + POS.y), (float) (z - origin.z() + POS.z)).setColor(color).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightStart).setNormal(NORMAL.x, NORMAL.y, NORMAL.z);
+
+-            ORIENTATION.transform(POS.set(cableRadius, cableRadius, 0));
++            orientation.transform(POS.set(cableRadius, cableRadius, 0));
+             builder.addVertex((float) (x - origin.x() + POS.x), (float) (y - origin.y() + POS.y), (float) (z - origin.z() + POS.z)).setColor(color).setUv(0, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightStart).setNormal(NORMAL.x, NORMAL.y, NORMAL.z);
+
+-            NEXT_ORIENTATION.transform(POS.set(nextCableRadius, nextCableRadius, 0));
++            nextOrientation.transform(POS.set(nextCableRadius, nextCableRadius, 0));
+             builder.addVertex((float) (nextX - origin.x() + POS.x), (float) (nextY - origin.y() + POS.y), (float) (nextZ - origin.z() + POS.z)).setColor(color).setUv(0, nextV).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightEnd).setNormal(NEXT_NORMAL.x, NEXT_NORMAL.y, NEXT_NORMAL.z);
+
+-            NEXT_ORIENTATION.transform(POS.set(nextCableRadius, -nextCableRadius, 0));
++            nextOrientation.transform(POS.set(nextCableRadius, -nextCableRadius, 0));
+             builder.addVertex((float) (nextX - origin.x() + POS.x), (float) (nextY - origin.y() + POS.y), (float) (nextZ - origin.z() + POS.z)).setColor(color).setUv(u, nextV).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightEnd).setNormal(NEXT_NORMAL.x, NEXT_NORMAL.y, NEXT_NORMAL.z);
+
+-            ORIENTATION.set(NEXT_ORIENTATION);
++            orientation.set(nextOrientation);
+             v = nextV;
+         }
+         });
+@@ -396,8 +400,9 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+         final double dx = nextPoint.x - x;
+         final double dy = nextPoint.y - y;
+         final double dz = nextPoint.z - z;
+-        final float factor = 0;//(float) Mth.smoothstep(1.0-Mth.clamp(8*Math.sqrt(dx * dx + dz * dz), 0.0, 1.0));
+-        store.identity().rotateAxis((float) Math.atan2(dx, dz), 0, 1, 0).rotateAxis((float) (Math.acos(dy / Math.sqrt(dx * dx + dy * dy + dz * dz)) - Math.PI / 2.0), 1, 0, 0).slerp(dy < 0 ? POSITIVE_Y : NEGATIVE_Y, factor);
++        // A collapsed span has no direction. atan2 keeps its rotation finite even at (0, 0).
++        store.identity().rotateY((float) Math.atan2(dx, dz))
++                .rotateX((float) Math.atan2(-dy, Math.hypot(dx, dz)));
+     }
+
+     @Override
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java b/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java
 index ee9b0c8..6d760cf 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java
@@ -1293,28 +2002,78 @@ index a701339..8a08ff3 100644
 
          if (be instanceof final LinkedTypewriterBlockEntity typeWriter) {
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/linked_typewriter/TypewriterKeySavePacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/linked_typewriter/TypewriterKeySavePacket.java
-index 04d9f71..6cbde75 100644
+index 04d9f71..1137e44 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/linked_typewriter/TypewriterKeySavePacket.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/linked_typewriter/TypewriterKeySavePacket.java
-@@ -12,7 +12,6 @@ import net.minecraft.network.codec.ByteBufCodecs;
+@@ -5,50 +5,52 @@ import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.Li
+ import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterEntries;
+ import dev.simulated_team.simulated.data.advancements.SimAdvancements;
+ import foundry.veil.api.network.handler.ServerPacketContext;
+-import io.netty.buffer.ByteBuf;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.network.RegistryFriendlyByteBuf;
+ import net.minecraft.network.codec.ByteBufCodecs;
  import net.minecraft.network.codec.StreamCodec;
  import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  import net.minecraft.world.level.Level;
 -import net.minecraft.world.level.block.entity.BlockEntity;
 
  import java.util.HashMap;
++import java.util.LinkedHashMap;
  import java.util.Map;
-@@ -36,8 +35,8 @@ public record TypewriterKeySavePacket(Map<Integer, LinkedTypewriterEntries.Keybo
+
+ public record TypewriterKeySavePacket(Map<Integer, LinkedTypewriterEntries.KeyboardEntry> changedKeys, BlockPos pos,
+-                                      boolean clearAll) implements CustomPacketPayload {
++                                      boolean replaceAll) implements CustomPacketPayload {
+
+     public static final Type<TypewriterKeySavePacket> TYPE = new Type<>(Simulated.path("linked_typewriter_save"));
+
+     public static final StreamCodec<RegistryFriendlyByteBuf, TypewriterKeySavePacket> CODEC = StreamCodec.composite(
+             ByteBufCodecs.map(HashMap::new, ByteBufCodecs.INT, LinkedTypewriterEntries.KeyboardEntry.STREAM_CODEC), TypewriterKeySavePacket::changedKeys,
+             BlockPos.STREAM_CODEC, TypewriterKeySavePacket::pos,
+-            ByteBufCodecs.BOOL, TypewriterKeySavePacket::clearAll,
++            ByteBufCodecs.BOOL, TypewriterKeySavePacket::replaceAll,
+             TypewriterKeySavePacket::new);
+
+     public TypewriterKeySavePacket(final LinkedTypewriterEntries keys, final BlockPos pos, final boolean clearAll) {
+-        this(keys.getKeyMap(), pos, clearAll);
++        // The editor sends a full snapshot; controller bindings are a partial update.
++        this(clearAll ? Map.of() : new LinkedHashMap<>(keys.getKeyMap()), pos, true);
+     }
+
+
      public void handle(final ServerPacketContext context) {
          final Level level = context.level();
 
 -        final BlockEntity be = level.getBlockEntity(this.pos);
 -        if (be instanceof final LinkedTypewriterBlockEntity lbe) {
+-            // make sure all entries have a valid pos
+-            for (final LinkedTypewriterEntries.KeyboardEntry entry : this.changedKeys.values()) {
+-                entry.setLocation(this.pos);
+-            }
+-
+-            lbe.getTypewriterEntries().clearAll();
+-            if (!this.clearAll) {
+-                lbe.getTypewriterEntries().addAll(this.changedKeys);
 +        if (level.isLoaded(this.pos) && context.player().isWithinBlockInteractionRange(this.pos, 4)
 +                && level.getBlockEntity(this.pos) instanceof final LinkedTypewriterBlockEntity lbe) {
-             // make sure all entries have a valid pos
-             for (final LinkedTypewriterEntries.KeyboardEntry entry : this.changedKeys.values()) {
-                 entry.setLocation(this.pos);
++            final LinkedTypewriterEntries entries = lbe.getTypewriterEntries();
++            if (this.replaceAll) {
++                entries.clearAll();
+             }
++            this.changedKeys.forEach((key, entry) -> {
++                if (!this.replaceAll && entry.getFirstAsItemStack().isEmpty() && entry.getSecondAsItemStack().isEmpty()) {
++                    return;
++                }
++                entry.setLocation(this.pos);
++                entries.setKey(key, entry);
++            });
+
+-            if (lbe.getTypewriterEntries().getSize() >= 26) {
++            if (entries.getSize() >= 26) {
+                 SimAdvancements.I_PAID_FOR_THE_WHOLE_TYPEWRITER.awardTo(context.player());
+             }
+
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/name_plate/NameplateChangeNamePacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/name_plate/NameplateChangeNamePacket.java
 index bfc548f..225684d 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/name_plate/NameplateChangeNamePacket.java

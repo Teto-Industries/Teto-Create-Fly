@@ -12,15 +12,18 @@ import com.zurrtum.create.content.kinetics.belt.BeltPart;
 import com.zurrtum.create.content.kinetics.belt.BeltSlope;
 import com.zurrtum.create.content.kinetics.belt.transport.TransportedItemStack;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import dev.eriksonn.aeronautics.content.blocks.propeller.bearing.propeller_bearing.PropellerBearingBlockEntity;
 import dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBlock;
 import dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBlockEntity;
 import dev.eriksonn.aeronautics.index.AeroBlocks;
 import dev.ryanhcode.offroad.index.OffroadBlocks;
 import dev.ryanhcode.sable.api.physics.mass.MassTracker;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.physics.config.block_properties.PhysicsBlockPropertyHelper;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import dev.simulated_team.simulated.content.blocks.altitude_sensor.AltitudeSensorBlockEntity;
+import dev.simulated_team.simulated.content.blocks.nav_table.NavTableBlockEntity;
 import dev.simulated_team.simulated.content.blocks.steering_wheel.SteeringWheelBlockEntity;
 import dev.simulated_team.simulated.content.blocks.throttle_lever.ThrottleLeverBlockEntity;
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlock;
@@ -58,6 +61,71 @@ import net.minecraft.world.phys.Vec3;
 public final class TetoGameTests {
     private static final BlockState SHAFT = AllBlocks.SHAFT.defaultBlockState()
             .setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+
+    @GameTest
+    public void cardboardStaysLight(final GameTestHelper helper) {
+        final var level = helper.getLevel();
+        final var pos = helper.absolutePos(new BlockPos(2, 1, 2));
+        for (var block : java.util.List.of(AllBlocks.CARDBOARD_BLOCK, AllBlocks.BOUND_CARDBOARD_BLOCK)) {
+            level.setBlockAndUpdate(pos, block.defaultBlockState());
+            double mass = PhysicsBlockPropertyHelper.getMass(level, pos, level.getBlockState(pos));
+            if (mass != 0.5) throw helper.assertionException(block + " mass=" + mass);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void navigationTableKeepsCompass(final GameTestHelper helper) throws AssemblyException {
+        final var level = helper.getLevel();
+        final var pos = helper.absolutePos(new BlockPos(2, 2, 2));
+        level.setBlockAndUpdate(pos, SimBlocks.NAVIGATION_TABLE.get().defaultBlockState());
+        final var table = (NavTableBlockEntity) level.getBlockEntity(pos);
+        final var compass = new ItemStack(Items.COMPASS);
+        compass.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, Component.literal("Port"));
+        table.setHeldItem(compass.copy());
+        checkCompass(helper, pos, compass);
+        final var assembly = SimAssemblyHelper.assembleFromSingleBlock(level, pos, pos, true, true);
+        if (assembly == null || !(assembly.subLevel() instanceof ServerSubLevel body)) {
+            throw helper.assertionException("Failed to assemble navigation table");
+        }
+        final var plot = pos.offset(assembly.offset());
+        try {
+            checkCompass(helper, plot, compass);
+            SimAssemblyHelper.disassembleSubLevel(level, body, plot, pos, Rotation.NONE, false);
+        } finally {
+            body.markRemoved();
+        }
+        checkCompass(helper, pos, compass);
+        helper.succeed();
+    }
+
+    private static void checkCompass(GameTestHelper helper, BlockPos pos, ItemStack expected) {
+        final var table = (NavTableBlockEntity) helper.getLevel().getBlockEntity(pos);
+        if (table.getNavTableItem() == null || !ItemStack.matches(expected, table.getHeldItem())) {
+            throw helper.assertionException("Invalid navigation target at " + pos + ": " + table.getHeldItem());
+        }
+    }
+
+    @GameTest
+    public void propellerBearingReleasesRemovedRotor(final GameTestHelper helper) {
+        final var level = helper.getLevel();
+        final var pos = helper.absolutePos(new BlockPos(2, 1, 2));
+        level.setBlockAndUpdate(pos, AeroBlocks.PROPELLER_BEARING.get().defaultBlockState()
+                .setValue(BlockStateProperties.FACING, Direction.UP));
+        final var bearing = (PropellerBearingBlockEntity) level.getBlockEntity(pos);
+        final var sail = AllBlocks.SAIL.white().defaultBlockState().setValue(BlockStateProperties.FACING, Direction.UP);
+        level.setBlockAndUpdate(pos.above(), sail);
+        level.setBlockAndUpdate(pos.above().east(), sail);
+        level.addFreshEntity(new SuperGlueEntity(level, SuperGlueEntity.span(pos.above(), pos.above().east())));
+        bearing.assemble();
+        final var rotor = bearing.getMovedContraption();
+        if (rotor == null) throw helper.assertionException("Rotor missing: " + bearing.getLastAssemblyException());
+        rotor.discard();
+        helper.runAfterDelay(3, () -> {
+            if (bearing.isRunning()) throw helper.assertionException("Bearing still running after rotor removal");
+            helper.succeed();
+        });
+    }
 
     @GameTest
     public void pausedRemovalReleasesBuoyancyState(final GameTestHelper helper) throws Exception {
