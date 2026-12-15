@@ -26,6 +26,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -232,6 +233,51 @@ public final class ServerScalingTests {
                 helper.succeed();
             } finally {
                 test.remove();
+            }
+        });
+    }
+
+    @GameTest(maxTicks = 250)
+    public void vmpExpandsStationaryCartRange(GameTestHelper helper) throws Exception {
+        if (!optimizedTracking()) {
+            helper.succeed();
+            return;
+        }
+        var test = PlotCart.create(helper);
+        var players = test.level.getServer().getPlayerList();
+        int distance = players.getViewDistance();
+        players.setViewDistance(10);
+        var options = test.observer.clientInformation();
+        test.observer.updateOptions(new ClientInformation(options.language(), 10, options.chatVisibility(),
+                options.chatColors(), options.modelCustomisation(), options.mainHand(), options.textFilteringEnabled(),
+                options.allowsListing(), options.particleStatus()));
+        // Ten cells away: beyond VMP's padded cart radius (8 + 1), within the cow's 160 blocks.
+        helper.runAfterDelay(205, () -> {
+            var center = test.body.logicalPose().transformPosition(test.cart.position());
+            test.observer.setPos(center.add(160, 0, 0));
+        });
+        var cow = EntityTypes.COW.create(test.level, EntitySpawnReason.COMMAND);
+        cow.setNoAi(true);
+        cow.snapTo(test.cart.position());
+        helper.runAfterDelay(210, () -> {
+            if (test.visible() || !test.level.addWithUUID(cow) || !cow.startRiding(test.cart, true, false)) {
+                cow.discard();
+                test.remove();
+                players.setViewDistance(distance);
+                throw helper.assertionException("Expected hidden cart and successful boarding");
+            }
+        });
+        helper.runAfterDelay(220, () -> {
+            try {
+                if (!test.body.getTrackingPlayers().contains(test.observer.getUUID())) {
+                    throw helper.assertionException("Missing plot membership");
+                }
+                if (!test.visible()) throw helper.assertionException("VMP missed cart after boarding");
+                helper.succeed();
+            } finally {
+                cow.discard();
+                test.remove();
+                players.setViewDistance(distance);
             }
         });
     }
