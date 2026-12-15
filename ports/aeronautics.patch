@@ -362,6 +362,23 @@ index d94a701..36cd2eb 100644
        "dev.eriksonn.aeronautics.gametest.ClientBeltGameTest"
      ]
    },
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingBlockEntity.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingBlockEntity.java
+index 033a501..7741707 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingBlockEntity.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingBlockEntity.java
+@@ -208,7 +208,12 @@ public class PropellerBearingBlockEntity extends MechanicalBearingBlockEntity im
+         this.insideMainTick = false;
+
+         if (this.movedContraption != null && !this.movedContraption.isAlive()) {
++            final var reason = this.movedContraption.getRemovalReason();
+             this.movedContraption = null;
++            if (!this.level.isClientSide() && reason != null && reason.shouldDestroy()) {
++                this.behavior.getLayers().clear();
++                super.disassemble();
++            }
+         }
+
+         if (this.movedContraption == null && !this.isVirtual()) {
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java
 index 63ec73d..04b2246 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java

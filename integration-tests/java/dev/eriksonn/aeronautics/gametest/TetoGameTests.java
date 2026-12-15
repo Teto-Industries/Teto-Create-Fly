@@ -12,6 +12,7 @@ import com.zurrtum.create.content.kinetics.belt.BeltPart;
 import com.zurrtum.create.content.kinetics.belt.BeltSlope;
 import com.zurrtum.create.content.kinetics.belt.transport.TransportedItemStack;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import dev.eriksonn.aeronautics.content.blocks.propeller.bearing.propeller_bearing.PropellerBearingBlockEntity;
 import dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBlock;
 import dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBlockEntity;
 import dev.eriksonn.aeronautics.index.AeroBlocks;
@@ -103,6 +104,27 @@ public final class TetoGameTests {
         if (table.getNavTableItem() == null || !ItemStack.matches(expected, table.getHeldItem())) {
             throw helper.assertionException("Invalid navigation target at " + pos + ": " + table.getHeldItem());
         }
+    }
+
+    @GameTest
+    public void propellerBearingReleasesRemovedRotor(final GameTestHelper helper) {
+        final var level = helper.getLevel();
+        final var pos = helper.absolutePos(new BlockPos(2, 1, 2));
+        level.setBlockAndUpdate(pos, AeroBlocks.PROPELLER_BEARING.get().defaultBlockState()
+                .setValue(BlockStateProperties.FACING, Direction.UP));
+        final var bearing = (PropellerBearingBlockEntity) level.getBlockEntity(pos);
+        final var sail = AllBlocks.SAIL.white().defaultBlockState().setValue(BlockStateProperties.FACING, Direction.UP);
+        level.setBlockAndUpdate(pos.above(), sail);
+        level.setBlockAndUpdate(pos.above().east(), sail);
+        level.addFreshEntity(new SuperGlueEntity(level, SuperGlueEntity.span(pos.above(), pos.above().east())));
+        bearing.assemble();
+        final var rotor = bearing.getMovedContraption();
+        if (rotor == null) throw helper.assertionException("Rotor missing: " + bearing.getLastAssemblyException());
+        rotor.discard();
+        helper.runAfterDelay(3, () -> {
+            if (bearing.isRunning()) throw helper.assertionException("Bearing still running after rotor removal");
+            helper.succeed();
+        });
     }
 
     @GameTest
