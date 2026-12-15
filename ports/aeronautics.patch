@@ -571,83 +571,438 @@ index cf9b8d9..e4aecb6 100644
 +        }
      }
  }
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/BurnerFlameAtlas.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/BurnerFlameAtlas.java
+new file mode 100644
+index 0000000..fa37306
+--- /dev/null
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/BurnerFlameAtlas.java
+@@ -0,0 +1,106 @@
++package dev.eriksonn.aeronautics.content.blocks.hot_air.hot_air_burner;
++
++import com.mojang.blaze3d.platform.NativeImage;
++import dev.eriksonn.aeronautics.Aeronautics;
++import net.minecraft.client.renderer.rendertype.RenderType;
++import net.minecraft.client.renderer.rendertype.RenderTypes;
++import net.minecraft.client.renderer.texture.ReloadableTexture;
++import net.minecraft.client.renderer.texture.TextureContents;
++import net.minecraft.client.renderer.texture.TextureManager;
++import net.minecraft.resources.Identifier;
++import net.minecraft.server.packs.resources.ResourceManager;
++
++import java.io.IOException;
++
++/**
++ * Iris replaces the world fragment shader, so it cannot interpret the flame's
++ * per-vertex animation parameters. Bake burner_flame.fsh's 32px masks once per
++ * resource load and let the pack shade a normal full-bright entity cutout.
++ */
++public final class BurnerFlameAtlas extends ReloadableTexture {
++    private static final Identifier ID = Aeronautics.path("generated/burner_flames");
++    static final RenderType TYPE = RenderTypes.entityCutout(ID, false);
++    private static final int SIZE = 32;
++    private static final int FRAMES = 64;
++    private static final int LEVELS = 16;
++
++    private BurnerFlameAtlas() {
++        super(Aeronautics.path("textures/effects/fire_palette.png"));
++    }
++
++    public static void register(final TextureManager textures) {
++        textures.registerAndLoad(ID, new BurnerFlameAtlas());
++    }
++
++    static float u(final float phase, final int edge) {
++        return (Math.round(phase * FRAMES) % FRAMES + edge) / (float) FRAMES;
++    }
++
++    static float v(final float intensity, final float palette, final int edge) {
++        final int row = Math.round(intensity * (LEVELS - 1)) + (palette > 0.5F ? LEVELS : 0);
++        return (row + edge) / (2F * LEVELS);
++    }
++
++    @Override
++    public TextureContents loadContents(final ResourceManager resources) throws IOException {
++        try (TextureContents contents = TextureContents.load(resources, resourceId())) {
++            final NativeImage palette = contents.image();
++            final NativeImage atlas = new NativeImage(SIZE * FRAMES, SIZE * LEVELS * 2, true);
++            for (int frame = 0; frame < FRAMES; frame++) {
++                final float phase = frame / (float) FRAMES;
++                for (int y = 0; y < SIZE; y++) {
++                    for (int x = 0; x < SIZE; x++) {
++                        final float dx = (x / (float) SIZE - 0.5F) * 1.8F;
++                        final float dy = (y / (float) SIZE - 0.12F) * 1.8F;
++                        final float shade = flame(dx, dy, phase);
++                        if (shade < 0) continue;
++                        for (int level = 0; level < LEVELS; level++) {
++                            final float intensity = level / (LEVELS - 1F);
++                            final float edge = Math.min(cutout(dx - 0.3F, dy + 0.3F, phase, intensity),
++                                    cutout(-dx - 0.3F, dy + 0.3F, phase + 0.105F, intensity));
++                            if (edge <= 0) continue;
++                            final float burn = 0.3F * Math.clamp((0.05F - edge) * 100, 0F, 1F);
++                            final float index = 0.1F + intensity * 0.7F - (shade + (1 - shade) * burn);
++                            final int sample = (int) ((index - Math.floor(index)) * palette.getWidth());
++                            final int px = frame * SIZE + x;
++                            final int py = level * SIZE + SIZE - 1 - y;
++                            atlas.setPixel(px, py, palette.getPixel(sample, palette.getHeight() / 4));
++                            atlas.setPixel(px, py + LEVELS * SIZE, palette.getPixel(sample, 3 * palette.getHeight() / 4));
++                        }
++                    }
++                }
++            }
++            return new TextureContents(atlas, null);
++        }
++    }
++
++    private static float flame(final float x, final float y, final float phase) {
++        if (x * x + y * y <= 0.15F * 0.15F) return 0.01F;
++        // All circles are opaque: the lowest overlapping circle wins.
++        float lowest = 1;
++        float shade = -1;
++        for (int i = 0; i < 6; i++) {
++            final float h = (phase + i / 6F) % 1;
++            final float dx = x - (i % 2 - 0.5F) * 0.05F;
++            final float dy = y - h;
++            final float radius = 0.15F + h * 0.25F;
++            if (h < lowest && dx * dx + dy * dy <= radius * radius) {
++                lowest = h;
++                shade = h * 0.8F + (1 - h * 0.8F) * Math.abs(dx);
++            }
++        }
++        return shade;
++    }
++
++    private static float cutout(final float x, final float y, final float phase, final float intensity) {
++        float nearest = 5;
++        for (int i = 0; i < 3; i++) {
++            final float h = (phase * 4 + i * (2F / 3F)) % 2;
++            final float dx = x - (i % 2 - 0.5F) * 0.1F;
++            final float dy = y - h;
++            final float radius = 0.08F + h * (0.15F + (1 - intensity) * 0.2F);
++            nearest = Math.min(nearest, (float) Math.sqrt(dx * dx + dy * dy) - radius);
++        }
++        return nearest;
++    }
++}
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/HotAirBurnerRenderer.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/HotAirBurnerRenderer.java
-index 9690c3d..7f981c1 100644
+index 9690c3d..a199fbf 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/HotAirBurnerRenderer.java
 +++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/HotAirBurnerRenderer.java
-@@ -12,7 +12,14 @@ import dev.simulated_team.simulated.util.SimColors;
- import com.zurrtum.create.client.catnip.render.CachedBuffers;
+@@ -13,6 +13,8 @@ import com.zurrtum.create.client.catnip.render.CachedBuffers;
  import com.zurrtum.create.client.catnip.render.SuperByteBuffer;
  import com.zurrtum.create.client.ponder.api.level.PonderLevel;
--import dev.eriksonn.aeronautics.index.client.AeroRenderTypes;
-+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
-+import com.mojang.renderpearl.api.pipeline.DepthStencilState;
-+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
-+import dev.eriksonn.aeronautics.Aeronautics;
-+import net.minecraft.client.renderer.BindGroupLayouts;
-+import net.minecraft.client.renderer.rendertype.RenderSetup;
+ import dev.eriksonn.aeronautics.index.client.AeroRenderTypes;
++import net.minecraft.client.renderer.texture.OverlayTexture;
++import net.minecraft.util.LightCoordsUtil;
  import net.minecraft.client.Minecraft;
  import net.minecraft.client.renderer.SubmitNodeCollector;
  import net.minecraft.client.renderer.rendertype.RenderType;
-@@ -24,6 +31,26 @@ import net.minecraft.world.phys.Vec3;
- import org.joml.Matrix4f;
+@@ -21,7 +23,6 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.util.Mth;
+ import net.minecraft.world.phys.Vec3;
+-import org.joml.Matrix4f;
 
  public class HotAirBurnerRenderer extends SmartBlockEntityRenderer<HotAirBurnerBlockEntity> {
-+    // The old Veil pipeline declares zero color attachments. Both world paths
-+    // submit to a depth-tested main pass with one color attachment on 26.3.
-+    static final RenderType FLAME = RenderType.create("aeronautics_hot_air_flame",
-+            RenderSetup.builder(RenderPipeline.builder()
-+                    .withLocation(Aeronautics.path("pipeline/hot_air_flame"))
-+                    .withVertexShader(Aeronautics.path("core/burner_flame"))
-+                    .withFragmentShader(Aeronautics.path("core/burner_flame"))
-+                    .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
-+                    .withBindGroupLayout(BindGroupLayouts.PROJECTION)
-+                    .withBindGroupLayout(BindGroupLayouts.FOG)
-+                    .withBindGroupLayout(BindGroupLayouts.SAMPLER0)
-+                    .withColorTargetState(ColorTargetState.DEFAULT)
-+                    .withDepthStencilState(DepthStencilState.DEFAULT)
-+                    .withCull(false)
-+                    .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
-+                    .withPrimitiveTopology(PrimitiveTopology.QUADS)
-+                    .build())
-+                    .withTexture("Sampler0", Aeronautics.path("textures/effects/fire_palette.png"))
-+                    .createRenderSetup());
-+
      private static final float FLAME_ANIMATION_PERIOD = 10.0F / 3.0F;
-     private static final float FLAME_SIZE = 2.0F;
-     private static final float FLAME_QUAD_Y = 4.0F / 16.0F;
-@@ -121,7 +148,7 @@ public class HotAirBurnerRenderer extends SmartBlockEntityRenderer<HotAirBurnerB
+@@ -81,13 +82,15 @@ public class HotAirBurnerRenderer extends SmartBlockEntityRenderer<HotAirBurnerB
+         ms.translate(1.0F, 0.0F, 0.0F);
+         ms.rotate(Axis.YP.rotation((float) (-angle + Math.PI * 0.5F)));
+         ms.translate(-1.0F, 0.0F, 0.0F);
+-        renderFlameOrEnqueue(
+-                ms.last().pose(),
+-                buffer,
+-                animationPhase,
+-                be.getFlameIntensity(partialTicks),
+-                palette
+-        );
++        final float intensity = be.getFlameIntensity(partialTicks);
++        final boolean shaderPack = OptionalShaderMods.isShaderPackActive();
++        final RenderType flame = shaderPack ? BurnerFlameAtlas.TYPE : AeroRenderTypes.burnerFlame();
++        buffer.submitCustomGeometry(ms, flame, (pose, consumer) -> {
++            vertex(consumer, pose, 0, 1, shaderPack, animationPhase, intensity, palette);
++            vertex(consumer, pose, 1, 1, shaderPack, animationPhase, intensity, palette);
++            vertex(consumer, pose, 1, 0, shaderPack, animationPhase, intensity, palette);
++            vertex(consumer, pose, 0, 0, shaderPack, animationPhase, intensity, palette);
++        });
+         ms.popPose();
 
-         // 调用方之后会 popPose，而 submit 节点是稍后才回放的，所以先拷一份矩阵。
-         final Matrix4f flameMatrix = new Matrix4f(pose);
+         super.renderSafe(be, partialTicks, ms, buffer, light, overlay);
+@@ -98,112 +101,16 @@ public class HotAirBurnerRenderer extends SmartBlockEntityRenderer<HotAirBurnerB
+         return result < 0.0F ? result + modulus : result;
+     }
+
+-    private static void renderFlameOrEnqueue(
+-            final Matrix4f pose,
+-            final SubmitNodeCollector buffer,
+-            final float animationPhase,
+-            final float intensity,
+-            final float palette
+-    ) {
+-        // 26.3 的帧图不再提供立即模式的顶点缓冲（MultiBufferSource 已删除），
+-        // Veil 的 layer 发现/回放也随 Veil 一起移除，因此只剩「入队给 Iris 合成
+-        // 之后再画」与「直接作为本帧的 submit 节点」两条真实路径。
+-        if (OptionalShaderMods.isShaderPackActive()
+-                && IrisBurnerFlameRenderQueue.isCollectingWorldFrame()
+-                && IrisBurnerFlameRenderQueue.enqueue(
+-                        pose,
+-                        animationPhase,
+-                        intensity,
+-                        palette
+-                )) {
+-            return;
++    private static void vertex(final VertexConsumer consumer, final PoseStack.Pose pose,
++                               final int u, final int v, final boolean shaderPack,
++                               final float phase, final float intensity, final float palette) {
++        consumer.addVertex(pose, u * FLAME_SIZE, (1 - v) * FLAME_SIZE, 0);
++        if (shaderPack) {
++            consumer.setColor(-1).setUv(BurnerFlameAtlas.u(phase, u), BurnerFlameAtlas.v(intensity, palette, v))
++                    .setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightCoordsUtil.FULL_BRIGHT)
++                    .setNormal(pose, 0, 0, 1);
++        } else {
++            consumer.setUv(u, v).setColor(phase, intensity, palette, 1.0F);
+         }
+-
+-        // 调用方之后会 popPose，而 submit 节点是稍后才回放的，所以先拷一份矩阵。
+-        final Matrix4f flameMatrix = new Matrix4f(pose);
 -        buffer.submitCustomGeometry(new PoseStack(), AeroRenderTypes.burnerFlame(),
-+        buffer.submitCustomGeometry(new PoseStack(), FLAME,
-                 (vertexPose, consumer) -> renderFlame(
-                         flameMatrix,
-                         consumer,
+-                (vertexPose, consumer) -> renderFlame(
+-                        flameMatrix,
+-                        consumer,
+-                        animationPhase,
+-                        intensity,
+-                        palette
+-                ));
+-    }
+-
+-    static void renderFlame(
+-            final Matrix4f pose,
+-            final VertexConsumer consumer,
+-            final float animationPhase,
+-            final float intensity,
+-            final float palette
+-    ) {
+-        // Keep each queued quad self-contained. Ponder and Sable can replay
+-        // buffered vertices, but cannot safely replay per-draw shader uniforms.
+-        addFlameVertex(
+-                consumer,
+-                pose,
+-                0.0F,
+-                0.0F,
+-                0.0F,
+-                0.0F,
+-                1.0F,
+-                animationPhase,
+-                intensity,
+-                palette
+-        );
+-        addFlameVertex(
+-                consumer,
+-                pose,
+-                FLAME_SIZE,
+-                0.0F,
+-                0.0F,
+-                1.0F,
+-                1.0F,
+-                animationPhase,
+-                intensity,
+-                palette
+-        );
+-        addFlameVertex(
+-                consumer,
+-                pose,
+-                FLAME_SIZE,
+-                FLAME_SIZE,
+-                0.0F,
+-                1.0F,
+-                0.0F,
+-                animationPhase,
+-                intensity,
+-                palette
+-        );
+-        addFlameVertex(
+-                consumer,
+-                pose,
+-                0.0F,
+-                FLAME_SIZE,
+-                0.0F,
+-                0.0F,
+-                0.0F,
+-                animationPhase,
+-                intensity,
+-                palette
+-        );
+-    }
+-
+-    private static void addFlameVertex(
+-            final VertexConsumer consumer,
+-            final Matrix4f pose,
+-            final float x,
+-            final float y,
+-            final float z,
+-            final float u,
+-            final float v,
+-            final float animationPhase,
+-            final float intensity,
+-            final float palette
+-    ) {
+-        consumer.addVertex(pose, x, y, z)
+-                .setUv(u, v)
+-                .setColor(animationPhase, intensity, palette, 1.0F);
+     }
+ }
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/IrisBurnerFlameRenderQueue.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/IrisBurnerFlameRenderQueue.java
-index a92613e..1415f44 100644
+deleted file mode 100644
+index a92613e..0000000
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/IrisBurnerFlameRenderQueue.java
-+++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/IrisBurnerFlameRenderQueue.java
-@@ -4,7 +4,6 @@ import com.mojang.blaze3d.ProjectionType;
- import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
- import com.mojang.blaze3d.systems.RenderSystem;
- import com.mojang.blaze3d.vertex.VertexConsumer;
++++ /dev/null
+@@ -1,147 +0,0 @@
+-package dev.eriksonn.aeronautics.content.blocks.hot_air.hot_air_burner;
+-
+-import com.mojang.blaze3d.ProjectionType;
+-import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+-import com.mojang.blaze3d.systems.RenderSystem;
+-import com.mojang.blaze3d.vertex.VertexConsumer;
 -import dev.eriksonn.aeronautics.index.client.AeroRenderTypes;
- import dev.simulated_team.simulated.content.physics_staff.OptionalShaderMods;
- import net.minecraft.client.renderer.SubmitNodeCollector;
- import org.joml.Matrix4f;
-@@ -111,7 +110,7 @@ public final class IrisBurnerFlameRenderQueue {
-             for (final QueuedFlame flame : QUEUED_FLAMES) {
-                 final Matrix4f matrix = flame.matrix;
-                 buffer.submitCustomGeometry(identity,
+-import dev.simulated_team.simulated.content.physics_staff.OptionalShaderMods;
+-import net.minecraft.client.renderer.SubmitNodeCollector;
+-import org.joml.Matrix4f;
+-import org.joml.Matrix4fStack;
+-
+-import java.util.ArrayList;
+-import java.util.List;
+-import com.mojang.blaze3d.vertex.PoseStack;
+-
+-/**
+- * Draws burner flames after Iris has composited the shader-pack frame.
+- *
+- * <p>The burner uses a custom procedural core shader. If it is drawn into an
+- * active shader pack's world targets, packs such as Bliss can treat its opaque
+- * output as translucent during their later composite. Retaining the exact
+- * geometry and drawing it afterward keeps the custom shader isolated while
+- * preserving depth testing against the world.</p>
+- */
+-public final class IrisBurnerFlameRenderQueue {
+-    private static final List<QueuedFlame> QUEUED_FLAMES = new ArrayList<>();
+-
+-    private static boolean collectingWorldFrame;
+-    private static GpuBufferSlice worldProjection;
+-    private static ProjectionType worldProjectionType;
+-    private static GpuBufferSlice worldFog;
+-
+-    private IrisBurnerFlameRenderQueue() {
+-    }
+-
+-    public static void beginWorldFrame() {
+-        QUEUED_FLAMES.clear();
+-        collectingWorldFrame = OptionalShaderMods.isShaderPackActive();
+-        worldProjection = null;
+-        worldProjectionType = null;
+-        worldFog = null;
+-    }
+-
+-    public static boolean isCollectingWorldFrame() {
+-        return collectingWorldFrame;
+-    }
+-
+-    public static boolean enqueue(final Matrix4f matrix, final float animationPhase,
+-                                  final float intensity, final float palette) {
+-        if (!collectingWorldFrame) {
+-            return false;
+-        }
+-
+-        if (worldProjection == null) {
+-            worldProjection = RenderSystem.getProjectionMatrixBuffer();
+-            worldProjectionType = RenderSystem.getProjectionType();
+-            worldFog = RenderSystem.getShaderFog();
+-        }
+-
+-        // Block-entity poses do not contain the camera model-view transform.
+-        // Bake it in because Iris replaces the global transform before this
+-        // queue is drawn.
+-        final Matrix4f worldMatrix =
+-                new Matrix4f(RenderSystem.getModelViewMatrixCopy()).mul(matrix);
+-        QUEUED_FLAMES.add(new QueuedFlame(
+-                worldMatrix,
+-                animationPhase,
+-                intensity,
+-                palette
+-        ));
+-        return true;
+-    }
+-
+-    public static void finishWorldFrameCollection() {
+-        collectingWorldFrame = false;
+-    }
+-
+-    public static void drawAfterShaderComposite(final SubmitNodeCollector buffer) {
+-        final Matrix4fStack modelViewStack = RenderSystem.getModelViewStack();
+-        final GpuBufferSlice previousProjection =
+-                RenderSystem.getProjectionMatrixBuffer();
+-        final ProjectionType previousProjectionType =
+-                RenderSystem.getProjectionType();
+-        final GpuBufferSlice previousFog = RenderSystem.getShaderFog();
+-        boolean modelViewPushed = false;
+-
+-        try {
+-            if (!OptionalShaderMods.isShaderPackActive()
+-                    || QUEUED_FLAMES.isEmpty()) {
+-                return;
+-            }
+-
+-            modelViewStack.pushMatrix();
+-            modelViewPushed = true;
+-            modelViewStack.identity();
+-            if (worldProjection != null && worldProjectionType != null) {
+-                RenderSystem.setProjectionMatrix(
+-                        worldProjection,
+-                        worldProjectionType
+-                );
+-            }
+-            if (worldFog != null) {
+-                RenderSystem.setShaderFog(worldFog);
+-            }
+-
+-            // 26.3 没有 MultiBufferSource/endBatch：这些火焰几何改成本帧的
+-            // 普通 submit 节点，由 LevelRenderer 的 SubmitNodeStorage 统一排期，
+-            // 与 simulated 的 IrisLaserRenderQueue 采用同一套机制。
+-            final PoseStack identity = new PoseStack();
+-            for (final QueuedFlame flame : QUEUED_FLAMES) {
+-                final Matrix4f matrix = flame.matrix;
+-                buffer.submitCustomGeometry(identity,
 -                        AeroRenderTypes.irisCompositeBurnerFlame(),
-+                        HotAirBurnerRenderer.FLAME,
-                         (vertexPose, consumer) -> HotAirBurnerRenderer.renderFlame(
-                                 matrix,
-                                 consumer,
+-                        (vertexPose, consumer) -> HotAirBurnerRenderer.renderFlame(
+-                                matrix,
+-                                consumer,
+-                                flame.animationPhase,
+-                                flame.intensity,
+-                                flame.palette
+-                        ));
+-            }
+-        } finally {
+-            if (modelViewPushed) {
+-                modelViewStack.popMatrix();
+-            }
+-            if (previousProjection != null && previousProjectionType != null) {
+-                RenderSystem.setProjectionMatrix(
+-                        previousProjection,
+-                        previousProjectionType
+-                );
+-            }
+-            if (previousFog != null) {
+-                RenderSystem.setShaderFog(previousFog);
+-            }
+-            QUEUED_FLAMES.clear();
+-            collectingWorldFrame = false;
+-            worldProjection = null;
+-            worldProjectionType = null;
+-            worldFog = null;
+-        }
+-    }
+-
+-    private record QueuedFlame(Matrix4f matrix, float animationPhase,
+-                               float intensity, float palette) {
+-    }
+-}
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeBlock.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeBlock.java
 new file mode 100644
 index 0000000..21cd1ce
@@ -1022,6 +1377,101 @@ index e5c5516..ce7eb71 100644
 
          FabricAeroFluids.init();
          FabricAeroParticleTypes.register();
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/AeronauticsFabricClient.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/AeronauticsFabricClient.java
+index 297331c..7b78fcf 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/AeronauticsFabricClient.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/AeronauticsFabricClient.java
+@@ -3,14 +3,15 @@ package dev.eriksonn.aeronautics.fabric;
+ import com.zurrtum.create.client.catnip.placement.PlacementClient;
+ import dev.eriksonn.aeronautics.Aeronautics;
+ import dev.eriksonn.aeronautics.AeronauticsClient;
+-import dev.eriksonn.aeronautics.content.blocks.hot_air.hot_air_burner.IrisBurnerFlameRenderQueue;
++import dev.eriksonn.aeronautics.content.blocks.hot_air.hot_air_burner.BurnerFlameAtlas;
+ import dev.eriksonn.aeronautics.events.AeronauticsClientEvents;
+ import dev.eriksonn.aeronautics.index.AeroBlocks;
+ import foundry.veil.api.network.VeilPacketManager;
+ import net.fabricmc.api.ClientModInitializer;
+ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+ import com.tterrag.registrate.fabric.SimpleFluidRenderHandler;
+-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
++import dev.simulated_team.simulated.content.physics_staff.OptionalShaderMods;
++import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+ import net.minecraft.resources.Identifier;
+
+ import java.util.concurrent.atomic.AtomicInteger;
+@@ -38,12 +39,9 @@ public final class AeronauticsFabricClient implements ClientModInitializer {
+
+         AeronauticsClient.init();
+
+-        LevelRenderEvents.START_MAIN.register(
+-                context -> IrisBurnerFlameRenderQueue.beginWorldFrame()
+-        );
+-        LevelRenderEvents.END_MAIN.register(
+-                context -> IrisBurnerFlameRenderQueue.finishWorldFrameCollection()
+-        );
++        if (OptionalShaderMods.isIrisLoaded()) {
++            ClientLifecycleEvents.CLIENT_STARTED.register(client -> BurnerFlameAtlas.register(client.getTextureManager()));
++        }
+         ClientTickEvents.START_CLIENT_TICK.register(client -> AeronauticsClientEvents.clientLevelTick(false));
+         ClientTickEvents.END_CLIENT_TICK.register(client -> AeronauticsClientEvents.clientLevelTick(true));
+         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/mixin/burner_flame/LevelRendererMixin.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/mixin/burner_flame/LevelRendererMixin.java
+deleted file mode 100644
+index 3e949bb..0000000
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/fabric/mixin/burner_flame/LevelRendererMixin.java
++++ /dev/null
+@@ -1,51 +0,0 @@
+-package dev.eriksonn.aeronautics.fabric.mixin.burner_flame;
+-
+-import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
+-import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+-import dev.eriksonn.aeronautics.content.blocks.hot_air.hot_air_burner.IrisBurnerFlameRenderQueue;
+-import net.minecraft.client.renderer.LevelRenderer;
+-import net.minecraft.client.renderer.SubmitNodeStorage;
+-import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
+-import net.minecraft.client.renderer.state.level.CameraRenderState;
+-import org.joml.Vector4f;
+-import org.spongepowered.asm.mixin.Final;
+-import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.Shadow;
+-import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.Inject;
+-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+-
+-/**
+- * Feeds the deferred burner-flame geometry into the level's submit-node storage
+- * so it is picked up by {@link FeatureRenderDispatcher#prepareFrame}.
+- *
+- * <p>The 26.3 frame graph no longer exposes an immediate-mode buffer source, so
+- * these draws become ordinary submit nodes instead of a bespoke frame pass —
+- * the same mechanism {@code simulated} uses for its Iris laser queue.</p>
+- */
+-@Mixin(LevelRenderer.class)
+-public abstract class LevelRendererMixin {
+-    @Shadow
+-    @Final
+-    private SubmitNodeStorage submitNodeStorage;
+-
+-    @Inject(
+-            method = "render",
+-            at = @At(
+-                    value = "INVOKE",
+-                    target = "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher;prepareFrame(" +
+-                            "Lnet/minecraft/client/renderer/SubmitNodeStorage;)" +
+-                            "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher$PreparedFrame;"
+-            )
+-    )
+-    private void aeronautics$submitBurnerFlames(final GraphicsResourceAllocator allocator,
+-                                                final boolean renderBlockOutline,
+-                                                final CameraRenderState cameraState,
+-                                                final GpuBufferSlice fogBuffer,
+-                                                final Vector4f fogColor,
+-                                                final boolean renderSky,
+-                                                final boolean consistentDepthRequired,
+-                                                final CallbackInfo ci) {
+-        IrisBurnerFlameRenderQueue.drawAfterShaderComposite(this.submitNodeStorage);
+-    }
+-}
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroArmInteractionPoints.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroArmInteractionPoints.java
 index 3f8ac1b..f8004e7 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroArmInteractionPoints.java
@@ -1217,6 +1667,62 @@ index 1c5dd57..f71e808 100644
 +        AllModels.register(block, CTModel.of(new SimpleCTBehaviour(shift)));
 +    }
  }
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/client/AeroRenderTypes.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/client/AeroRenderTypes.java
+index e9571b3..0225c62 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/client/AeroRenderTypes.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/client/AeroRenderTypes.java
+@@ -1,5 +1,7 @@
+ package dev.eriksonn.aeronautics.index.client;
+
++import com.mojang.renderpearl.api.pipeline.ColorTargetState;
++import com.mojang.renderpearl.api.pipeline.DepthStencilState;
+ import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+ import dev.eriksonn.aeronautics.Aeronautics;
+@@ -19,23 +21,11 @@ public final class AeroRenderTypes {
+     private static final RenderPipeline BURNER_FLAME_PIPELINE =
+             burnerFlamePipeline("burner_flame");
+
+-    // Iris composites its shader-pack targets after normal block-entity
+-    // rendering. Drawing a custom core shader into those targets can make the
+-    // otherwise opaque flame inherit the pack's transparency. This copy is
+-    // used only after Iris has completed that composite.
+-    private static final RenderPipeline BURNER_FLAME_IRIS_COMPOSITE_PIPELINE =
+-            burnerFlamePipeline("burner_flame_iris_composite");
+-
+     private static final RenderType BURNER_FLAME = RenderType.create(
+             "aeronautics_burner_flame",
+             burnerFlameState(BURNER_FLAME_PIPELINE)
+     );
+
+-    private static final RenderType BURNER_FLAME_IRIS_COMPOSITE = RenderType.create(
+-            "aeronautics_burner_flame_iris_composite",
+-            burnerFlameState(BURNER_FLAME_IRIS_COMPOSITE_PIPELINE)
+-    );
+-
+     private AeroRenderTypes() {
+     }
+
+@@ -48,6 +38,8 @@ public final class AeroRenderTypes {
+                 .withBindGroupLayout(BindGroupLayouts.PROJECTION)
+                 .withBindGroupLayout(BindGroupLayouts.FOG)
+                 .withBindGroupLayout(BindGroupLayouts.SAMPLER0)
++                .withColorTargetState(ColorTargetState.DEFAULT)
++                .withDepthStencilState(DepthStencilState.DEFAULT)
+                 .withCull(false)
+                 .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
+                 .withPrimitiveTopology(PrimitiveTopology.QUADS)
+@@ -68,10 +60,6 @@ public final class AeroRenderTypes {
+         return BURNER_FLAME;
+     }
+
+-    public static RenderType irisCompositeBurnerFlame() {
+-        return BURNER_FLAME_IRIS_COMPOSITE;
+-    }
+-
+     public static RenderType levitite() {
+         return RenderTypes.translucentMovingBlock();
+     }
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/network/packets/LevititeCatalystCrystallizationPacket.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/network/packets/LevititeCatalystCrystallizationPacket.java
 index 7e5f3c0..5171c89 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/network/packets/LevititeCatalystCrystallizationPacket.java
@@ -1298,6 +1804,18 @@ index 7e5f3c0..5171c89 100644
 +        );
 +    }
  }
+diff --git a/aeronautics/src/main/resources/aeronautics-fabric.mixins.json b/aeronautics/src/main/resources/aeronautics-fabric.mixins.json
+index 66d88c7..05841cd 100644
+--- a/aeronautics/src/main/resources/aeronautics-fabric.mixins.json
++++ b/aeronautics/src/main/resources/aeronautics-fabric.mixins.json
+@@ -4,7 +4,6 @@
+   "compatibilityLevel": "JAVA_25",
+   "mixins": [],
+   "client": [
+-    "burner_flame.LevelRendererMixin",
+     "levitite.CameraMixin",
+     "levitite.FogRendererMixin",
+     "levitite.WaterFogEnvironmentMixin"
 diff --git a/aeronautics/src/main/resources/aeronautics.mixins.json b/aeronautics/src/main/resources/aeronautics.mixins.json
 index e2126cd..9e58754 100644
 --- a/aeronautics/src/main/resources/aeronautics.mixins.json
@@ -1310,6 +1828,67 @@ index e2126cd..9e58754 100644
      "create_sublevel.BeltBlockEntityMixin",
      "create_sublevel.BeltMovementHandlerMixin",
      "create_sublevel.ChuteBlockEntityMixin",
+diff --git a/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh b/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh
+index 2749ab4..736fece 100644
+--- a/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh
++++ b/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh
+@@ -8,7 +8,7 @@
+
+ uniform sampler2D Sampler0;
+
+-layout(location = 0) in float vertexDistance;
++layout(location = 0) in vec2 vertexDistance;
+ layout(location = 1) in vec2 texCoord0;
+ layout(location = 2) flat in vec3 flameData;
+
+@@ -163,16 +163,7 @@ void main() {
+     color.rgb = sample_palette(color.r, intensity, palette);
+     color *= ColorModulator;
+
+-    float environmentalFog = linear_fog_value(
+-        vertexDistance,
+-        FogEnvironmentalStart,
+-        FogEnvironmentalEnd
+-    );
+-    float renderDistanceFog = linear_fog_value(
+-        vertexDistance,
+-        FogRenderDistanceStart,
+-        FogRenderDistanceEnd
+-    );
+-    float fogFade = 1.0 - max(environmentalFog, renderDistanceFog);
+-    fragColor = vec4(color.rgb * fogFade, color.a);
++    fragColor = apply_fog(color, vertexDistance.x, vertexDistance.y,
++                          FogEnvironmentalStart, FogEnvironmentalEnd,
++                          FogRenderDistanceStart, FogRenderDistanceEnd, FogColor);
+ }
+diff --git a/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.vsh b/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.vsh
+index 86fc050..3db2ac2 100644
+--- a/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.vsh
++++ b/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.vsh
+@@ -7,12 +7,13 @@
+ //   0 = Position, 1 = UV0, 2 = Color
+ #include <minecraft:dynamictransforms.glsl>
+ #include <minecraft:projection.glsl>
++#include <minecraft:fog.glsl>
+
+ layout(location = 0) in vec3 Position;
+ layout(location = 1) in vec2 UV0;
+ layout(location = 2) in vec4 Color;
+
+-layout(location = 0) out float vertexDistance;
++layout(location = 0) out vec2 vertexDistance;
+ layout(location = 1) out vec2 texCoord0;
+ layout(location = 2) flat out vec3 flameData;
+
+@@ -20,7 +21,7 @@ void main() {
+     vec4 viewPosition = ModelViewMat * vec4(Position, 1.0);
+     gl_Position = ProjMat * viewPosition;
+
+-    vertexDistance = length(viewPosition.xyz);
++    vertexDistance = vec2(fog_spherical_distance(Position), fog_cylindrical_distance(Position));
+     texCoord0 = UV0;
+     flameData = Color.rgb;
+ }
 diff --git a/build.gradle b/build.gradle
 index 99cbc43..ab71e14 100644
 --- a/build.gradle
@@ -5013,3 +5592,15 @@ index f39d27a..74d9f4a 100644
      "nav_table_compat.NixieTubeBlockMixin",
      "nav_table_compat.RedstoneLinkBlockMixin",
      "player.PlayerMixin",
+diff --git a/testdata/mixin-testkit/data/mixin_testkit/function/render.mcfunction b/testdata/mixin-testkit/data/mixin_testkit/function/render.mcfunction
+index 21e710f..3e308c8 100644
+--- a/testdata/mixin-testkit/data/mixin_testkit/function/render.mcfunction
++++ b/testdata/mixin-testkit/data/mixin_testkit/function/render.mcfunction
+@@ -1,6 +1,6 @@
+ # ============================================================
+ # P0  渲染管线冒烟（针对「管线注册太晚 / 漏 register」那批修复）
+-# mixin: laser.LevelRendererMixin / burner_flame.LevelRendererMixin /
++# mixin: laser.LevelRendererMixin /
+ #        end_sea.LevelRendererMixin / sable_render.* / physics_staff.*
+ # 摆放方向: 正东 (+X)，x = 1..18
+ # 通过标准: 激光光束可见、传感器有反馈、二极管发光、
