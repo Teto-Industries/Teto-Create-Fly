@@ -225,6 +225,37 @@ index 2563050..fb86c9e 100644
      )
      /**
       * 目标方法是 static，因此本回调也必须声明为 static（Mixin 不允许 static 目标用非 static 回调）。
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ChainConveyorConnectionHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ChainConveyorConnectionHandlerMixin.java
+new file mode 100644
+index 0000000..a76c8ac
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ChainConveyorConnectionHandlerMixin.java
+@@ -0,0 +1,25 @@
++package dev.ryanhcode.sable.mixin.compatibility.create;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.sugar.Local;
++import com.llamalad7.mixinextras.sugar.ref.LocalRef;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.SubLevelOutlinePose;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Pseudo;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Pseudo
++@Mixin(targets = "com.zurrtum.create.client.content.kinetics.chainConveyor.ChainConveyorConnectionHandler")
++public abstract class ChainConveyorConnectionHandlerMixin {
++    // Resolve the pair before Create shortens the lines and separates them along the normal.
++    @ModifyExpressionValue(method = "clientTick", at = @At(value = "INVOKE", ordinal = 1,
++            target = "Lnet/minecraft/world/phys/Vec3;atCenterOf(Lnet/minecraft/core/Vec3i;)Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$projectCenters(final Vec3 to, @Local final LocalRef<Vec3> from) {
++        final var source = SubLevelOutlinePose.find(from.get());
++        final var destination = SubLevelOutlinePose.find(to);
++        if (source == destination) return to;
++        if (source != null) from.set(source.renderPose().transformPosition(from.get()));
++        return destination == null ? to : destination.renderPose().transformPosition(to);
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/GhostBlockRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/GhostBlockRendererMixin.java
 index e96cfba..7b8a6dd 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/GhostBlockRendererMixin.java
@@ -1325,10 +1356,18 @@ index be4563d..c5533d5 100644
        "mixin.entity.collisions.unpushable_cramming": false,
        "mixin.world.chunk_access": false,
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..b565c79 100644
+index 039132e..1e977c6 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
-@@ -51,6 +51,7 @@
+@@ -22,6 +22,7 @@
+     "compatibility.create.TransparentGhostBlockRendererMixin",
+     "compatibility.create.AABBOutlineMixin",
+     "compatibility.create.BlockClusterOutlineMixin",
++    "compatibility.create.ChainConveyorConnectionHandlerMixin",
+     "compatibility.create.LineOutlineMixin",
+     "compatibility.create.ItemOutlineMixin",
+     "compatibility.create.ChainConveyorRendererMixin",
+@@ -51,6 +52,7 @@
      "particle.ParticleGroupMixin",
      "particle.ParticleMixin",
      "particle.SuspendedParticleMixin",
@@ -1336,7 +1375,7 @@ index 039132e..b565c79 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -77,6 +78,10 @@
+@@ -77,6 +79,10 @@
      "sublevel_sounds.ClientLevelMixin",
      "sublevel_sounds.SoundEngineMixin",
      "toast.IntegratedServerMixin",
@@ -1347,7 +1386,7 @@ index 039132e..b565c79 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -203,6 +208,7 @@
+@@ -203,6 +209,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -1355,7 +1394,7 @@ index 039132e..b565c79 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +218,8 @@
+@@ -212,6 +219,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",

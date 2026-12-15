@@ -8,6 +8,7 @@ import com.zurrtum.create.AllDataComponents;
 import com.zurrtum.create.AllItems;
 import com.zurrtum.create.client.AllSpecialTextures;
 import com.zurrtum.create.client.catnip.outliner.Outliner;
+import com.zurrtum.create.client.content.kinetics.chainConveyor.ChainConveyorConnectionHandler;
 import com.zurrtum.create.client.content.redstone.link.controller.LinkedControllerClientHandler;
 import com.zurrtum.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -365,6 +366,37 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
         checkOutline(mc, "teto.cluster", world, 1);
         checkOutline(mc, "teto.chain", pose.transformPosition(start.add(2, 0, 0)), 1);
         checkOutline(mc, "teto.cross", world.add(0, 0, 2.5), 1);
+        checkChainPreview(mc, subLevel, world);
+    }
+
+    private static void checkChainPreview(Minecraft mc, ClientSubLevel deck, Vec3 world) {
+        var block = deck.getPlot().getCenterBlock();
+        var chunk = deck.getPlot().getCenterChunk();
+        SubLevelContainer.getContainer(mc.level).newPopulatedChunk(chunk, new net.minecraft.world.level.chunk.LevelChunk(mc.level, chunk));
+        var terrain = mc.player.blockPosition().west(3).above();
+        var originalState = mc.level.getBlockState(terrain);
+        var originalHit = mc.hitResult;
+        var originalItem = mc.player.getMainHandItem();
+        try {
+            mc.level.setBlockAndUpdate(terrain, AllBlocks.CHAIN_CONVEYOR.defaultBlockState());
+            mc.level.setBlockAndUpdate(block, AllBlocks.CHAIN_CONVEYOR.defaultBlockState());
+            mc.player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_CHAIN));
+            var to = Vec3.atCenterOf(terrain);
+            ChainConveyorConnectionHandler.onItemUsedOnBlock(mc.level, mc.player, InteractionHand.MAIN_HAND,
+                    new BlockHitResult(to, Direction.UP, terrain, false));
+            mc.hitResult = new BlockHitResult(Vec3.atCenterOf(block), Direction.UP, block, false);
+            ChainConveyorConnectionHandler.clientTick(mc);
+            var middle = world.lerp(to, 0.5);
+            var normal = world.subtract(to).cross(new Vec3(0, 1, 0)).normalize().scale(0.875);
+            checkOutline(mc, "chain_connect_line", middle.add(normal), 1);
+            checkOutline(mc, "chain_connect_line_1", middle.subtract(normal), 1);
+        } finally {
+            mc.level.setBlockAndUpdate(block, Blocks.AIR.defaultBlockState());
+            mc.level.setBlockAndUpdate(terrain, originalState);
+            ChainConveyorConnectionHandler.clientTick(mc);
+            mc.player.setItemInHand(InteractionHand.MAIN_HAND, originalItem);
+            mc.hitResult = originalHit;
+        }
     }
 
     private static void checkOutline(Minecraft mc, String slot, Vec3 center, int batches) {
