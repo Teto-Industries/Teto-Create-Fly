@@ -9,6 +9,7 @@ import com.zurrtum.create.client.ponder.api.registration.StoryBoardEntry;
 import com.zurrtum.create.client.ponder.api.scene.SceneBuilder;
 import com.zurrtum.create.client.ponder.foundation.PonderIndex;
 import com.zurrtum.create.client.ponder.foundation.PonderScene;
+import net.minecraft.SharedConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.ParticleResources;
@@ -17,9 +18,12 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.util.datafix.DataFixTypes;
+import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
@@ -169,7 +173,11 @@ public class PonderSceneRegistry implements SceneRegistryAccess {
         StructureTemplate t = new StructureTemplate();
         DataInputStream stream = new DataInputStream(new BufferedInputStream(new GZIPInputStream(resourceStream)));
         CompoundTag nbt = NbtIo.read(stream, NbtAccounter.create(0x20000000L));
-        //t.load(Minecraft.getInstance().level.holderLookup(Registries.BLOCK), nbt);
+        int currentVersion = SharedConstants.getCurrentVersion().dataVersion().version();
+        int version = NbtUtils.getDataVersion(nbt, currentVersion);
+        if (version < currentVersion) {
+            nbt = DataFixTypes.STRUCTURE.update(DataFixers.getDataFixer(), nbt, version, currentVersion);
+        }
         t.load(BuiltInRegistries.BLOCK, nbt);
         return t;
     }
