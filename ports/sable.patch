@@ -345,6 +345,64 @@ index 0000000..a76c8ac
 +        return destination == null ? to : destination.renderPose().transformPosition(to);
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ContraptionVisualMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ContraptionVisualMixin.java
+new file mode 100644
+index 0000000..cdcfc89
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ContraptionVisualMixin.java
+@@ -0,0 +1,52 @@
++package dev.ryanhcode.sable.mixin.compatibility.create;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.mojang.blaze3d.vertex.PoseStack;
++import com.zurrtum.create.client.content.contraptions.render.ContraptionVisual;
++import com.zurrtum.create.client.flywheel.api.visualization.VisualizationContext;
++import com.zurrtum.create.client.flywheel.lib.visual.AbstractEntityVisual;
++import com.zurrtum.create.content.contraptions.AbstractContraptionEntity;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.companion.math.BoundingBox3d;
++import dev.ryanhcode.sable.companion.math.Pose3d;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.SubLevelOutlinePose;
++import net.minecraft.world.phys.AABB;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Redirect;
++
++@Mixin(ContraptionVisual.class)
++public abstract class ContraptionVisualMixin extends AbstractEntityVisual<AbstractContraptionEntity> {
++    @Unique private Pose3d sable$plotPose;
++
++    protected ContraptionVisualMixin(VisualizationContext context, AbstractContraptionEntity entity, float partialTick) {
++        super(context, entity, partialTick);
++    }
++
++    // Flywheel bypasses EntityRenderDispatcher, which already projects the non-instanced path.
++    @Redirect(method = "setEmbeddingMatrices", at = @At(value = "INVOKE",
++            target = "Lcom/mojang/blaze3d/vertex/PoseStack;translate(DDD)V"))
++    private void sable$projectEmbedding(PoseStack stack, double x, double y, double z, float partialTick) {
++        var body = Sable.HELPER.getContainingClient(entity);
++        if (body == null) {
++            sable$plotPose = null;
++            stack.translate(x, y, z);
++            return;
++        }
++        if (sable$plotPose == null) sable$plotPose = new Pose3d();
++        body.interpolateRenderPose(partialTick, sable$plotPose);
++        // Undo Flywheel's origin subtraction in doubles, before PoseStack narrows to floats.
++        var origin = Vec3.atLowerCornerOf(renderOrigin());
++        var world = sable$plotPose.transformPosition(origin.add(x, y, z)).subtract(origin);
++        stack.translate(world.x, world.y, world.z);
++        SubLevelOutlinePose.apply(sable$plotPose, stack);
++    }
++
++    @ModifyExpressionValue(method = "checkAndUpdateLightSections", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity;getBoundingBox()Lnet/minecraft/world/phys/AABB;"))
++    private AABB sable$physicalLightBounds(AABB bounds) {
++        return sable$plotPose == null ? bounds : new BoundingBox3d(bounds).transform(sable$plotPose).toMojang();
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/GhostBlockRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/GhostBlockRendererMixin.java
 index e96cfba..7b8a6dd 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/GhostBlockRendererMixin.java
@@ -713,10 +771,10 @@ index 6c9d09d..bbf0a42 100644
      public void sable$setSubLevelOrientation(Quaternionf orientation) {
          this.sable$orientation = orientation;
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/LevelRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/LevelRendererMixin.java
-index 71c284f..71b1a4c 100644
+index 71c284f..8d3d61b 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/LevelRendererMixin.java
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/LevelRendererMixin.java
-@@ -33,6 +33,11 @@ public class LevelRendererMixin {
+@@ -33,13 +33,18 @@ public class LevelRendererMixin {
          final Quaternionf orientation = transformation.sable$getSubLevelOrientation();
          final Vector3f scale = transformation.sable$getSubLevelScale();
          final Vector3f pivot = transformation.sable$getSubLevelPivot();
@@ -727,6 +785,14 @@ index 71c284f..71b1a4c 100644
 +        }
 
          poseStack.pushPose();
+
+         poseStack.translate(x, y, z);
+         poseStack.translate(pivot.x, pivot.y, pivot.z);
+-        poseStack.scale(scale.x, scale.y, scale.z);
+         poseStack.rotate(orientation);
++        poseStack.scale(scale.x, scale.y, scale.z);
+         poseStack.translate(-pivot.x, -pivot.y, -pivot.z);
+         poseStack.translate(-x, -y, -z);
 
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/entity/server_entities_tick/ChunkMapMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/entity/server_entities_tick/ChunkMapMixin.java
 index 73e43d1..588726c 100644
@@ -2833,7 +2899,7 @@ index a13e2a3..619e7de 100644
 
      public static final class OwnLightMask {
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/ClientSubLevel.java b/src/main/java/dev/ryanhcode/sable/sublevel/ClientSubLevel.java
-index ed22a72..f79f3d3 100644
+index ed22a72..f98160f 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/ClientSubLevel.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/ClientSubLevel.java
 @@ -225,9 +225,20 @@ public class ClientSubLevel extends SubLevel implements ClientSubLevelAccess {
@@ -2894,7 +2960,7 @@ index ed22a72..f79f3d3 100644
          return this.renderPose(pt);
      }
 
-@@ -328,7 +334,6 @@ public class ClientSubLevel extends SubLevel implements ClientSubLevelAccess {
+@@ -328,19 +334,23 @@ public class ClientSubLevel extends SubLevel implements ClientSubLevelAccess {
      @Override
      public Pose3dc renderPose(final float pt) {
          if (this.lastRenderPosePartialTick == pt) {
@@ -2902,15 +2968,27 @@ index ed22a72..f79f3d3 100644
              return this.renderPose;
          }
 
-@@ -340,6 +345,7 @@ public class ClientSubLevel extends SubLevel implements ClientSubLevelAccess {
+-        final Pose3d renderPose = this.renderPose.set(this.lastPose());
++        this.interpolateRenderPose(pt, this.renderPose);
++        this.lastRenderPosePartialTick = pt;
++        return this.renderPose;
++    }
++
++    /** Flywheel workers must not write to the renderer's shared pose cache. */
++    public void interpolateRenderPose(final float pt, final Pose3d renderPose) {
++        renderPose.set(this.lastPose());
+         final Pose3d target = this.logicalPose();
+
+         renderPose.position().lerp(target.position(), pt);
+         renderPose.orientation().slerp(target.orientation(), pt);
          renderPose.rotationPoint().lerp(target.rotationPoint(), pt);
          renderPose.scale().lerp(target.scale(), pt);
-
-+        this.lastRenderPosePartialTick = pt;
-         return renderPose;
+-
+-        return renderPose;
      }
 
-@@ -361,6 +367,7 @@ public class ClientSubLevel extends SubLevel implements ClientSubLevelAccess {
+     public void receiveServerMovementStop() {
+@@ -361,6 +371,7 @@ public class ClientSubLevel extends SubLevel implements ClientSubLevelAccess {
      @ApiStatus.Internal
      public void setInitialPosesFrom(final ClientSableInterpolationState state) {
          if (!state.isStopped()) {
@@ -5705,7 +5783,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..9dc744a 100644
+index 039132e..8bfb6d3 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -5716,7 +5794,7 @@ index 039132e..9dc744a 100644
    "client": [
      "block_decal_render.LevelExtractorMixin",
      "block_decal_render.LevelRendererMixin",
-@@ -22,6 +23,7 @@
+@@ -22,10 +23,12 @@
      "compatibility.create.TransparentGhostBlockRendererMixin",
      "compatibility.create.AABBOutlineMixin",
      "compatibility.create.BlockClusterOutlineMixin",
@@ -5724,7 +5802,12 @@ index 039132e..9dc744a 100644
      "compatibility.create.LineOutlineMixin",
      "compatibility.create.ItemOutlineMixin",
      "compatibility.create.ChainConveyorRendererMixin",
-@@ -51,6 +53,7 @@
+     "compatibility.create.LinkBlockEntityRendererMixin",
++    "compatibility.create.ContraptionVisualMixin",
+     "compatibility.create.SuperGlueSelectionHandlerMixin",
+     "entity.entities_stick_sublevels.ClientPacketListenerMixin",
+     "entity.entities_stick_sublevels.EntityHitboxDebugRendererMixin",
+@@ -51,6 +54,7 @@
      "particle.ParticleGroupMixin",
      "particle.ParticleMixin",
      "particle.SuspendedParticleMixin",
@@ -5732,7 +5815,7 @@ index 039132e..9dc744a 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -67,6 +70,9 @@
+@@ -67,6 +71,9 @@
      "sublevel_render.RenderSectionMixin",
      "sublevel_render.block_entity_render.LevelExtractorMixin",
      "sublevel_render.block_entity_render.LevelRendererMixin",
@@ -5742,7 +5825,7 @@ index 039132e..9dc744a 100644
      "sublevel_render.impl.vanilla.ChunkSectionsToRenderMixin",
      "sublevel_render.impl.vanilla.CompileTaskMixin",
      "sublevel_render.impl.vanilla.LevelRendererMixin",
-@@ -77,6 +83,10 @@
+@@ -77,6 +84,10 @@
      "sublevel_sounds.ClientLevelMixin",
      "sublevel_sounds.SoundEngineMixin",
      "toast.IntegratedServerMixin",
@@ -5753,7 +5836,7 @@ index 039132e..9dc744a 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -100,6 +110,8 @@
+@@ -100,6 +111,8 @@
      "compatibility.scalablelux.BlockStarLightEngineMixin",
      "compatibility.scalablelux.StarLightEngineMixin",
      "compatibility.scalablelux.StarLightInterfaceMixin",
@@ -5762,7 +5845,7 @@ index 039132e..9dc744a 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +201,7 @@
+@@ -189,6 +202,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -5770,7 +5853,7 @@ index 039132e..9dc744a 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +216,7 @@
+@@ -203,6 +217,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -5778,7 +5861,7 @@ index 039132e..9dc744a 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +226,8 @@
+@@ -212,6 +227,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",

@@ -16,6 +16,9 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
+import javax.imageio.ImageIO;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 
 public final class PlotSailClientGameTest implements FabricClientGameTest {
@@ -61,6 +64,12 @@ public final class PlotSailClientGameTest implements FabricClientGameTest {
                     throw new AssertionError("Expected two nine-block blades, got " + rotor.getContraption().getBlocks().size());
                 }
             });
+            float start = context.computeOnClient(mc -> rotor.getAngle(1));
+            checkRed(context.takeScreenshot("plot-sail"), false);
+            context.waitTicks(16);
+            if (Math.abs(context.computeOnClient(mc -> rotor.getAngle(1)) - start) < 3) {
+                throw new AssertionError("Plot bearing did not rotate");
+            }
             context.runOnClient(mc -> mc.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(HUB.east(60))));
             context.waitTicks(8);
             context.runOnClient(mc -> {
@@ -74,6 +83,27 @@ public final class PlotSailClientGameTest implements FabricClientGameTest {
                     throw new AssertionError("Plot rotor culled with blade tip in frame");
                 }
             });
+            context.waitFor(mc -> Math.abs(Math.cos(Math.toRadians(rotor.getAngle(1)))) > 0.97, 400);
+            checkRed(context.takeScreenshot("plot-sail-tip"), true);
+        }
+    }
+
+    private static void checkRed(Path path, boolean tip) {
+        try {
+            var image = ImageIO.read(path.toFile());
+            int w = image.getWidth(), h = image.getHeight();
+            int red = 0;
+            // Look only at the left edge for the tip, excluding HUD and player hand.
+            for (int y = h / 5; y < 4 * h / 5; y++) {
+                for (int x = tip ? 0 : w / 4; x < (tip ? w / 4 : 3 * w / 4); x++) {
+                    int rgb = image.getRGB(x, y);
+                    int r = rgb >> 16 & 255;
+                    if (r > 65 && r > 2 * (rgb >> 8 & 255) && r > 2 * (rgb & 255)) red++;
+                }
+            }
+            if (red < h * h * 0.002) throw new AssertionError("Missing red sails in " + path);
+        } catch (IOException e) {
+            throw new AssertionError(e);
         }
     }
 }
