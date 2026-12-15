@@ -4,6 +4,7 @@ import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import dev.eriksonn.aeronautics.content.blocks.hot_air.hot_air_burner.HotAirBurnerBlockEntity;
 import dev.eriksonn.aeronautics.index.AeroBlocks;
 import dev.eriksonn.aeronautics.index.AeroSpriteShift;
 import dev.ryanhcode.sable.SableClientConfig;
@@ -97,6 +98,7 @@ public final class VisualParityClientTest implements FabricClientGameTest {
                 checkInstances(context, 0);
             }
             levitite(context, server);
+            balloon(context, server);
             System.out.println("VISUAL_OK");
         } finally {
             context.restoreDefaultGameOptions();
@@ -225,6 +227,49 @@ public final class VisualParityClientTest implements FabricClientGameTest {
             System.out.println("VISUAL panel=" + sign + " changed=" + changed);
             if (changed < 30) throw new AssertionError("Unchanged Levitite center " + sign);
         }
+    }
+
+    private static void balloon(ClientGameTestContext context, TestServerContext server) {
+        var burner = SITE.above(36);
+        server.runOnServer(mc -> {
+            var level = mc.overworld();
+            for (int x = -3; x <= 3; x++) {
+                for (int z = -3; z <= 3; z++) {
+                    for (int y = 2; y <= 8; y++) {
+                        if (y == 8 || Math.abs(x) == 3 || Math.abs(z) == 3) {
+                            level.setBlockAndUpdate(burner.offset(x, y, z), AeroBlocks.WHITE_ENVELOPE_BLOCK.getDefaultState());
+                        }
+                    }
+                }
+            }
+            level.setBlockAndUpdate(burner, AeroBlocks.HOT_AIR_BURNER.getDefaultState());
+            mc.getPlayerList().getPlayers().getFirst().teleportTo(burner.getX() + 0.5, burner.getY() + 1, burner.getZ() + 2.5);
+        });
+        context.waitFor(c -> c.level.getBlockEntity(burner) instanceof HotAirBurnerBlockEntity);
+        context.runOnClient(c -> c.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(burner.above(6))));
+        var cold = screenshot(context, "cold");
+        server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(burner.below(), Blocks.REDSTONE_BLOCK.defaultBlockState()));
+        context.waitFor(c -> c.level.getBlockEntity(burner) instanceof HotAirBurnerBlockEntity heater
+                && heater.getBalloon() != null && heater.getBalloon().isValid() && heater.getClientPredictedVolume() > 0);
+        context.waitTicks(45);
+        // Embers live for 18 ticks and can be behind the camera. Sample
+        // successive particle lifetimes rather than a single random instant.
+        int embers = 0;
+        for (int i = 0; i < 4; i++) {
+            var hot = screenshot(context, "heated-" + i);
+            for (int y = 0; y < hot.getHeight() * 3 / 4; y++) {
+                for (int x = hot.getWidth() / 4; x < hot.getWidth() * 3 / 4; x++) {
+                    int p = hot.getRGB(x, y);
+                    int red = p >> 16 & 255;
+                    if (red > 180 && red > (p & 255) + 60 && red > (cold.getRGB(x, y) >> 16 & 255) + 25) embers++;
+                }
+            }
+            context.waitTicks(14);
+        }
+        System.out.println("VISUAL embers=" + embers);
+        if (embers == 0) throw new AssertionError("No hot-air embers inside the envelope");
+        server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(burner, Blocks.AIR.defaultBlockState()));
+        context.waitFor(c -> c.level.isEmptyBlock(burner));
     }
 
     private static int spinning(Level level, BlockPos center) {

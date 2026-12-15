@@ -397,6 +397,257 @@ index 1244658..e7f98f1 100644
          SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.PROPELLER_BEARING.get()).factory(PropellerBearingVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.GYROSCOPIC_PROPELLER_BEARING.get()).factory(GyroscopicPropellerBearingVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.ENVELOPE_ENCASED_SHAFT.get()).factory(SingleAxisRotatingVisual::shaft).apply();
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/ClientBalloon.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/ClientBalloon.java
+index 36eb2be..d0ec0ba 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/ClientBalloon.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/ClientBalloon.java
+@@ -9,19 +9,14 @@ import net.minecraft.core.BlockPos;
+ import net.minecraft.world.level.Level;
+ import org.jetbrains.annotations.ApiStatus;
+
+-import javax.annotation.Nullable;
+-
+ public class ClientBalloon extends Balloon {
+
+-    @Nullable
+-    private HeatedCulledRenderRegion renderRegion = null;
+-
++    private long lastEffectTick = Long.MIN_VALUE;
+     private boolean leaking;
+
+     @ApiStatus.Internal
+     public ClientBalloon(final Level level, final LevelAccelerator accelerator, final BlockPos controllerPos, final BalloonLayerGraph graph, final ObjectArrayList<BlockEntityLiftingGasProvider> heaters) {
+         super(level, accelerator, controllerPos, graph, heaters);
+-        this.rebuildRenderRegion();
+     }
+
+     @Override
+@@ -36,63 +31,18 @@ public class ClientBalloon extends Balloon {
+     }
+
+     @Override
+-    protected void onHotAirAdded(final BlockPos blockPos) {
+-        super.onHotAirAdded(blockPos);
+-        this.rebuildRenderRegion();
+-    }
+-
+-    @Override
+-    protected void onHotAirAdded(final Iterable<BlockPos> hotAir) {
+-        super.onHotAirAdded(hotAir);
+-        this.rebuildRenderRegion();
+-    }
+-
+-    @Override
+-    protected void onHotAirRemoved(final BlockPos blockPos) {
+-        super.onHotAirRemoved(blockPos);
+-        this.rebuildRenderRegion();
+-    }
+-
+-    @Override
+-    protected void onHotAirRemoved(final Iterable<BlockPos> blockPos) {
+-        super.onHotAirRemoved(blockPos);
+-        this.rebuildRenderRegion();
+-    }
+-
+-    @Override
+-    protected void onRebuilt() {
+-        super.onRebuilt();
+-        this.rebuildRenderRegion();
+-    }
+-
+-    public void rebuildRenderRegion() {
+-        this.freeRenderer();
+-
+-        if (this.capacity > 0) {
+-            this.renderRegion = new HeatedCulledRenderRegion(this.accelerator, this);
+-        }
+-    }
+-
+-    private void freeRenderer() {
+-        if (this.renderRegion != null) {
+-            this.renderRegion.free();
++    public void tick() {
++        super.tick();
++        // The client tick callback also runs while the game is paused.
++        final long tick = this.level.getGameTime();
++        if (tick != this.lastEffectTick && this.isValid() && this.capacity > 0) {
++            this.lastEffectTick = tick;
++            HeatedCulledRenderRegion.emitHeat(this.level, this);
+         }
+-        this.renderRegion = null;
+-    }
+-
+-    @Nullable
+-    public HeatedCulledRenderRegion getRenderRegion() {
+-        return this.renderRegion;
+     }
+
+     @Override
+     public boolean isValid() {
+         return !this.leaking && !this.heaters.isEmpty();
+     }
+-
+-    @Override
+-    public void onRemoved() {
+-        super.onRemoved();
+-        this.freeRenderer();
+-    }
+ }
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/effect/HeatedCulledRenderRegion.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/effect/HeatedCulledRenderRegion.java
+index cf9b8d9..e4aecb6 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/effect/HeatedCulledRenderRegion.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/effect/HeatedCulledRenderRegion.java
+@@ -1,18 +1,64 @@
+ package dev.eriksonn.aeronautics.content.blocks.hot_air.balloon.effect;
+
+-import dev.eriksonn.aeronautics.content.blocks.hot_air.balloon.Balloon;
+-import dev.ryanhcode.sable.util.LevelAccelerator;
+-import org.joml.Matrix4f;
+-import org.lwjgl.system.NativeResource;
++import dev.eriksonn.aeronautics.content.blocks.hot_air.BlockEntityLiftingGasProvider;
++import dev.eriksonn.aeronautics.content.blocks.hot_air.balloon.ClientBalloon;
++import dev.eriksonn.aeronautics.content.blocks.hot_air.balloon.graph.BalloonLayerData;
++import dev.eriksonn.aeronautics.content.particle.HotAirEmberParticleData;
++import net.minecraft.util.RandomSource;
++import net.minecraft.world.level.Level;
+
+-public class HeatedCulledRenderRegion implements NativeResource {
+-    public HeatedCulledRenderRegion(final LevelAccelerator accelerator, final Balloon balloon) {
++import java.util.List;
++
++/** Samples the live gas region instead of building a Veil overlay mesh. */
++public final class HeatedCulledRenderRegion {
++    private static final HotAirEmberParticleData EMBER = new HotAirEmberParticleData();
++
++    private HeatedCulledRenderRegion() {
+     }
+
+-    public void render(final Matrix4f modelView, final Matrix4f projectionMatrix) {
++    public static void emitHeat(final Level level, final ClientBalloon balloon) {
++        // Each heater predicts the entire balloon, not its own share.
++        double volume = 0;
++        for (final BlockEntityLiftingGasProvider heater : balloon.getHeaters()) {
++            final double prediction = heater.getClientPredictedVolume();
++            if (Double.isFinite(prediction)) {
++                volume = Math.max(volume, prediction);
++            }
++        }
++        if (volume == 0) return;
++
++        // Sample once across the height. The 1.3.3 shader's top-down cutoff
++        // controls both the visible layers and the probability of emission.
++        final double fill = Math.min(1.0, volume / balloon.getCapacity());
++        final RandomSource random = level.getRandom();
++        final double height = balloon.getHeight();
++        final double offset = random.nextDouble() * height;
++        if (offset < (1.0 - fill) * (height + 1.0)) return;
++
++        final double y = balloon.getGraph().getMinY() + offset;
++        final List<BalloonLayerData> layers = balloon.getGraph().getLayersAtY((int) Math.floor(y));
++        if (layers.isEmpty()) return;
++        final BalloonLayerData layer = layers.get(random.nextInt(layers.size()));
++
++        emitInLayer(level, random, layer, y);
+     }
+
+-    @Override
+-    public void free() {
++    private static void emitInLayer(final Level level, final RandomSource random, final BalloonLayerData layer, final double y) {
++        // Probe a bounded number of 8x8 masks, even for sparse or split layers.
++        for (int attempt = 0; attempt < 3; attempt++) {
++            final int chunkX = layer.minChunkX + random.nextInt(layer.maxChunkX - layer.minChunkX + 1);
++            final int chunkZ = layer.minChunkZ + random.nextInt(layer.maxChunkZ - layer.minChunkZ + 1);
++            final long key = BalloonLayerData.asLong(chunkX, chunkZ);
++            final long air = layer.getChunks().get(key) & ~layer.getSolidChunks().get(key);
++            if (air == 0) continue;
++
++            // Expand a random one-hot rank into an occupied bit (x high, z low).
++            final int bit = Long.numberOfTrailingZeros(Long.expand(1L << random.nextInt(Long.bitCount(air)), air));
++            final int x = (chunkX << BalloonLayerData.LAYER_CHUNK_SHIFT) + (bit >> BalloonLayerData.LAYER_CHUNK_SHIFT);
++            final int z = (chunkZ << BalloonLayerData.LAYER_CHUNK_SHIFT) + (bit & BalloonLayerData.LAYER_CHUNK_MASK);
++            // Keep plot coordinates: Sable handles distance culling and particle tracking.
++            level.addParticle(EMBER, x + 0.5, y, z + 0.5, 0.5, 0.5, 0.5);
++            return;
++        }
+     }
+ }
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/HotAirBurnerRenderer.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/HotAirBurnerRenderer.java
+index 9690c3d..7f981c1 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/HotAirBurnerRenderer.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/HotAirBurnerRenderer.java
+@@ -12,7 +12,14 @@ import dev.simulated_team.simulated.util.SimColors;
+ import com.zurrtum.create.client.catnip.render.CachedBuffers;
+ import com.zurrtum.create.client.catnip.render.SuperByteBuffer;
+ import com.zurrtum.create.client.ponder.api.level.PonderLevel;
+-import dev.eriksonn.aeronautics.index.client.AeroRenderTypes;
++import com.mojang.blaze3d.vertex.DefaultVertexFormat;
++import com.mojang.renderpearl.api.pipeline.ColorTargetState;
++import com.mojang.renderpearl.api.pipeline.DepthStencilState;
++import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
++import com.mojang.renderpearl.api.pipeline.RenderPipeline;
++import dev.eriksonn.aeronautics.Aeronautics;
++import net.minecraft.client.renderer.BindGroupLayouts;
++import net.minecraft.client.renderer.rendertype.RenderSetup;
+ import net.minecraft.client.Minecraft;
+ import net.minecraft.client.renderer.SubmitNodeCollector;
+ import net.minecraft.client.renderer.rendertype.RenderType;
+@@ -24,6 +31,26 @@ import net.minecraft.world.phys.Vec3;
+ import org.joml.Matrix4f;
+
+ public class HotAirBurnerRenderer extends SmartBlockEntityRenderer<HotAirBurnerBlockEntity> {
++    // The old Veil pipeline declares zero color attachments. Both world paths
++    // submit to a depth-tested main pass with one color attachment on 26.3.
++    static final RenderType FLAME = RenderType.create("aeronautics_hot_air_flame",
++            RenderSetup.builder(RenderPipeline.builder()
++                    .withLocation(Aeronautics.path("pipeline/hot_air_flame"))
++                    .withVertexShader(Aeronautics.path("core/burner_flame"))
++                    .withFragmentShader(Aeronautics.path("core/burner_flame"))
++                    .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
++                    .withBindGroupLayout(BindGroupLayouts.PROJECTION)
++                    .withBindGroupLayout(BindGroupLayouts.FOG)
++                    .withBindGroupLayout(BindGroupLayouts.SAMPLER0)
++                    .withColorTargetState(ColorTargetState.DEFAULT)
++                    .withDepthStencilState(DepthStencilState.DEFAULT)
++                    .withCull(false)
++                    .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
++                    .withPrimitiveTopology(PrimitiveTopology.QUADS)
++                    .build())
++                    .withTexture("Sampler0", Aeronautics.path("textures/effects/fire_palette.png"))
++                    .createRenderSetup());
++
+     private static final float FLAME_ANIMATION_PERIOD = 10.0F / 3.0F;
+     private static final float FLAME_SIZE = 2.0F;
+     private static final float FLAME_QUAD_Y = 4.0F / 16.0F;
+@@ -121,7 +148,7 @@ public class HotAirBurnerRenderer extends SmartBlockEntityRenderer<HotAirBurnerB
+
+         // 调用方之后会 popPose，而 submit 节点是稍后才回放的，所以先拷一份矩阵。
+         final Matrix4f flameMatrix = new Matrix4f(pose);
+-        buffer.submitCustomGeometry(new PoseStack(), AeroRenderTypes.burnerFlame(),
++        buffer.submitCustomGeometry(new PoseStack(), FLAME,
+                 (vertexPose, consumer) -> renderFlame(
+                         flameMatrix,
+                         consumer,
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/IrisBurnerFlameRenderQueue.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/IrisBurnerFlameRenderQueue.java
+index a92613e..1415f44 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/IrisBurnerFlameRenderQueue.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/hot_air_burner/IrisBurnerFlameRenderQueue.java
+@@ -4,7 +4,6 @@ import com.mojang.blaze3d.ProjectionType;
+ import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+ import com.mojang.blaze3d.systems.RenderSystem;
+ import com.mojang.blaze3d.vertex.VertexConsumer;
+-import dev.eriksonn.aeronautics.index.client.AeroRenderTypes;
+ import dev.simulated_team.simulated.content.physics_staff.OptionalShaderMods;
+ import net.minecraft.client.renderer.SubmitNodeCollector;
+ import org.joml.Matrix4f;
+@@ -111,7 +110,7 @@ public final class IrisBurnerFlameRenderQueue {
+             for (final QueuedFlame flame : QUEUED_FLAMES) {
+                 final Matrix4f matrix = flame.matrix;
+                 buffer.submitCustomGeometry(identity,
+-                        AeroRenderTypes.irisCompositeBurnerFlame(),
++                        HotAirBurnerRenderer.FLAME,
+                         (vertexPose, consumer) -> HotAirBurnerRenderer.renderFlame(
+                                 matrix,
+                                 consumer,
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeBlock.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/levitite/LevititeBlock.java
 new file mode 100644
 index 0000000..21cd1ce
