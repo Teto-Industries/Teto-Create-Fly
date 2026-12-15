@@ -265,6 +265,39 @@ index 4c83e04..6e66c28 100644
      }
 
      @Override
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/AbstractSableMixinPlugin.java b/src/main/java/dev/ryanhcode/sable/mixin/AbstractSableMixinPlugin.java
+index cda29cc..a7c3e9e 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/AbstractSableMixinPlugin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/AbstractSableMixinPlugin.java
+@@ -82,13 +82,26 @@ public abstract class AbstractSableMixinPlugin implements IMixinConfigPlugin {
+
+             final String modId = parts[3].equals("mixin") ? parts[5] : parts[6];
+
+-            final boolean isModLoaded = this.modLoadedCache.computeIfAbsent(modId, x -> SableLoaderPlatform.INSTANCE.isModLoaded(modId));
+-            return isModLoaded && MixinConstraints.handleClassAnnotation(mixinClassName, modId);
++            final boolean enabled = this.modLoadedCache.computeIfAbsent(modId, AbstractSableMixinPlugin::compatibilityEnabled);
++            return enabled && MixinConstraints.handleClassAnnotation(mixinClassName, modId);
+         }
+
+         return true;
+     }
+
++    private static boolean compatibilityEnabled(final String modId) {
++        if (!SableLoaderPlatform.INSTANCE.isModLoaded(modId)) return false;
++        if (!modId.equals("vmp")) return true;
++
++        // The on-disk setting does not include VMP's metadata opt-out or its JVM override.
++        try {
++            return Class.forName("com.ishland.vmp.common.config.Config")
++                    .getField("USE_OPTIMIZED_ENTITY_TRACKING").getBoolean(null);
++        } catch (final ReflectiveOperationException e) {
++            throw new IllegalStateException("Cannot determine VMP's effective entity tracking mode", e);
++        }
++    }
++
+     @Override
+     public void acceptTargets(final Set<String> myTargets, final Set<String> otherTargets) {
+     }
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/AllHandleMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/AllHandleMixin.java
 index 2563050..fb86c9e 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/AllHandleMixin.java

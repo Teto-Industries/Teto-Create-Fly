@@ -282,6 +282,22 @@ public final class ServerScalingTests {
         });
     }
 
+    @GameTest
+    public void vmpHooksFollowEffectiveConfig(GameTestHelper helper) throws Exception {
+        boolean enabled = optimizedTracking();
+        checkHook(helper, enabled, "net.minecraft.server.level.ChunkMap$TrackedEntity", "sable$requirePlotObserver");
+        if (FabricLoader.getInstance().isModLoaded("vmp")) {
+            checkHook(helper, enabled, "com.ishland.vmp.common.playerwatching.NearbyEntityTracking", "sable$worldPosition");
+        }
+        helper.succeed();
+    }
+
+    private static void checkHook(GameTestHelper helper, boolean enabled, String target, String hook) throws ClassNotFoundException {
+        boolean applied = Arrays.stream(Class.forName(target).getDeclaredMethods())
+                .anyMatch(method -> method.getName().contains(hook));
+        if (enabled != applied) throw helper.assertionException("VMP optimized=" + enabled + " " + hook + "=" + applied);
+    }
+
     // Dedicated probe: package this class and its nested entrypoints in place of
     // the pair probe. Use scripts/pair's two offline profiles and sync directory.
     private static Path sync(String name) {
