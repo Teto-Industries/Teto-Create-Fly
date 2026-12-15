@@ -4,11 +4,13 @@ import com.zurrtum.create.content.contraptions.AssemblyException;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.render.SubLevelDynamicLights;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
@@ -63,11 +65,25 @@ public final class ServerPerfSyncTests {
                 if (holder.hasChangesToBroadcast()) throw helper.assertionException("Assembly didn't drain");
                 holder.getChunk().setBlockState(plot.above(), Blocks.GLOWSTONE.defaultBlockState(), 0);
                 if (!holder.hasChangesToBroadcast()) throw helper.assertionException("Direct plot edit not queued");
+                var pending = pendingBroadcasts(level.getChunkSource());
+                if (!pending.contains(holder)) throw helper.assertionException("Holder never entered broadcast queue");
+                SubLevelContainer.getContainer(level).removeSubLevel(body, SubLevelRemovalReason.REMOVED);
+                if (pending.contains(holder)) throw helper.assertionException("Removed plot still queued for broadcast");
                 helper.succeed();
             } finally {
                 body.markRemoved();
             }
         });
+    }
+
+    private static java.util.Set<?> pendingBroadcasts(ServerChunkCache cache) {
+        try {
+            var field = ServerChunkCache.class.getDeclaredField("chunkHoldersToBroadcast");
+            field.setAccessible(true);
+            return (java.util.Set<?>) field.get(cache);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 
     @GameTest

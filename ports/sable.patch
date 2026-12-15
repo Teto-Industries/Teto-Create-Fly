@@ -484,6 +484,39 @@ index 23e0d83..ae77d48 100644
          for (final Map.Entry<BlockPos, BlockEntity> entry : self.getBlockEntities().entrySet()) {
              final BlockEntity be = entry.getValue();
              final BlockState state = self.getBlockState(entry.getKey());
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/plot/ServerChunkCacheMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/plot/ServerChunkCacheMixin.java
+index 56ede3b..16d7d9a 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/plot/ServerChunkCacheMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/plot/ServerChunkCacheMixin.java
+@@ -2,6 +2,7 @@ package dev.ryanhcode.sable.mixin.plot;
+
+ import com.mojang.datafixers.DataFixer;
+ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
++import dev.ryanhcode.sable.mixinterface.plot.PlotBroadcasts;
+ import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.SectionPos;
+@@ -33,7 +34,7 @@ import java.util.function.Supplier;
+  * Makes the chunk access methods in server chunk caches use the plot system.
+  */
+ @Mixin(ServerChunkCache.class)
+-public class ServerChunkCacheMixin {
++public class ServerChunkCacheMixin implements PlotBroadcasts {
+
+     @Shadow
+     @Final
+@@ -43,6 +44,11 @@ public class ServerChunkCacheMixin {
+     @Final
+     private Set<ChunkHolder> chunkHoldersToBroadcast;
+
++    @Override
++    public void sable$cancelBroadcast(final PlotChunkHolder holder) {
++        this.chunkHoldersToBroadcast.remove(holder);
++    }
++
+     @Unique
+     private EmptyLevelChunk sable$emptyChunk;
+
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
 index b42abe2..6d4f5a3 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
@@ -530,6 +563,19 @@ index 3143252..4b65f1b 100644
      void sable$setSubLevelOrientation(Quaternionf orientation);
 
      void sable$setSubLevelScale(Vector3f scale);
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/plot/PlotBroadcasts.java b/src/main/java/dev/ryanhcode/sable/mixinterface/plot/PlotBroadcasts.java
+new file mode 100644
+index 0000000..b85b236
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixinterface/plot/PlotBroadcasts.java
+@@ -0,0 +1,7 @@
++package dev.ryanhcode.sable.mixinterface.plot;
++
++import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
++
++public interface PlotBroadcasts {
++    void sable$cancelBroadcast(PlotChunkHolder holder);
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java b/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java
 index a13e2a3..1da3e83 100644
 --- a/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java
@@ -993,11 +1039,25 @@ index a13e2a3..1da3e83 100644
      }
 
      public static final class OwnLightMask {
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/plot/ClientLevelPlot.java b/src/main/java/dev/ryanhcode/sable/sublevel/plot/ClientLevelPlot.java
+index 221a89d..448654a 100644
+--- a/src/main/java/dev/ryanhcode/sable/sublevel/plot/ClientLevelPlot.java
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/plot/ClientLevelPlot.java
+@@ -48,7 +48,8 @@ public class ClientLevelPlot extends LevelPlot {
+     }
+
+     @Override
+-    protected void onRemoveChunkHolder(final LevelChunk levelChunk) {
++    protected void onRemoveChunkHolder(final PlotChunkHolder holder) {
++        final LevelChunk levelChunk = holder.getChunk();
+         ((ClientLevel) levelChunk.getLevel()).unload(levelChunk);
+     }
+
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java b/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java
-index bbb0332..1047a61 100644
+index bbb0332..d75998d 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java
-@@ -387,8 +387,10 @@ public abstract class LevelPlot {
+@@ -387,17 +387,19 @@ public abstract class LevelPlot {
              final LevelChunk levelChunk = chunk.getChunk();
              assert levelChunk != null;
 
@@ -1007,8 +1067,19 @@ index bbb0332..1047a61 100644
              levelChunk.setLoaded(false);
 +            SableChunkEventPlatform.INSTANCE.onOldChunkInvalid(levelChunk);
 
-             this.onRemoveChunkHolder(levelChunk);
+-            this.onRemoveChunkHolder(levelChunk);
++            this.onRemoveChunkHolder(chunk);
          }
+
+         this.loadedChunks.clear();
+         this.localBounds = null;
+     }
+
+-    protected abstract void onRemoveChunkHolder(final LevelChunk levelChunk);
++    protected abstract void onRemoveChunkHolder(final PlotChunkHolder holder);
+
+     /**
+      * Expands the plot if necessary to include the given block and adjacent neighbors
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/plot/PlotChunkHolder.java b/src/main/java/dev/ryanhcode/sable/sublevel/plot/PlotChunkHolder.java
 index cba73af..bb4b8b7 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/plot/PlotChunkHolder.java
@@ -1115,6 +1186,35 @@ index cba73af..bb4b8b7 100644
      /**
       * @return the bounding box of this chunk holder
       */
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/plot/ServerLevelPlot.java b/src/main/java/dev/ryanhcode/sable/sublevel/plot/ServerLevelPlot.java
+index 85c2aaf..d5d61b6 100644
+--- a/src/main/java/dev/ryanhcode/sable/sublevel/plot/ServerLevelPlot.java
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/plot/ServerLevelPlot.java
+@@ -10,6 +10,7 @@ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+ import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+ import dev.ryanhcode.sable.compatibility.LightEngineCompat;
+ import dev.ryanhcode.sable.index.SableTags;
++import dev.ryanhcode.sable.mixinterface.plot.PlotBroadcasts;
+ import dev.ryanhcode.sable.mixinterface.plot.serialization.LevelChunkTicksExtension;
+ import dev.ryanhcode.sable.platform.SableChunkEventPlatform;
+ import dev.ryanhcode.sable.platform.SablePlotPlatform;
+@@ -156,12 +157,14 @@ public class ServerLevelPlot extends LevelPlot {
+     }
+
+     @Override
+-    protected void onRemoveChunkHolder(final LevelChunk levelChunk) {
++    protected void onRemoveChunkHolder(final PlotChunkHolder holder) {
++        final LevelChunk levelChunk = holder.getChunk();
+         final ChunkPos pos = levelChunk.getPos();
+         final ServerLevel serverLevel = this.getSubLevel().getLevel();
+
+         if (serverLevel.getChunkSource() instanceof final ServerChunkCache cache) {
+-            cache.chunkMap.updatingChunkMap.remove(pos.pack());
++            ((PlotBroadcasts) cache).sable$cancelBroadcast(holder);
++            cache.chunkMap.updatingChunkMap.remove(pos.pack(), holder);
+             cache.chunkMap.modified = true;
+         }
+
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java
 index 8396bf6..1b0aea1 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java
