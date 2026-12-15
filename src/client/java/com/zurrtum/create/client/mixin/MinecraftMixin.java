@@ -148,8 +148,12 @@ public abstract class MinecraftMixin {
         RendererReloadCache.onReloadLevelRenderer();
     }
 
-    @Inject(method = "renderFrame(Z)V", at = @At("HEAD"))
+    @Inject(method = "renderFrame(Z)V", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/DeltaTracker$Timer;advanceRealTime(J)V", shift = At.Shift.AFTER))
     private void rotateOnTurntable(boolean renderLevel, CallbackInfo ci) {
+        if (!renderLevel) {
+            return;
+        }
         Minecraft mc = (Minecraft) (Object) this;
         TurntableHandler.gameRenderFrame(mc, mc.getDeltaTracker());
     }

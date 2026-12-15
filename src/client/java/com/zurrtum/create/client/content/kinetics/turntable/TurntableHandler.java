@@ -14,11 +14,12 @@ import net.minecraft.world.phys.Vec3;
 public class TurntableHandler {
     public static void gameRenderFrame(Minecraft mc, DeltaTracker delta) {
         LocalPlayer player = mc.player;
-        if (mc.gameMode == null || player == null || !player.onGround() || mc.isPaused()) {
+        ClientLevel level = mc.level;
+        if (mc.gameMode == null || level == null || player == null || !player.onGround() || mc.isPaused()
+            || level.tickRateManager().isFrozen()) {
             return;
         }
         BlockPos pos = player.getOnPos();
-        ClientLevel level = mc.level;
         if (!level.getBlockState(pos).is(AllBlocks.TURNTABLE)) {
             return;
         }
@@ -35,8 +36,7 @@ public class TurntableHandler {
         if (radius > 0.25) {
             speed *= (float) Mth.clamp((0.5 - radius) * 2, 0, 1);
         }
-        float yaw = speed * delta.getGameTimeDeltaPartialTick(false);
-        player.setYRot(player.getYRot() - yaw);
-        player.yBodyRot -= yaw;
+        player.setYRot(player.getYRot() - speed);
+        player.yBodyRot -= speed;
     }
 }

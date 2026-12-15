@@ -55,6 +55,33 @@ public final class ModifierClientGameTest implements FabricClientGameTest {
                     throw new AssertionError("Turntable yaw/body deltas: " + (player.getYRot() - yaw)
                             + "/" + (player.yBodyRot - body));
                 }
+                for (int fps : new int[]{20, 60}) {
+                    var timer = new DeltaTracker.Timer(20, 0, ms -> ms);
+                    player.setYRot(0);
+                    player.yBodyRot = 0;
+                    for (int frame = 1; frame <= fps; frame++) {
+                        long now = frame * 1000L / fps;
+                        timer.advanceGameTime(now);
+                        timer.advanceRealTime(now);
+                        TurntableHandler.gameRenderFrame(client, timer);
+                    }
+                    if (Math.abs(player.getYRot() + 400) > 0.001f || Math.abs(player.yBodyRot + 400) > 0.001f) {
+                        throw new AssertionError("One second at " + fps + " FPS rotated by " + player.getYRot());
+                    }
+                }
+                var ticks = client.level.tickRateManager();
+                ticks.setFrozen(true);
+                try {
+                    float frozenYaw = player.getYRot();
+                    TurntableHandler.gameRenderFrame(client, DeltaTracker.ONE);
+                    if (player.getYRot() != frozenYaw) {
+                        throw new AssertionError("Frozen turntable rotated the player");
+                    }
+                } finally {
+                    ticks.setFrozen(false);
+                }
+                player.setYRot(yaw - 20);
+                player.yBodyRot = body - 20;
                 player.setPos(player.getX() + 0.375, player.getY(), player.getZ());
                 TurntableHandler.gameRenderFrame(client, DeltaTracker.ONE);
                 if (Math.abs(player.getYRot() - yaw + 25) > 0.001f) {
