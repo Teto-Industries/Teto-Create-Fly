@@ -632,10 +632,10 @@ index 0000000..b85b236
 +    void sable$cancelBroadcast(PlotChunkHolder holder);
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java b/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java
-index a13e2a3..1da3e83 100644
+index a13e2a3..7214a05 100644
 --- a/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java
 +++ b/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java
-@@ -1,14 +1,18 @@
+@@ -1,22 +1,29 @@
  package dev.ryanhcode.sable.render;
 
 +import dev.ryanhcode.sable.SableConfig;
@@ -654,7 +654,9 @@ index a13e2a3..1da3e83 100644
  import net.minecraft.world.level.Level;
  import net.minecraft.world.level.chunk.LevelChunk;
  import net.minecraft.world.level.block.state.BlockState;
-@@ -17,6 +21,8 @@ import org.joml.Vector3d;
+ import net.minecraft.world.level.lighting.LevelLightEngine;
++import org.joml.Quaterniond;
+ import org.joml.Vector3d;
 
  import java.util.ArrayDeque;
  import java.util.ArrayList;
@@ -663,7 +665,7 @@ index a13e2a3..1da3e83 100644
  import java.util.IdentityHashMap;
  import java.util.List;
  import java.util.Map;
-@@ -29,12 +35,7 @@ import java.util.Map;
+@@ -29,12 +36,7 @@ import java.util.Map;
  public final class SubLevelDynamicLights {
      private static final Map<LevelLightEngine, DynamicLightState> LIGHTS_BY_ENGINE =
              new IdentityHashMap<>();
@@ -677,7 +679,7 @@ index a13e2a3..1da3e83 100644
      private static final ThreadLocal<ArrayDeque<DynamicLightState>> ACTIVE_STATES =
              ThreadLocal.withInitial(ArrayDeque::new);
 
-@@ -43,7 +44,12 @@ public final class SubLevelDynamicLights {
+@@ -43,7 +45,12 @@ public final class SubLevelDynamicLights {
 
      public static void tick(final Level level) {
          final LevelLightEngine lightEngine = level.getLightEngine();
@@ -691,7 +693,7 @@ index a13e2a3..1da3e83 100644
          final DynamicLightState previousState;
 
          synchronized (LIGHTS_BY_ENGINE) {
-@@ -53,7 +59,9 @@ public final class SubLevelDynamicLights {
+@@ -53,7 +60,9 @@ public final class SubLevelDynamicLights {
          // A source can occupy an otherwise empty parent-world section. Keep
          // those sections active so the vanilla light engine will process it.
          for (final long packedSection : nextState.sections) {
@@ -702,7 +704,7 @@ index a13e2a3..1da3e83 100644
          }
 
          if (previousState != null) {
-@@ -64,9 +72,16 @@ public final class SubLevelDynamicLights {
+@@ -64,9 +73,16 @@ public final class SubLevelDynamicLights {
              }
          }
 
@@ -721,7 +723,7 @@ index a13e2a3..1da3e83 100644
          }
 
          for (final Long2ObjectMap.Entry<BlockState> entry : nextState.blocks.long2ObjectEntrySet()) {
-@@ -98,8 +113,16 @@ public final class SubLevelDynamicLights {
+@@ -98,8 +114,16 @@ public final class SubLevelDynamicLights {
          }
      }
 
@@ -738,7 +740,7 @@ index a13e2a3..1da3e83 100644
              LIGHTS_BY_ENGINE.remove(level.getLightEngine());
          }
      }
-@@ -154,127 +177,226 @@ public final class SubLevelDynamicLights {
+@@ -154,127 +178,232 @@ public final class SubLevelDynamicLights {
          }
      }
 
@@ -887,6 +889,8 @@ index a13e2a3..1da3e83 100644
 +        private final List<Map.Entry<BlockPos, BlockState>> blockers = new ArrayList<>();
 +        private final Long2ObjectOpenHashMap<LevelChunk> terrain = new Long2ObjectOpenHashMap<>();
 +        private final Vector3d center = new Vector3d();
++        private final Quaterniond from = new Quaterniond();
++        private final Quaterniond to = new Quaterniond();
 +        private final BlockPos.MutableBlockPos voxel = new BlockPos.MutableBlockPos();
 +        private Pose3d pose;
 +        private long[] positions = new long[0];
@@ -989,8 +993,12 @@ index a13e2a3..1da3e83 100644
              }
 +            final double translation = current.position().distance(pose.position());
 +            if (current.orientation().equals(pose.orientation())) return translation == 0 || translation < margin;
-+            final double dot = Math.abs(current.orientation().dot(pose.orientation()));
-+            final double rotation = 2 * radius * Math.sqrt(Math.max(0, 1 - dot * dot));
++            // Float packet components need not have unit length. The chord uses
++            // sin(acos(dot)) directly, without computing the angle.
++            pose.orientation().normalize(from);
++            current.orientation().normalize(to);
++            final double dot = Math.min(1, Math.abs(from.dot(to)));
++            final double rotation = 2 * radius * Math.sqrt(1 - dot * dot);
 +            return translation + rotation < margin;
 +        }
 
@@ -1067,7 +1075,7 @@ index a13e2a3..1da3e83 100644
      }
 
      private static void restoreSectionStatus(
-@@ -283,7 +405,7 @@ public final class SubLevelDynamicLights {
+@@ -283,7 +412,7 @@ public final class SubLevelDynamicLights {
              final long packedSection
      ) {
          final SectionPos sectionPos = SectionPos.of(packedSection);
@@ -1076,7 +1084,7 @@ index a13e2a3..1da3e83 100644
              return;
          }
 
-@@ -297,12 +419,11 @@ public final class SubLevelDynamicLights {
+@@ -297,12 +426,11 @@ public final class SubLevelDynamicLights {
          lightEngine.updateSectionStatus(sectionPos, chunk.getSection(sectionIndex).hasOnlyAir());
      }
 

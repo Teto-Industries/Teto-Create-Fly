@@ -50,6 +50,38 @@ public final class ServerPerfSyncTests {
     }
 
     @GameTest
+    public void roundedRotationCrossesVoxelBoundary(final GameTestHelper helper) throws AssemblyException {
+        final var level = helper.getLevel();
+        final var source = helper.absolutePos(new BlockPos(2, 2, 2));
+        level.setBlockAndUpdate(source, Blocks.GLOWSTONE.defaultBlockState());
+        final var assembly = SimAssemblyHelper.assembleFromSingleBlock(level, source, source, true, true);
+        if (assembly == null || !(assembly.subLevel() instanceof ServerSubLevel body)) {
+            throw helper.assertionException("Expected a moving lamp");
+        }
+        try {
+            final var plot = source.offset(assembly.offset());
+            final var pose = body.logicalPose();
+            pose.rotationPoint().set(plot.getX() - 3.5, plot.getY() + 0.5, plot.getZ() + 0.5);
+            pose.position().set(source.getX() - 3.5, source.getY() + 0.5, source.getZ() + 0.001);
+            pose.orientation().identity();
+            SubLevelDynamicLights.tick(level);
+            if (SubLevelDynamicLights.getOwnLightMask(level.getLightEngine(), body).upperBound(source.asLong()) != 15) {
+                throw helper.assertionException("Missing initial lamp");
+            }
+            // cos(0.0002) rounds to 1 in a float packet. The raw dot with identity is still 1.
+            pose.orientation().set(0, 0.0002f, 0, 1);
+            SubLevelDynamicLights.tick(level);
+            SubLevelDynamicLights.tick(level);
+            if (SubLevelDynamicLights.getOwnLightMask(level.getLightEngine(), body).upperBound(source.north().asLong()) != 15) {
+                throw helper.assertionException("Float rotation left the lamp in the previous voxel");
+            }
+            helper.succeed();
+        } finally {
+            body.markRemoved();
+        }
+    }
+
+    @GameTest
     public void directPlotWriteQueuesVanillaBroadcast(final GameTestHelper helper) throws AssemblyException {
         final var level = helper.getLevel();
         final var source = helper.absolutePos(new BlockPos(2, 2, 2));
