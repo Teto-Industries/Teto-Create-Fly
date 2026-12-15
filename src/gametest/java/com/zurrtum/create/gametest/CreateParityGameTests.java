@@ -1,6 +1,7 @@
 package com.zurrtum.create.gametest;
 
 import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.AllDataComponents;
 import com.zurrtum.create.AllItems;
 import com.zurrtum.create.AllSynchedDatas;
 import com.zurrtum.create.api.behaviour.BlockEntityBehaviour;
@@ -11,24 +12,31 @@ import com.zurrtum.create.content.contraptions.actors.harvester.HarvesterMovemen
 import com.zurrtum.create.content.equipment.toolbox.ToolboxBlockEntity;
 import com.zurrtum.create.content.equipment.toolbox.ToolboxMenu;
 import com.zurrtum.create.content.fluids.FluidNetwork;
+import com.zurrtum.create.content.fluids.drain.ItemDrainBlockEntity;
 import com.zurrtum.create.content.fluids.spout.FillingBySpout;
 import com.zurrtum.create.content.fluids.tank.FluidTankBlockEntity;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.transport.BeltInventory;
 import com.zurrtum.create.content.kinetics.belt.transport.TransportedItemStack;
+import com.zurrtum.create.content.kinetics.mechanicalArm.AllArmInteractionPointTypes;
 import com.zurrtum.create.content.kinetics.mechanicalArm.ArmBlockEntity;
 import com.zurrtum.create.content.kinetics.mechanicalArm.ArmInteractionPoint;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import com.zurrtum.create.content.kinetics.press.MechanicalPressBlockEntity;
 import com.zurrtum.create.content.logistics.chute.SmartChuteBlockEntity;
+import com.zurrtum.create.content.logistics.funnel.FunnelBlock;
 import com.zurrtum.create.content.logistics.packagePort.postbox.PostboxBlock;
+import com.zurrtum.create.content.processing.basin.BasinBlockEntity;
 import com.zurrtum.create.content.redstone.thresholdSwitch.ThresholdSwitchBlockEntity;
 import com.zurrtum.create.content.trains.track.TrackBlock;
 import com.zurrtum.create.foundation.blockEntity.behaviour.animatedContainer.AnimatedContainerBehaviour;
 import com.zurrtum.create.foundation.blockEntity.behaviour.filtering.ServerFilteringBehaviour;
+import com.zurrtum.create.foundation.blockEntity.behaviour.inventory.InvManipulationBehaviour;
 import com.zurrtum.create.foundation.fluid.FluidHelper;
+import com.zurrtum.create.foundation.item.ItemHelper.ExtractionCountMode;
 import com.zurrtum.create.foundation.item.ItemHelper;
+import com.zurrtum.create.foundation.recipe.ItemCopyingRecipe;
 import com.zurrtum.create.infrastructure.fluids.FluidInventory;
 import com.zurrtum.create.infrastructure.fluids.FluidStack;
 import com.zurrtum.create.infrastructure.packet.c2s.ConfigureThresholdSwitchPacket;
@@ -48,13 +56,16 @@ import net.minecraft.nbt.StringTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.storage.TagValueInput;
@@ -488,6 +499,93 @@ public final class CreateParityGameTests {
         network.tick();
         if (original == null || seen.get() == original || seen.get() != pipe.get()) {
             throw helper.assertionException("Fluid network retained a detached source");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void armFindsBasinProductPastLeftoverInput(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        var state = AllBlocks.BASIN.defaultBlockState();
+        level.setBlockAndUpdate(pos, state);
+        level.setBlockAndUpdate(pos.east(), AllBlocks.MECHANICAL_ARM.defaultBlockState());
+        var arm = (ArmBlockEntity) level.getBlockEntity(pos.east());
+        var inventory = ((BasinBlockEntity) level.getBlockEntity(pos)).itemCapability;
+        inventory.setItem(0, new ItemStack(Items.QUARTZ, 5));
+        inventory.setItem(9, new ItemStack(Items.GRANITE, 2));
+        var point = AllArmInteractionPointTypes.BASIN.createPoint(level, pos, state);
+        var result = point.extract(arm, (stack, count) -> stack.is(Items.GRANITE) ? count - 1 : count);
+        if (!result.is(Items.GRANITE) || result.getCount() != 1 || inventory.getItem(9).getCount() != 1
+                || inventory.getItem(0).getCount() != 5) {
+            throw helper.assertionException("Filtered arm did not extract just one granite");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void brassFunnelUnderFurnaceTakesResult(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlockAndUpdate(pos.above(), Blocks.FURNACE.defaultBlockState());
+        var furnace = (FurnaceBlockEntity) level.getBlockEntity(pos.above());
+        furnace.setItem(1, new ItemStack(Items.COAL, 4));
+        furnace.setItem(2, new ItemStack(Items.IRON_INGOT, 3));
+        level.setBlockAndUpdate(pos, AllBlocks.BRASS_FUNNEL.defaultBlockState()
+                .setValue(FunnelBlock.FACING, Direction.DOWN).setValue(FunnelBlock.EXTRACTING, true));
+        var funnel = BlockEntityBehaviour.get(level.getBlockEntity(pos), InvManipulationBehaviour.TYPE);
+        funnel.findNewCapability();
+        var output = funnel.extract(ExtractionCountMode.UPTO, 1);
+        if (!output.is(Items.IRON_INGOT) || output.getCount() != 1 || furnace.getItem(2).getCount() != 2
+                || furnace.getItem(1).getCount() != 4) {
+            throw helper.assertionException("Funnel extracted " + output + " instead of the furnace result");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void drainAcceptsOneBucketOnRepeatedContact(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        var state = AllBlocks.ITEM_DRAIN.defaultBlockState();
+        level.setBlockAndUpdate(pos, state);
+        var bucket = new ItemEntity(level, pos.getX() + 0.5, pos.getY() + 1, pos.getZ() + 0.5,
+                new ItemStack(Items.WATER_BUCKET));
+        state.getBlock().stepOn(level, pos, state, bucket);
+        state.getBlock().stepOn(level, pos, state, bucket);
+        var held = ((ItemDrainBlockEntity) level.getBlockEntity(pos)).getHeldItemStack();
+        if (bucket.isAlive() || !held.is(Items.WATER_BUCKET) || held.getCount() != 1) {
+            throw helper.assertionException("Drain did not take exactly one water bucket");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void copiedSchedulesStackWithOriginal(GameTestHelper helper) {
+        var original = new ItemStack(AllItems.SCHEDULE);
+        var schedule = new CompoundTag();
+        schedule.putBoolean("Cyclic", true);
+        original.set(AllDataComponents.TRAIN_SCHEDULE, schedule);
+        var input = CraftingInput.of(2, 1, List.of(original, new ItemStack(AllItems.SCHEDULE)));
+        var copies = ItemCopyingRecipe.INSTANCE.assemble(input);
+        if (copies.getCount() != 2 || !ItemStack.isSameItemSameComponents(original, copies)) {
+            throw helper.assertionException("Schedule copies no longer stack with their original");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void emptyFilterPreservesRequestedCount(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlockAndUpdate(pos, AllBlocks.SMART_CHUTE.defaultBlockState());
+        var filter = BlockEntityBehaviour.get(level.getBlockEntity(pos), ServerFilteringBehaviour.TYPE);
+        filter.upTo = false;
+        filter.count = 32;
+        filter.setFilter(new ItemStack(Items.ENDER_PEARL));
+        filter.setFilter(ItemStack.EMPTY);
+        if (filter.count != 16 || !filter.getFilter().isEmpty()) {
+            throw helper.assertionException("Clearing an exact pearl filter should keep the stack limit of 16");
         }
         helper.succeed();
     }
