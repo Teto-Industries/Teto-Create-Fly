@@ -338,10 +338,10 @@ index 63f9019..26145ab 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..ede62d3 100644
+index d94a701..ee0ef26 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,29 @@
+@@ -6,16 +6,30 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -368,6 +368,7 @@ index d94a701..ede62d3 100644
 +      "dev.eriksonn.aeronautics.gametest.PlungerClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.AssemblerPonderClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.RotorClientGameTest",
++      "dev.eriksonn.aeronautics.gametest.TorsionSpringClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.DirectEntityRenderGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientSkullRenderGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientPhysicsCollisionGameTest",
@@ -1211,6 +1212,48 @@ index a5ca634..fa84b0a 100644
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.MODULATING_LINKED_RECEIVER.get()).factory(ModulatingLinkVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.REDSTONE_INDUCTOR.get()).factory(RedstoneInductorVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.DIRECTIONAL_GEARSHIFT.get()).factory(SplitShaftVisual::new).apply();
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SmartBlockEntityRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SmartBlockEntityRenderer.java
+index f9581ae..d994220 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SmartBlockEntityRenderer.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SmartBlockEntityRenderer.java
+@@ -1,6 +1,7 @@
+ package dev.simulated_team.simulated.compat.create;
+
+ import com.mojang.blaze3d.vertex.PoseStack;
++import dev.ryanhcode.sable.Sable;
+ import net.minecraft.client.renderer.SubmitNodeCollector;
+ import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
+ import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
+@@ -34,6 +35,7 @@ public class SmartBlockEntityRenderer<T extends net.minecraft.world.level.block.
+             createRenderer.extractRenderState(smartBlockEntity, state.createState, partialTicks, cameraPos, crumblingOverlay);
+         }
+         state.blockEntity = blockEntity;
++        state.inSubLevel = Sable.HELPER.getContaining(blockEntity) != null;
+         state.partialTicks = partialTicks;
+     }
+
+@@ -46,7 +48,13 @@ public class SmartBlockEntityRenderer<T extends net.minecraft.world.level.block.
+             return;
+         }
+
+-        renderSafe(state.blockEntity, state.partialTicks, poseStack, queue, state.lightCoords, OverlayTexture.NO_OVERLAY);
++        // Sable submits plot block entities through the normal dispatcher. Flywheel's terrain
++        // visuals cannot replace the animated parts under the plot transform.
++        if (state.inSubLevel) {
++            renderExplicitlyInSubLevel(state.blockEntity, state.partialTicks, poseStack, queue, state.lightCoords, OverlayTexture.NO_OVERLAY);
++        } else {
++            renderSafe(state.blockEntity, state.partialTicks, poseStack, queue, state.lightCoords, OverlayTexture.NO_OVERLAY);
++        }
+     }
+
+     protected boolean shouldSkipLegacyRender(final T blockEntity) {
+@@ -90,5 +98,6 @@ public class SmartBlockEntityRenderer<T extends net.minecraft.world.level.block.
+                 new com.zurrtum.create.client.foundation.blockEntity.renderer.SmartBlockEntityRenderer.SmartRenderState();
+         private T blockEntity;
+         private float partialTicks;
++        private boolean inSubLevel;
+     }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java
 index 58ae01e..2b7f643 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java
@@ -1255,6 +1298,19 @@ index 3c515a4..0b3cfaa 100644
      }
 
      @Override
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/gimbal_sensor/GimbalSensorRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/gimbal_sensor/GimbalSensorRenderer.java
+index 23851b8..5aad270 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/gimbal_sensor/GimbalSensorRenderer.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/gimbal_sensor/GimbalSensorRenderer.java
+@@ -29,7 +29,7 @@ public class GimbalSensorRenderer extends SafeBlockEntityRenderer<GimbalSensorBl
+     protected void renderSafe(final GimbalSensorBlockEntity be, final float partialTicks, final PoseStack ms, final SubmitNodeCollector buffer, final int light, final int overlay) {
+         FilteringRenderer.renderOnBlockEntity(be, partialTicks, ms, buffer, light, overlay);
+
+-        if (VisualizationManager.supportsVisualization(be.getLevel())) {
++        if (VisualizationManager.supportsVisualization(be.getLevel()) && !isRenderingInSubLevel()) {
+             return;
+         }
+
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/merging_glue/MergingGlueBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/merging_glue/MergingGlueBlockEntity.java
 index 47cf4e7..93d622c 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/merging_glue/MergingGlueBlockEntity.java
