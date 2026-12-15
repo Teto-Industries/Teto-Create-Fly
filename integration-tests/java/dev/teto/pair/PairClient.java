@@ -10,11 +10,12 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.block.MovingBlockRenderState;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -63,8 +64,10 @@ public final class PairClient implements ClientModInitializer {
         }
     }
 
-    public static void onPlotBlock(MovingBlockRenderState state) {
-        if (edited != null && edited.equals(state.blockPos)) submitted = state.blockState.getBlock();
+    public static void onPlotSection(long node, LevelChunkSection section) {
+        if (edited != null && SectionPos.asLong(edited) == node) {
+            submitted = section.getBlockState(edited.getX() & 15, edited.getY() & 15, edited.getZ() & 15).getBlock();
+        }
     }
 
     public interface FlightOwner {
