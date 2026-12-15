@@ -78,10 +78,7 @@ public class ArmBlockEntity extends KineticBlockEntity implements TransformableB
     public enum Phase implements StringRepresentable {
         SEARCH_INPUTS, MOVE_TO_INPUT, SEARCH_OUTPUTS, MOVE_TO_OUTPUT, DANCING;
 
-        public static final Codec<Phase> CODEC = Codec.withAlternative(
-            StringRepresentable.fromEnum(Phase::values),
-            StringRepresentable.fromEnumWithMapping(Phase::values, name -> name.toUpperCase(Locale.ROOT))
-        );
+        public static final Codec<Phase> CODEC = CreateCodecs.caseInsensitiveEnum(Phase.values());
 
         @Override
         public String getSerializedName() {
@@ -633,7 +630,7 @@ public class ArmBlockEntity extends KineticBlockEntity implements TransformableB
 
         super.read(view, clientPacket);
         heldItem = view.read("HeldItem", ItemStack.CODEC).orElse(ItemStack.EMPTY);
-        phase = view.read("Phase", Phase.CODEC).orElse(Phase.SEARCH_INPUTS);
+        phase = view.read("Phase", Phase.CODEC).orElse(heldItem.isEmpty() ? Phase.SEARCH_INPUTS : Phase.SEARCH_OUTPUTS);
         chasedPointIndex = view.getIntOr("TargetPointIndex", 0);
         chasedPointProgress = view.getFloatOr("MovementProgress", 0);
         interactionPointTag = view.read("InteractionPoints", CreateCodecs.NBT_LIST_CODEC).orElseGet(ListTag::new);

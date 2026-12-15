@@ -403,9 +403,37 @@ public final class CreateParityGameTests {
                 throw helper.assertionException("Fly arm mode did not round trip");
             }
         }
+        tag.putString("Mode", "Take");
+        if (codec.parse(NbtOps.INSTANCE, tag).getOrThrow().getMode() != ArmInteractionPoint.Mode.TAKE
+                || ArmInteractionPoint.deserialize(tag, level, anchor).getMode() != ArmInteractionPoint.Mode.TAKE) {
+            throw helper.assertionException("Lost mixed-case arm mode");
+        }
         var phase = ArmBlockEntity.Phase.CODEC.parse(NbtOps.INSTANCE, StringTag.valueOf("MOVE_TO_OUTPUT"));
         if (phase.getOrThrow() != ArmBlockEntity.Phase.MOVE_TO_OUTPUT) {
             throw helper.assertionException("Lost arm phase");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void armKeepsCargoOnUnknownPhase(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlockAndUpdate(pos, AllBlocks.MECHANICAL_ARM.defaultBlockState());
+        var arm = (ArmBlockEntity) level.getBlockEntity(pos);
+        var problems = new ProblemReporter.Collector();
+        var output = TagValueOutput.createWithContext(problems, level.registryAccess());
+        output.store("HeldItem", ItemStack.CODEC, new ItemStack(Items.DIAMOND));
+        var tag = output.buildResult();
+        tag.putString("Phase", "unknown");
+        arm.loadWithComponents(TagValueInput.create(problems, level.registryAccess(), tag));
+        if (!arm.heldItem.is(Items.DIAMOND) || arm.phase != ArmBlockEntity.Phase.SEARCH_OUTPUTS) {
+            throw helper.assertionException("Malformed phase exposed held cargo to replacement");
+        }
+        tag.putString("Phase", "Move_To_Output");
+        arm.loadWithComponents(TagValueInput.create(problems, level.registryAccess(), tag));
+        if (arm.phase != ArmBlockEntity.Phase.MOVE_TO_OUTPUT) {
+            throw helper.assertionException("Lost mixed-case arm phase");
         }
         helper.succeed();
     }

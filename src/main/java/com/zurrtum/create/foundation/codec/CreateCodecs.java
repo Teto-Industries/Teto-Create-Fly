@@ -17,6 +17,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
+import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -28,6 +29,11 @@ import java.util.*;
 import java.util.function.Function;
 
 public class CreateCodecs {
+    public static <E extends Enum<E> & StringRepresentable> Codec<E> caseInsensitiveEnum(E[] values) {
+        var lookup = StringRepresentable.createNameLookup(values);
+        return new StringRepresentable.EnumCodec<>(values, name -> lookup.apply(name.toLowerCase(Locale.ROOT)));
+    }
+
     public static final Codec<Integer> INT_STR = Codec.STRING.comapFlatMap(
         string -> {
             try {
