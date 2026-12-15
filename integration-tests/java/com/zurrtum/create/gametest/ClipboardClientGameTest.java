@@ -1,6 +1,8 @@
 package com.zurrtum.create.gametest;
 
 import com.zurrtum.create.client.content.equipment.clipboard.ClipboardScreen;
+import com.zurrtum.create.client.content.logistics.AddressEditBox;
+import com.zurrtum.create.client.content.logistics.stockTicker.StockKeeperRequestScreen.SearchSyncMode;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.input.PreeditEvent;
@@ -21,6 +23,12 @@ public final class ClipboardClientGameTest implements FabricClientGameTest {
                 if (!screen.preeditUpdated(composition) || !screen.preeditUpdated(null)) {
                     throw new AssertionError("Clipboard rejected IME composition or cancellation");
                 }
+                var address = new AddressEditBox(screen, client.font, 0, 0, 120, 12, false);
+                address.setFocused(true);
+                if (!address.preeditUpdated(composition) || !address.preeditUpdated(null) || !address.getValue().isEmpty()) {
+                    throw new AssertionError("Address editor committed cancelled composition");
+                }
+                checkStockSearchModes();
                 screen.tick();
                 if (client.gui.screen() == screen) {
                     throw new AssertionError("Out-of-range clipboard stayed open after removal");
@@ -29,6 +37,21 @@ public final class ClipboardClientGameTest implements FabricClientGameTest {
                     throw new AssertionError("Sending an empty clipboard erased the editor state");
                 }
             });
+        }
+    }
+
+    private static void checkStockSearchModes() {
+        var mode = SearchSyncMode.SYNC_BOTH;
+        for (int i = 0; i < 4; i++) {
+            boolean fromViewer = mode.isBothOr(SearchSyncMode.SYNC_FROM_JEI);
+            boolean fromKeeper = mode.isBothOr(SearchSyncMode.SYNC_FROM_STOCK_KEEPER);
+            if (fromViewer != (i == 0 || i == 1) || fromKeeper != (i == 0 || i == 2)) {
+                throw new AssertionError("Wrong search directions at step " + i + ": " + mode);
+            }
+            mode = mode.next();
+        }
+        if (mode != SearchSyncMode.SYNC_BOTH) {
+            throw new AssertionError("Search mode did not wrap");
         }
     }
 }
