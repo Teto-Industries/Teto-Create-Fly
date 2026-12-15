@@ -3,6 +3,10 @@ package dev.eriksonn.aeronautics.gametest;
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
+import com.zurrtum.create.content.kinetics.belt.BeltBlock;
+import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
+import com.zurrtum.create.content.kinetics.belt.BeltPart;
+import com.zurrtum.create.content.kinetics.belt.BeltSlope;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import dev.eriksonn.aeronautics.content.blocks.hot_air.hot_air_burner.HotAirBurnerBlockEntity;
 import dev.eriksonn.aeronautics.index.AeroBlocks;
@@ -27,6 +31,7 @@ import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -99,6 +104,7 @@ public final class VisualParityClientTest implements FabricClientGameTest {
                 checkInstances(context, 0);
             }
             levitite(context, server);
+            movingBelt(context, server);
             balloon(context, server);
             endSea(context, server);
             System.out.println("VISUAL_OK");
@@ -229,6 +235,80 @@ public final class VisualParityClientTest implements FabricClientGameTest {
             System.out.println("VISUAL panel=" + sign + " changed=" + changed);
             if (changed < 30) throw new AssertionError("Unchanged Levitite center " + sign);
         }
+    }
+
+    private static void movingBelt(ClientGameTestContext context, TestServerContext server) {
+        var center = SITE.above(24).north(16);
+        var eyeBase = Vec3.atBottomCenterOf(center.above(5));
+        var ship = server.computeOnServer(mc -> {
+            var level = mc.overworld();
+            mc.getPlayerList().getPlayers().getFirst().teleportTo(eyeBase.x, eyeBase.y, eyeBase.z);
+            var start = center.west(2);
+            var motor = start.north();
+            var belt = AllBlocks.BELT.defaultBlockState()
+                    .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST)
+                    .setValue(BeltBlock.SLOPE, BeltSlope.HORIZONTAL);
+            var blocks = new ArrayList<BlockPos>();
+            for (int i = 0; i < 5; i++) {
+                var pos = start.east(i);
+                level.setBlockAndUpdate(pos.below(), Blocks.CONCRETE.cyan().defaultBlockState());
+                level.setBlockAndUpdate(pos, belt.setValue(BeltBlock.PART,
+                        i == 0 ? BeltPart.START : i == 4 ? BeltPart.END : BeltPart.MIDDLE));
+                blocks.add(pos.below());
+                blocks.add(pos);
+            }
+            BeltBlock.initBelt(level, start);
+            ((BeltBlockEntity) level.getBlockEntity(start)).applyColor(DyeColor.RED);
+            level.setBlockAndUpdate(motor, AllBlocks.CREATIVE_MOTOR.defaultBlockState()
+                    .setValue(BlockStateProperties.FACING, Direction.SOUTH));
+            ((CreativeMotorBlockEntity) level.getBlockEntity(motor)).generatedSpeed.setValue(16);
+            blocks.add(motor);
+            var body = SubLevelAssemblyHelper.assembleBlocks(level, center, blocks, new BoundingBox3i(motor.below(), center.east(2)));
+            PhysicsStaffServerHandler.get(level).toggleLock(body.getUniqueId());
+            return new Ship(body.getUniqueId(), body.getPlot().getCenterBlock(), new Vector3d(body.logicalPose().position()));
+        });
+        context.waitFor(c -> {
+            if (c.player.position().distanceToSqr(eyeBase) > 0.01 || !c.level.isEmptyBlock(center)) return false;
+            for (int i = 0; i < 5; i++) {
+                if (!(c.level.getBlockEntity(ship.plot.west(2).east(i)) instanceof BeltBlockEntity belt)
+                        || belt.index != i || belt.isController() != (i == 0) || Math.abs(belt.getSpeed()) != 16) return false;
+            }
+            return true;
+        });
+        context.runOnClient(c -> {
+            c.options.fov().set(70);
+            c.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(center).add(0, 0, -0.01));
+        });
+        context.waitTicks(20);
+        var first = screenshot(context, "belt");
+        var second = screenshot(context, "belt-moving");
+        // Looking down from 5.8 blocks above the tread, one block spans ~12% of the image height.
+        // Sample each segment separately: the controller alone must never satisfy the test.
+        int unit = first.getHeight() * 12 / 100;
+        for (int i = 0; i < 5; i++) {
+            int x0 = first.getWidth() / 2 + (i - 2) * unit;
+            int y0 = first.getHeight() / 2;
+            int red = 0;
+            int moving = 0;
+            for (int x = x0 - unit / 4; x < x0 + unit / 4; x++) {
+                for (int y = y0 - unit / 2; y < y0 + unit / 2; y++) {
+                    int pixel = first.getRGB(x, y);
+                    int r = pixel >> 16 & 255;
+                    if (r > Math.max(pixel >> 8 & 255, pixel & 255) + 20) {
+                        red++;
+                        if (Math.abs(r - (second.getRGB(x, y) >> 16 & 255)) > 12) moving++;
+                    }
+                }
+            }
+            System.out.printf("VISUAL belt=%d red=%d moving=%d%n", i, red, moving);
+            if (red < unit * unit / 50 || moving < unit * unit / 200) {
+                throw new AssertionError("Missing or stationary belt segment " + i);
+            }
+        }
+        server.runOnServer(mc -> {
+            PhysicsStaffServerHandler.get(mc.overworld()).toggleLock(ship.id);
+            SubLevelContainer.getContainer(mc.overworld()).getSubLevel(ship.id).markRemoved();
+        });
     }
 
     private static void balloon(ClientGameTestContext context, TestServerContext server) {
