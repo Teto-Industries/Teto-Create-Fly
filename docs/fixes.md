@@ -17,8 +17,23 @@ Base: [ZurrTum/Create-Fly `580caaa4`](https://github.com/ZurrTum/Create-Fly/comm
 | `1b40ab29` · VisualizationHelper.BlockEntitySkipIterator | Repeatedly move globally rendered propellers. Flywheel filtered removed instances before vanilla could retire them. | `scripts/pair fleet-soak`: at 1,340 launches one client held 5,360 propellers before vs 20 after. The short fleet checks live registration and zero stale globals. Latest relevant Fly change `087a6b86` already included; no PR. |
 | `f0e9c739` | Two server players link slot 0 to one compartment. Unequip both, refill or deposit with the toolbox menu open. | [#397 open](https://github.com/ZurrTum/Create-Fly/pull/397), DerVogel101’s fix from `95664929`. All three shared GameTests threw ConcurrentModificationException before. All passed with the expected hotbar, link and compartment balances after. Mock server players, not connected clients. |
 | `bb14fa73` | Open a distant empty clipboard. The screen stayed active and crashed on the next save. | `ClipboardClientGameTest` reproduced the null content crash, passed after. Fly candidate (#10185); extract the two production paths separately from the suite test. |
-| `127268c8` | Create 6.0.10 reach: place a threshold switch 26.5 blocks away and change base reach from 4 to 8. | `blockConfigurationRespectsPlayerReach` rejects the first update and accepts the second, standalone and integrated. Train relocation and curved track interactions still need in-game checks. No PR. |
+| `127268c8` | Create 6.0.10 reach: place a threshold switch 26.5 blocks away and change base reach from 4 to 8. | `blockConfigurationRespectsPlayerReach` rejects the first update and accepts the second, standalone and integrated. See the curve and relocation checks below. No PR. |
 | `90781c7f` | Create 6.0.10 Ctrl, Shift and Alt bindings. Observe Shift and sneak together, then unbind Shift. | `ModifierClientGameTest` passed in the rendered suite. Check physical keyboard and mouse remaps separately. No PR. |
+
+### Create Fly review against `3b09488a`
+
+Compared with Fly `26.3` through `c9881703`; no matching upstream fix or PR found. Desktop evidence in `~/develop/teto-create610/logs/`: `reviewBaseline.log` vs `reviewStandalone.log` and `reviewFinalServer.log`. Nine failures before; 41/41 standalone and 151/151 integrated passed after. The packet tests use server-side fake players, not connected clients. The RX 7700 XT run included the opt-in GPU scenario (`reviewGpu.log`).
+
+| Teto commit | Reproduction | Regression check |
+|---|---|---|
+| `26c95dac` | Query Fabric storage before converting a tank to a boiler and back. | `pipeFollowsBoilerConversion`: lava accepted, rejected, accepted through `FluidStorage.SIDED`. |
+| `7e53c15c` | Clear a chunk, query a distant inventory, or lose an output pipe. | `clearingChunkInvalidatesInventoryVersions`, `cachesDoNotLoadRemoteChunks`, `missingOutputPipeStopsTransfer`: both versions expire, no chunk load, no transfer. |
+| `8e244f96` | Break the opposite half of a double chest after a chute inserts stone. | `chuteFollowsSurvivingChestHalf`: the diamond reaches the remaining half. |
+| `031b7fd3` | Relocate onto an invalid segment or without permission. | `relocationRequiresStoppedTrainAndWrench` checks curve boundaries, spectator, wrench, reverse motion and a valid relocation. `reviewBoundsOnly.log` isolates the missing wrench check. |
+| `de43a96f` | Run a centered 30 RPM turntable for one second at 20 and 60 FPS. | `ModifierClientGameTest`: 0° at 20 FPS before, −400° at both rates after. Frozen frames leave yaw unchanged. `reviewTurnRed.log` vs `reviewFinalClient.log`. |
+| `9198e1ba` | Load `Take`, `Move_To_Output` or an unknown phase with a diamond. | `armReadsCreateSchematicPoints` and `armKeepsCargoOnUnknownPhase` preserve the mode, phase and held cargo. |
+| `1fbe8bf0` | Claim wrench removal while empty-handed within extended reach. | `curvedTrackRespectsExtendedReach`: both ends remain until the player holds a wrench in range. |
+| `cd2678f9` | Cancel IME composition, blur the address field and render it. | `ClipboardClientGameTest`: the unfocused editor no longer writes the overlay or consumes events. `reviewImeRed.log` vs `reviewFinalClient.log`. |
 
 ## Aeronautics and Sable
 
