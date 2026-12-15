@@ -24,6 +24,8 @@ import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.Li
 import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterInteractionHandler.Mode;
 import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterInteractionHandler;
 import dev.simulated_team.simulated.content.navigation_targets.lodestone_compass_compatability.ClientLodestonePositions;
+import dev.simulated_team.simulated.content.navigation_targets.lodestone_compass_compatability.LodestoneTrackingMap;
+import dev.simulated_team.simulated.network.packets.lodestone_compass.UpdateClientLodestonePositionPacket;
 import dev.simulated_team.simulated.events.SimulatedCommonClientEvents;
 import dev.simulated_team.simulated.index.SimBlocks;
 import dev.simulated_team.simulated.index.SimDataComponents;
@@ -69,6 +71,19 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
             context.runOnClient(GameplayParityClientTest::freeze);
             context.runOnClient(GameplayParityClientTest::hold);
             context.runOnClient(GameplayParityClientTest::compass);
+            var stone = context.computeOnClient(mc -> mc.player.blockPosition().west(2).above(2));
+            var tracker = world.getServer().computeOnServer(server -> {
+                var level = server.overworld();
+                level.setBlockAndUpdate(stone, Blocks.LODESTONE.defaultBlockState());
+                var id = LodestoneTrackingMap.getOrLoad(level).addOrGetLodestoneTrackingPoint(stone);
+                var compass = Items.COMPASS.getDefaultInstance();
+                compass.set(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER, id);
+                server.getPlayerList().getPlayers().getFirst().setItemInHand(InteractionHand.MAIN_HAND, compass);
+                return id;
+            });
+            context.waitFor(mc -> stone.equals(ClientLodestonePositions.clientPositions.get(mc.level).CLIENT_LODESTONE_MAP.get(tracker)));
+            world.getServer().runOnServer(server -> server.overworld().destroyBlock(stone, false));
+            context.waitFor(mc -> !ClientLodestonePositions.clientPositions.get(mc.level).CLIENT_LODESTONE_MAP.containsKey(tracker));
             context.runOnClient(GameplayParityClientTest::water);
             var writerPos = context.computeOnClient(mc -> mc.player.blockPosition().east(2).above(2));
             world.getServer().runOnServer(server -> {
@@ -230,9 +245,13 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
         tracked.set(DataComponents.LODESTONE_TRACKER, new LodestoneTracker(
                 Optional.of(GlobalPos.of(mc.level.dimension(), origin.north(40))), true));
         tracked.set(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER, id);
+        var codec = UpdateClientLodestonePositionPacket.STREAM_CODEC;
+        var buffer = io.netty.buffer.Unpooled.buffer();
         try {
             for (var pos : List.of(origin.east(40), origin.west(40))) {
-                positions.put(id, new Vector3d(pos.getX(), pos.getY(), pos.getZ()));
+                codec.encode(buffer, new UpdateClientLodestonePositionPacket(
+                        mc.level.dimension(), id, Optional.of(pos)));
+                codec.decode(buffer).applyTo(mc.level);
                 var control = Items.COMPASS.getDefaultInstance();
                 control.set(DataComponents.LODESTONE_TRACKER, new LodestoneTracker(
                         Optional.of(GlobalPos.of(mc.level.dimension(), pos)), true));
@@ -242,7 +261,30 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
                     throw new AssertionError("Moving lodestone at " + pos + ": expected " + expected + ", got " + actual);
                 }
             }
+            codec.encode(buffer, new UpdateClientLodestonePositionPacket(
+                    net.minecraft.world.level.Level.NETHER, id, Optional.empty()));
+            codec.decode(buffer).applyTo(mc.level);
+            if (!origin.west(40).equals(positions.get(id))) {
+                throw new AssertionError("Cross-dimension invalidation removed the live target");
+            }
+            codec.encode(buffer, new UpdateClientLodestonePositionPacket(
+                    mc.level.dimension(), id, Optional.empty()));
+            codec.decode(buffer).applyTo(mc.level);
+            // Only a spinning needle uses the item seed as a rotation offset.
+            var spinning = new CompassAngleState(true, CompassAngleState.CompassTarget.LODESTONE);
+            if (positions.containsKey(id) || spinning.get(tracked, mc.level, mc.player, 0) == spinning.get(tracked, mc.level, mc.player, 1)) {
+                throw new AssertionError("Compass stayed locked after lodestone removal");
+            }
+            var table = new dev.simulated_team.simulated.content.blocks.nav_table.NavTableBlockEntity(
+                    dev.simulated_team.simulated.index.SimBlockEntityTypes.NAVIGATION_TABLE.get(), origin,
+                    SimBlocks.NAVIGATION_TABLE.get().defaultBlockState());
+            table.setLevel(mc.level);
+            var target = new dev.simulated_team.simulated.content.navigation_targets.CompassNavigationTarget();
+            if (target.getTarget(table, tracked) != null || target.getTarget(table, Items.COMPASS.getDefaultInstance()) == null) {
+                throw new AssertionError("Only an untracked compass should target spawn");
+            }
         } finally {
+            buffer.release();
             positions.remove(id);
         }
     }

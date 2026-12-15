@@ -1231,10 +1231,20 @@ index 47cf4e7..93d622c 100644
          }
      }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableBlockEntity.java
-index e38ec4e..7a6eff8 100644
+index e38ec4e..cfb5e87 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableBlockEntity.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableBlockEntity.java
-@@ -17,6 +17,7 @@ import net.minecraft.core.HolderLookup;
+@@ -5,7 +5,9 @@ import com.zurrtum.create.api.behaviour.BlockEntityBehaviour;
+ import dev.ryanhcode.sable.Sable;
+ import dev.ryanhcode.sable.sublevel.SubLevel;
+ import dev.simulated_team.simulated.content.blocks.nav_table.navigation_target.NavigationTarget;
++import dev.simulated_team.simulated.content.navigation_targets.lodestone_compass_compatability.ClientLodestonePositions;
+ import dev.simulated_team.simulated.data.advancements.SimAdvancements;
++import dev.simulated_team.simulated.index.SimDataComponents;
+ import dev.simulated_team.simulated.util.SimMathUtils;
+ import com.zurrtum.create.catnip.animation.LerpedFloat;
+ import com.zurrtum.create.catnip.data.Iterate;
+@@ -17,6 +19,7 @@ import net.minecraft.core.HolderLookup;
  import net.minecraft.core.Vec3i;
  import net.minecraft.nbt.CompoundTag;
  import net.minecraft.nbt.ListTag;
@@ -1242,7 +1252,15 @@ index e38ec4e..7a6eff8 100644
  import net.minecraft.nbt.Tag;
  import net.minecraft.world.Clearable;
  import net.minecraft.world.entity.item.ItemEntity;
-@@ -250,7 +251,7 @@ public class NavTableBlockEntity extends SmartBlockEntity implements Clearable {
+@@ -30,6 +33,7 @@ import javax.annotation.Nullable;
+ import java.util.EnumMap;
+ import java.util.List;
+ import java.util.Map;
++import java.util.Optional;
+
+ public class NavTableBlockEntity extends SmartBlockEntity implements Clearable {
+
+@@ -250,7 +254,7 @@ public class NavTableBlockEntity extends SmartBlockEntity implements Clearable {
 
      @Override
      protected void write(final CompoundTag tag, final HolderLookup.Provider registries, final boolean clientPacket) {
@@ -1251,7 +1269,7 @@ index e38ec4e..7a6eff8 100644
 
          if (this.currentTarget != null) {
              this.writeCurrentTarget(tag);
-@@ -263,7 +264,8 @@ public class NavTableBlockEntity extends SmartBlockEntity implements Clearable {
+@@ -263,18 +267,26 @@ public class NavTableBlockEntity extends SmartBlockEntity implements Clearable {
 
      @Override
      protected void read(final CompoundTag tag, final HolderLookup.Provider registries, final boolean clientPacket) {
@@ -1261,6 +1279,24 @@ index e38ec4e..7a6eff8 100644
          this.inventory.slot.setStack(stack);
 
          if (tag.contains("CurrentTarget")) {
+             this.currentTarget = this.readCurrentTarget(tag);
+             this.isPowering = true;
+         } else {
++            this.currentTarget = null;
+             this.isPowering = false;
+         }
+
+         this.relativeAngle = tag.getFloatOr("RelativeAngle", 0);
+         if (clientPacket) {
++            // The table already syncs its projected target to tracking clients.
++            final var id = stack.get(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER);
++            if (id != null && this.level != null) {
++                ClientLodestonePositions.clientPositions.get(this.level).update(id,
++                        Optional.ofNullable(this.currentTarget).map(BlockPos::containing));
++            }
+             this.lerpedAngleDegrees.chase(this.relativeAngle, 0.8f, LerpedFloat.Chaser.EXP);
+         }
+
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java
 index eb8120b..5b67cea 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java
@@ -2261,6 +2297,555 @@ index c9c8477..b7e9ec8 100644
      }
 
      @Override
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/CompassNavigationTarget.java b/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/CompassNavigationTarget.java
+index 6e43345..3230183 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/CompassNavigationTarget.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/CompassNavigationTarget.java
+@@ -13,19 +13,16 @@ import org.jetbrains.annotations.Nullable;
+
+ public class CompassNavigationTarget implements NavigationTarget {
+
+-	@Override
+-	public @Nullable Vec3 getTarget(final NavTableBlockEntity navBE, final ItemStack self) {
+-		final Level level = navBE.getLevel();
+-		if (self.has(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER)) {
+-			final LodestoneTrackingMap map = LodestoneTrackingMap.getOrLoad(level);
+-			if (map != null) {
+-				final LodestoneInformation information = map.getInformation(self.get(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER));
+-				if (information != null) {
+-					return JOMLConversion.toMojang(information.projectedPos());
+-				}
+-			}
+-		}
++    @Override
++    public @Nullable Vec3 getTarget(final NavTableBlockEntity navBE, final ItemStack self) {
++        final Level level = navBE.getLevel();
++        final var id = self.get(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER);
++        if (id == null) {
++            return Vec3.atCenterOf(level.getRespawnData().pos());
++        }
+
+-		return Vec3.atCenterOf(level.getRespawnData().pos());
+-	}
++        final LodestoneTrackingMap map = LodestoneTrackingMap.getOrLoad(level);
++        final LodestoneInformation information = map == null ? null : map.getInformation(id);
++        return information == null ? null : JOMLConversion.toMojang(information.projectedPos());
++    }
+ }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/lodestone_compass_compatability/ClientLodestonePositions.java b/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/lodestone_compass_compatability/ClientLodestonePositions.java
+index 79ca30b..830406b 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/lodestone_compass_compatability/ClientLodestonePositions.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/lodestone_compass_compatability/ClientLodestonePositions.java
+@@ -2,14 +2,21 @@ package dev.simulated_team.simulated.content.navigation_targets.lodestone_compas
+
+ import dev.simulated_team.simulated.compat.create.CommonLevelAttached;
+ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+-import org.joml.Vector3d;
++import net.minecraft.core.BlockPos;
+
++import java.util.Optional;
+ import java.util.UUID;
+
+ public class ClientLodestonePositions {
+
+-	public static final CommonLevelAttached<ClientLodestonePositions> clientPositions = new CommonLevelAttached<>(level -> new ClientLodestonePositions());
+-	public final Object2ObjectOpenHashMap<UUID, Vector3d> CLIENT_LODESTONE_MAP = new Object2ObjectOpenHashMap<>();
+-
++    public static final CommonLevelAttached<ClientLodestonePositions> clientPositions = new CommonLevelAttached<>(level -> new ClientLodestonePositions());
++    public final Object2ObjectOpenHashMap<UUID, BlockPos> CLIENT_LODESTONE_MAP = new Object2ObjectOpenHashMap<>();
+
++    public void update(final UUID id, final Optional<BlockPos> position) {
++        if (position.isPresent()) {
++            this.CLIENT_LODESTONE_MAP.put(id, position.get());
++        } else {
++            this.CLIENT_LODESTONE_MAP.remove(id);
++        }
++    }
+ }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/lodestone_compass_compatability/LodestoneTrackingMap.java b/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/lodestone_compass_compatability/LodestoneTrackingMap.java
+index 972b7c5..6550e93 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/lodestone_compass_compatability/LodestoneTrackingMap.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/lodestone_compass_compatability/LodestoneTrackingMap.java
+@@ -3,7 +3,6 @@ package dev.simulated_team.simulated.content.navigation_targets.lodestone_compas
+ import com.mojang.serialization.Codec;
+ import dev.simulated_team.simulated.compat.create.CommonLevelAttached;
+ import dev.ryanhcode.sable.Sable;
+-import dev.ryanhcode.sable.api.SubLevelHelper;
+ import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
+ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+ import dev.ryanhcode.sable.sublevel.SubLevel;
+@@ -16,13 +15,11 @@ import dev.ryanhcode.sable.sublevel.tracking_points.TrackingPoint;
+ import dev.simulated_team.simulated.network.packets.lodestone_compass.UpdateClientLodestonePositionPacket;
+ import foundry.veil.api.network.VeilPacketManager;
+ import it.unimi.dsi.fastutil.objects.ObjectIterator;
+-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
++import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.server.level.ServerLevel;
+-import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.world.level.Level;
+ import net.minecraft.world.level.block.Blocks;
+-import net.minecraft.world.level.block.state.BlockState;
+ import net.minecraft.world.level.saveddata.SavedData;
+ import net.minecraft.world.level.saveddata.SavedDataType;
+ import org.jetbrains.annotations.NotNull;
+@@ -32,238 +29,227 @@ import org.joml.Vector3dc;
+
+ import java.lang.ref.WeakReference;
+ import java.util.List;
++import java.util.Optional;
+ import java.util.UUID;
+ import net.minecraft.resources.Identifier;
+
+ public class LodestoneTrackingMap extends SavedData {
+
+-	//Static members begin//
+-	public static final String FILE_ID = "simulated_lodestone_tracker";
+-	private static final Codec<List<LodestoneInformation>> INFORMATION_CODEC = LodestoneInformation.CODEC.listOf();
+-	private static SavedDataType<LodestoneTrackingMap> type(final ServerLevel level) {
+-		return new SavedDataType<>(
+-			Identifier.fromNamespaceAndPath("simulated", "lodestone_tracker"),
+-			() -> new LodestoneTrackingMap(level),
+-			INFORMATION_CODEC.fieldOf("TrackerInformation").codec().xmap(
+-					information -> load(level, information),
+-					map -> List.copyOf(map.lodestoneInformationSet)),
+-			null);
+-	}
+-
+-	private static final CommonLevelAttached<LodestoneTrackingMap> LODESTONE_MAP = new CommonLevelAttached<>(level -> {
+-		if (level instanceof ServerLevel sl) {
+-			return sl.getDataStorage().computeIfAbsent(type(sl));
+-		}
+-
+-		return null;
+-	});
+-
+-	private static final Vector3dc ZERO = new Vector3d();
+-	private static final Vector3d DUMMY = new Vector3d();
+-	private static final BlockPos.MutableBlockPos DUMMY_POS = new BlockPos.MutableBlockPos();
+-
+-	public static LodestoneTrackingMap getOrLoad(final Level level) {
+-		if (level.isClientSide()) {
+-			return null;
+-		}
+-
+-		return LODESTONE_MAP.get(level);
+-	}
+-
+-	private static LodestoneTrackingMap load(final ServerLevel level, final List<LodestoneInformation> information) {
+-		final LodestoneTrackingMap lodestoneMap = new LodestoneTrackingMap(level);
+-		lodestoneMap.lodestoneInformationSet.addAll(information);
+-
+-		return lodestoneMap;
+-	}
+-	//Static members end//
+-
+-	private final ObjectOpenHashSet<LodestoneInformation> lodestoneInformationSet = new ObjectOpenHashSet<>();
+-	private final WeakReference<ServerLevel> associatedLevel;
+-
+-	public LodestoneTrackingMap(final ServerLevel level) {
+-		this.associatedLevel = new WeakReference<>(level);
+-	}
+-
+-	/**
+-	 * Ticks the lodestone maps, removing any invalid points
+-	 */
+-	public void tick() {
+-		if (this.checkLevel()) {
+-			return;
+-		}
+-
+-		final ServerLevel serverLevel = this.associatedLevel.get();
+-		final SubLevelTrackingPointSavedData data = SubLevelTrackingPointSavedData.getOrLoad(serverLevel);
+-
+-		final int before = this.lodestoneInformationSet.size();
+-		this.checkLoadedLodestonePositions(data, serverLevel);
+-		if (before != this.lodestoneInformationSet.size()) {
+-			this.setDirty();
+-		}
+-
+-		this.updateProjectedPositions(data, serverLevel);
+-	}
+-
+-	private void checkLoadedLodestonePositions(final SubLevelTrackingPointSavedData data, final ServerLevel serverLevel) {
+-		final ObjectIterator<LodestoneInformation> lodestoneIter = this.lodestoneInformationSet.iterator();
+-		while (lodestoneIter.hasNext()) {
+-			final LodestoneInformation info = lodestoneIter.next();
+-			final TrackingPoint point = data.getTrackingPoint(info.id());
+-
+-			if (point == null) { //if somehow the tracking point data says we don't exist, then we shouldn't
+-				lodestoneIter.remove();
+-				continue;
+-			}
+-
+-			final Vector3d lodestonePoint = point.point();
+-
+-			//make sure we don't queue any positions inside unloaded plots
+-			//TODO: the level is still loaded in recently removed plots, I'm unsure if this will be an issue but noting just in case
+-			if ((point.inSubLevel() && Sable.HELPER.getContaining(serverLevel, point.point()) == null) || !serverLevel.isLoaded(DUMMY_POS.set(lodestonePoint.x, lodestonePoint.y, lodestonePoint.z))) {
+-				continue;
+-			}
+-
+-			final BlockState state = serverLevel.getBlockState(DUMMY_POS);
+-			if (!state.is(Blocks.LODESTONE)) {
+-				data.removeTrackingPoint(info.id());
+-				lodestoneIter.remove();
+-			}
+-		}
+-	}
+-
+-	private void updateProjectedPositions(final SubLevelTrackingPointSavedData data, final ServerLevel serverLevel) {
+-		for (final LodestoneInformation info : this.lodestoneInformationSet) {
+-			final TrackingPoint point = data.getTrackingPoint(info.id());
+-
+-			if (point != null) {
+-				if (point.inSubLevel()) {
+-					final SubLevel existing = Sable.HELPER.getContaining(serverLevel, point.point());
+-
+-					if (existing != null) {
+-						existing.logicalPose().transformPosition(point.point(), info.projectedPos());
+-					} else {
+-						//sublevel might be in holding
+-						if (point.subLevelID() != null) {
+-							final SubLevelHoldingChunkMap holdingMap = ServerSubLevelContainer
+-									.getContainer(serverLevel).getHoldingChunkMap();
+-
+-							final HoldingSubLevel holdingSubLevel = holdingMap
+-									.getHoldingSubLevel(point.subLevelID());
+-
+-							//sublevel is in holding
+-							if (holdingSubLevel != null) {
+-								holdingSubLevel.data().pose()
+-										.transformPosition(point.point(), info.projectedPos());
+-							} else {//sublevel is serialzied
+-
+-								//we're uncached / newly loaded
+-								if (info.projectedPos().equals(ZERO)) {
+-									final GlobalSavedSubLevelPointer lastPointer = point.lastSavedSubLevelPointer();
+-									if (lastPointer != null) {
+-										final SubLevelData subLevelData = holdingMap.getStorage().attemptLoadSubLevel(lastPointer.chunkPos(), lastPointer.local());
+-
+-										if (subLevelData != null) {
+-											subLevelData.pose().transformPosition(point.point(), info.projectedPos());
+-										}
+-									}
+-								}
+-							}
+-						}
+-					}
+-				} else {
+-					info.projectedPos().set(point.point());
+-				}
+-			}
+-		}
+-	}
+-
+-	public LodestoneInformation getInformation(final UUID id) {
+-		for (final LodestoneInformation info : this.lodestoneInformationSet) {
+-			if (info.id().equals(id)) {
+-				return info;
+-			}
+-		}
+-
+-		return null;
+-	}
+-
+-	/**
+-	 * Adds a tracking point for a lodestone based on the given position <p><b>
+-	 * Should ONLY be called when a position is known to be loaded <p/><b/>
+-	 *
+-	 * @param pos The position to gather tracking point information from
+-	 * @return The UUID of the generated tracking point
+-	 */
+-	@Nullable
+-	public UUID addOrGetLodestoneTrackingPoint(final BlockPos pos) {
+-		if (this.checkLevel()) {
+-			return null;
+-		}
+-
+-		final ServerLevel sl = this.associatedLevel.get();
+-		final SubLevelTrackingPointSavedData savedData = SubLevelTrackingPointSavedData.getOrLoad(sl);
+-
+-		UUID lodestoneID = null;
+-
+-		//check all lodestone tracking positions to see if any match the given blockPos
+-		for (final LodestoneInformation info : this.lodestoneInformationSet) {
+-			final TrackingPoint point = savedData.getTrackingPoint(info.id());
+-			if (point != null) {
+-				if (point.point().sub(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, DUMMY).length() <= 0.1) { //we're the same position
+-					lodestoneID = info.id();
+-					break;
+-				}
+-			}
+-		}
+-
+-		//there's already a lodestone in this position!
+-		if (lodestoneID != null) {
+-			return lodestoneID;
+-		}
+-
+-		//there is not a lodestone in this position, generate a new tracking point and UUID
+-		return this.generateTrackingPoint(pos, sl, savedData);
+-	}
+-
+-	/**
+-	 * Generates a new lodestone tracking point from the given position
+-	 *
+-	 * @param pos The position of the lodestone
+-	 * @param sl  The server level
+-	 * @return The new UUID of the lodestone tracking point.
+-	 */
+-	private @NotNull UUID generateTrackingPoint(final BlockPos pos, final ServerLevel sl, final SubLevelTrackingPointSavedData savedData) {
+-		final LodestoneInformation newInfo = new LodestoneInformation(UUID.randomUUID(), new Vector3d());
+-		final ServerSubLevel containing = (ServerSubLevel) Sable.HELPER.getContaining(sl, pos);
+-
+-		final boolean sublevelExists = containing != null;
+-		final TrackingPoint trackingPoint = new TrackingPoint(
+-				sublevelExists,
+-				sublevelExists ? containing.getUniqueId() : null,
+-				sublevelExists ? containing.getLastSerializationPointer() : null,
+-				new Vector3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5),
+-				null
+-		);
+-
+-		savedData.setTrackingPoint(newInfo.id(), trackingPoint);
+-		this.lodestoneInformationSet.add(newInfo);
+-		this.setDirty();
+-
+-		return newInfo.id();
+-	}
+-
+-	private boolean checkLevel() {
+-		return this.associatedLevel.get() == null;
+-	}
+-
+-	public void sendUpdateForPlayer(final UUID trackerID, final ServerPlayer sp) {
+-		for (final LodestoneInformation info : this.lodestoneInformationSet) {
+-			if (info.id().equals(trackerID)) {
+-				VeilPacketManager.player(sp).sendPacket(new UpdateClientLodestonePositionPacket(info.id(), info.projectedPos()));
+-				break;
+-			}
+-		}
+-	}
+-
++    //Static members begin//
++    public static final String FILE_ID = "simulated_lodestone_tracker";
++    private static final Codec<List<LodestoneInformation>> INFORMATION_CODEC = LodestoneInformation.CODEC.listOf();
++    private static SavedDataType<LodestoneTrackingMap> type(final ServerLevel level) {
++        return new SavedDataType<>(
++            Identifier.fromNamespaceAndPath("simulated", "lodestone_tracker"),
++            () -> new LodestoneTrackingMap(level),
++            INFORMATION_CODEC.fieldOf("TrackerInformation").codec().xmap(
++                    information -> load(level, information),
++                    map -> List.copyOf(map.lodestones.values())),
++            null);
++    }
++
++    private static final CommonLevelAttached<LodestoneTrackingMap> LODESTONE_MAP = new CommonLevelAttached<>(level -> {
++        if (level instanceof ServerLevel sl) {
++            return sl.getDataStorage().computeIfAbsent(type(sl));
++        }
++
++        return null;
++    });
++
++    private static final Vector3dc ZERO = new Vector3d();
++    private static final Vector3d DUMMY = new Vector3d();
++    private static final BlockPos.MutableBlockPos DUMMY_POS = new BlockPos.MutableBlockPos();
++
++    public static LodestoneTrackingMap getOrLoad(final Level level) {
++        if (level.isClientSide()) {
++            return null;
++        }
++
++        return LODESTONE_MAP.get(level);
++    }
++
++    private static LodestoneTrackingMap load(final ServerLevel level, final List<LodestoneInformation> information) {
++        final LodestoneTrackingMap lodestoneMap = new LodestoneTrackingMap(level);
++        information.forEach(info -> lodestoneMap.lodestones.put(info.id(), info));
++
++        return lodestoneMap;
++    }
++    //Static members end//
++
++    private final Object2ObjectOpenHashMap<UUID, LodestoneInformation> lodestones = new Object2ObjectOpenHashMap<>();
++    private final WeakReference<ServerLevel> associatedLevel;
++
++    public LodestoneTrackingMap(final ServerLevel level) {
++        this.associatedLevel = new WeakReference<>(level);
++    }
++
++    /**
++     * Ticks the lodestone maps, removing any invalid points
++     */
++    public void tick() {
++        if (this.checkLevel()) {
++            return;
++        }
++
++        final ServerLevel serverLevel = this.associatedLevel.get();
++        final SubLevelTrackingPointSavedData data = SubLevelTrackingPointSavedData.getOrLoad(serverLevel);
++
++        this.checkLoadedLodestonePositions(data, serverLevel);
++        this.updateProjectedPositions(data, serverLevel);
++    }
++
++    private void checkLoadedLodestonePositions(final SubLevelTrackingPointSavedData data, final ServerLevel serverLevel) {
++        final ObjectIterator<LodestoneInformation> lodestoneIter = this.lodestones.values().iterator();
++        while (lodestoneIter.hasNext()) {
++            final LodestoneInformation info = lodestoneIter.next();
++            final TrackingPoint point = data.getTrackingPoint(info.id());
++
++            if (point != null) {
++                final Vector3d pos = point.point();
++                // Holding or unloaded plots cannot be checked against the world yet.
++                if ((point.inSubLevel() && Sable.HELPER.getContaining(serverLevel, pos) == null)
++                        || !serverLevel.isLoaded(DUMMY_POS.set(pos.x, pos.y, pos.z))
++                        || serverLevel.getBlockState(DUMMY_POS).is(Blocks.LODESTONE)) {
++                    continue;
++                }
++                data.removeTrackingPoint(info.id());
++            }
++
++            lodestoneIter.remove();
++            this.setDirty();
++            // A former holder or frame observer may still have the last projection cached.
++            VeilPacketManager.level(serverLevel).sendPacket(new UpdateClientLodestonePositionPacket(
++                    serverLevel.dimension(), info.id(), Optional.empty()));
++        }
++    }
++
++    private void updateProjectedPositions(final SubLevelTrackingPointSavedData data, final ServerLevel serverLevel) {
++        for (final LodestoneInformation info : this.lodestones.values()) {
++            final TrackingPoint point = data.getTrackingPoint(info.id());
++
++            if (point != null) {
++                if (point.inSubLevel()) {
++                    final SubLevel existing = Sable.HELPER.getContaining(serverLevel, point.point());
++
++                    if (existing != null) {
++                        existing.logicalPose().transformPosition(point.point(), info.projectedPos());
++                    } else {
++                        //sublevel might be in holding
++                        if (point.subLevelID() != null) {
++                            final SubLevelHoldingChunkMap holdingMap = ServerSubLevelContainer
++                                    .getContainer(serverLevel).getHoldingChunkMap();
++
++                            final HoldingSubLevel holdingSubLevel = holdingMap
++                                    .getHoldingSubLevel(point.subLevelID());
++
++                            //sublevel is in holding
++                            if (holdingSubLevel != null) {
++                                holdingSubLevel.data().pose()
++                                        .transformPosition(point.point(), info.projectedPos());
++                            } else {//sublevel is serialzied
++
++                                //we're uncached / newly loaded
++                                if (info.projectedPos().equals(ZERO)) {
++                                    final GlobalSavedSubLevelPointer lastPointer = point.lastSavedSubLevelPointer();
++                                    if (lastPointer != null) {
++                                        final SubLevelData subLevelData = holdingMap.getStorage().attemptLoadSubLevel(lastPointer.chunkPos(), lastPointer.local());
++
++                                        if (subLevelData != null) {
++                                            subLevelData.pose().transformPosition(point.point(), info.projectedPos());
++                                        }
++                                    }
++                                }
++                            }
++                        }
++                    }
++                } else {
++                    info.projectedPos().set(point.point());
++                }
++            }
++        }
++    }
++
++    @Nullable
++    public LodestoneInformation getInformation(final UUID id) {
++        return this.lodestones.get(id);
++    }
++
++    /**
++     * Adds a tracking point for a lodestone based on the given position <p><b>
++     * Should ONLY be called when a position is known to be loaded <p/><b/>
++     *
++     * @param pos The position to gather tracking point information from
++     * @return The UUID of the generated tracking point
++     */
++    @Nullable
++    public UUID addOrGetLodestoneTrackingPoint(final BlockPos pos) {
++        if (this.checkLevel()) {
++            return null;
++        }
++
++        final ServerLevel sl = this.associatedLevel.get();
++        final SubLevelTrackingPointSavedData savedData = SubLevelTrackingPointSavedData.getOrLoad(sl);
++
++        UUID lodestoneID = null;
++
++        //check all lodestone tracking positions to see if any match the given blockPos
++        for (final LodestoneInformation info : this.lodestones.values()) {
++            final TrackingPoint point = savedData.getTrackingPoint(info.id());
++            if (point != null) {
++                if (point.point().sub(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, DUMMY).length() <= 0.1) { //we're the same position
++                    lodestoneID = info.id();
++                    break;
++                }
++            }
++        }
++
++        //there's already a lodestone in this position!
++        if (lodestoneID != null) {
++            return lodestoneID;
++        }
++
++        //there is not a lodestone in this position, generate a new tracking point and UUID
++        return this.generateTrackingPoint(pos, sl, savedData);
++    }
++
++    /**
++     * Generates a new lodestone tracking point from the given position
++     *
++     * @param pos The position of the lodestone
++     * @param sl  The server level
++     * @return The new UUID of the lodestone tracking point.
++     */
++    private @NotNull UUID generateTrackingPoint(final BlockPos pos, final ServerLevel sl, final SubLevelTrackingPointSavedData savedData) {
++        final LodestoneInformation newInfo = new LodestoneInformation(UUID.randomUUID(), new Vector3d());
++        final ServerSubLevel containing = (ServerSubLevel) Sable.HELPER.getContaining(sl, pos);
++
++        final boolean sublevelExists = containing != null;
++        final TrackingPoint trackingPoint = new TrackingPoint(
++                sublevelExists,
++                sublevelExists ? containing.getUniqueId() : null,
++                sublevelExists ? containing.getLastSerializationPointer() : null,
++                new Vector3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5),
++                null
++        );
++
++        savedData.setTrackingPoint(newInfo.id(), trackingPoint);
++        this.lodestones.put(newInfo.id(), newInfo);
++        this.setDirty();
++
++        return newInfo.id();
++    }
++
++    private boolean checkLevel() {
++        return this.associatedLevel.get() == null;
++    }
++
++    public void sendUpdate(final UUID trackerID, final VeilPacketManager.PacketSink recipients) {
++        final ServerLevel level = this.associatedLevel.get();
++        final LodestoneInformation info = this.getInformation(trackerID);
++        if (level != null && info != null) {
++            final Vector3d pos = info.projectedPos();
++            recipients.sendPacket(new UpdateClientLodestonePositionPacket(level.dimension(), trackerID,
++                    Optional.of(BlockPos.containing(pos.x, pos.y, pos.z))));
++        }
++    }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonClientEvents.java b/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonClientEvents.java
 index f2a2a63..28dbdb2 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonClientEvents.java
@@ -2485,11 +3070,81 @@ index f3c5cac..3246a8d 100644
 +        return new Input(keys.forward(), keys.backward(), keys.left(), keys.right(), keys.jump(), false, keys.sprint());
      }
  }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemMixin.java
+index 4dfde3d..c299e3f 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemMixin.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemMixin.java
+@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+ import com.llamalad7.mixinextras.sugar.Local;
+ import dev.simulated_team.simulated.content.navigation_targets.lodestone_compass_compatability.LodestoneTrackingMap;
+ import dev.simulated_team.simulated.index.SimDataComponents;
++import foundry.veil.api.network.VeilPacketManager;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.component.DataComponentType;
+ import net.minecraft.server.level.ServerLevel;
+@@ -24,32 +25,32 @@ import java.util.UUID;
+
+ @Mixin(CompassItem.class)
+ public abstract class CompassItemMixin extends Item {
+-	public CompassItemMixin(final Properties properties) {
+-		super(properties);
+-	}
++    public CompassItemMixin(final Properties properties) {
++        super(properties);
++    }
+
+-	@Inject(method = "inventoryTick", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/item/ItemStack;get(Lnet/minecraft/core/component/DataComponentType;)Ljava/lang/Object;"))
+-	private void simulated$checkID(final ItemStack stack, final ServerLevel level, final Entity entity, final EquipmentSlot slot, final CallbackInfo ci) {
+-		if (stack.has(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER)) {
+-			final UUID trackerID = stack.get(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER);
+-			final LodestoneTrackingMap map = LodestoneTrackingMap.getOrLoad(level);
+-			if (map != null && entity instanceof final ServerPlayer sp) {
+-				map.sendUpdateForPlayer(trackerID, sp);
+-			}
+-		}
+-	}
++    @Inject(method = "inventoryTick", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/item/ItemStack;get(Lnet/minecraft/core/component/DataComponentType;)Ljava/lang/Object;"))
++    private void simulated$checkID(final ItemStack stack, final ServerLevel level, final Entity entity, final EquipmentSlot slot, final CallbackInfo ci) {
++        if (stack.has(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER)) {
++            final UUID trackerID = stack.get(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER);
++            final LodestoneTrackingMap map = LodestoneTrackingMap.getOrLoad(level);
++            if (map != null && entity instanceof final ServerPlayer sp) {
++                map.sendUpdate(trackerID, VeilPacketManager.player(sp));
++            }
++        }
++    }
+
+-	@WrapOperation(method = "useOn", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/item/ItemStack;set(Lnet/minecraft/core/component/DataComponentType;Ljava/lang/Object;)Ljava/lang/Object;"))
+-	public <T> T simulated$setLodestoneData(final ItemStack instance, final DataComponentType<? super T> component, final T value, final Operation<T> original, @Local(argsOnly = true) final UseOnContext context) {
+-		final BlockPos pos = context.getClickedPos();
+-		final LodestoneTrackingMap map = LodestoneTrackingMap.getOrLoad(context.getLevel());
+-		if (map != null) {
+-			final UUID uuid = map.addOrGetLodestoneTrackingPoint(pos);
+-			if (uuid != null) {
+-				instance.set(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER, uuid);
+-			}
+-		}
++    @WrapOperation(method = "useOn", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/item/ItemStack;set(Lnet/minecraft/core/component/DataComponentType;Ljava/lang/Object;)Ljava/lang/Object;"))
++    public <T> T simulated$setLodestoneData(final ItemStack instance, final DataComponentType<? super T> component, final T value, final Operation<T> original, @Local(argsOnly = true) final UseOnContext context) {
++        final BlockPos pos = context.getClickedPos();
++        final LodestoneTrackingMap map = LodestoneTrackingMap.getOrLoad(context.getLevel());
++        if (map != null) {
++            final UUID uuid = map.addOrGetLodestoneTrackingPoint(pos);
++            if (uuid != null) {
++                instance.set(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER, uuid);
++            }
++        }
+
+-		return original.call(instance, component, value);
+-	}
++        return original.call(instance, component, value);
++    }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemPropertyFunctionMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemPropertyFunctionMixin.java
-index 14cadf5..d50a78e 100644
+index 14cadf5..5effe92 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemPropertyFunctionMixin.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemPropertyFunctionMixin.java
-@@ -1,42 +1,31 @@
+@@ -1,42 +1,30 @@
  package dev.simulated_team.simulated.mixin.lodestone_compat;
 
 -import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
@@ -2499,9 +3154,9 @@ index 14cadf5..d50a78e 100644
  import dev.simulated_team.simulated.index.SimDataComponents;
  import net.minecraft.client.multiplayer.ClientLevel;
 -import net.minecraft.client.renderer.item.CompassItemPropertyFunction;
-+import net.minecraft.client.renderer.item.properties.numeric.CompassAngleState;
- import net.minecraft.core.BlockPos;
+-import net.minecraft.core.BlockPos;
 -import net.minecraft.world.entity.Entity;
++import net.minecraft.client.renderer.item.properties.numeric.CompassAngleState;
 +import net.minecraft.core.GlobalPos;
  import net.minecraft.world.item.ItemStack;
 -import org.joml.Vector3d;
@@ -2547,9 +3202,42 @@ index 14cadf5..d50a78e 100644
 -        return original.call(stack, level, seed, entity);
 +        // A missing update must spin, not point to the plot's storage coordinates.
 +        final var pos = ClientLodestonePositions.clientPositions.get(level).CLIENT_LODESTONE_MAP.get(id);
-+        return pos == null ? null : GlobalPos.of(level.dimension(), BlockPos.containing(pos.x, pos.y, pos.z));
++        return pos == null ? null : GlobalPos.of(level.dimension(), pos);
      }
  }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/ServerEntityMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/ServerEntityMixin.java
+new file mode 100644
+index 0000000..0939c4f
+--- /dev/null
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/ServerEntityMixin.java
+@@ -0,0 +1,27 @@
++package dev.simulated_team.simulated.mixin.lodestone_compat;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import dev.simulated_team.simulated.content.navigation_targets.lodestone_compass_compatability.LodestoneTrackingMap;
++import dev.simulated_team.simulated.index.SimDataComponents;
++import foundry.veil.api.network.VeilPacketManager;
++import net.minecraft.server.level.ServerEntity;
++import net.minecraft.world.entity.decoration.ItemFrame;
++import net.minecraft.world.item.ItemStack;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(ServerEntity.class)
++public abstract class ServerEntityMixin {
++    // Reuse vanilla's ten-tick framed-map check, not a separate entity scan.
++    @WrapOperation(method = "sendChanges", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/entity/decoration/ItemFrame;getItem()Lnet/minecraft/world/item/ItemStack;"))
++    private ItemStack simulated$syncCompass(final ItemFrame frame, final Operation<ItemStack> original) {
++        final ItemStack stack = original.call(frame);
++        final var id = stack.get(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER);
++        if (id != null) {
++            LodestoneTrackingMap.getOrLoad(frame.level()).sendUpdate(id, VeilPacketManager.tracking(frame));
++        }
++        return stack;
++    }
++}
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java
 index 8aaf66d..58badcd 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java
@@ -2968,6 +3656,79 @@ index cbbe3d4..a933af1 100644
          }
      }
 
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/lodestone_compass/UpdateClientLodestonePositionPacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/lodestone_compass/UpdateClientLodestonePositionPacket.java
+index 039df08..b83ea89 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/lodestone_compass/UpdateClientLodestonePositionPacket.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/lodestone_compass/UpdateClientLodestonePositionPacket.java
+@@ -4,40 +4,42 @@ import dev.simulated_team.simulated.Simulated;
+ import dev.simulated_team.simulated.content.navigation_targets.lodestone_compass_compatability.ClientLodestonePositions;
+ import foundry.veil.api.network.handler.PacketContext;
+ import io.netty.buffer.ByteBuf;
+-import net.minecraft.client.multiplayer.ClientLevel;
++import net.minecraft.core.BlockPos;
+ import net.minecraft.core.UUIDUtil;
++import net.minecraft.core.registries.Registries;
++import net.minecraft.network.codec.ByteBufCodecs;
+ import net.minecraft.network.codec.StreamCodec;
+ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
++import net.minecraft.resources.ResourceKey;
+ import net.minecraft.world.level.Level;
+-import org.joml.Vector3d;
+
++import java.util.Optional;
+ import java.util.UUID;
+
+-public record UpdateClientLodestonePositionPacket(UUID id, Vector3d sentPosition) implements CustomPacketPayload {
++public record UpdateClientLodestonePositionPacket(ResourceKey<Level> dimension, UUID id, Optional<BlockPos> position) implements CustomPacketPayload {
++    public static final Type<UpdateClientLodestonePositionPacket> TYPE = new Type<>(Simulated.path("update_client_lodestone"));
++    public static final StreamCodec<ByteBuf, UpdateClientLodestonePositionPacket> STREAM_CODEC = StreamCodec.composite(
++            ResourceKey.streamCodec(Registries.DIMENSION), UpdateClientLodestonePositionPacket::dimension,
++            UUIDUtil.STREAM_CODEC, UpdateClientLodestonePositionPacket::id,
++            ByteBufCodecs.optional(BlockPos.STREAM_CODEC), UpdateClientLodestonePositionPacket::position,
++            UpdateClientLodestonePositionPacket::new
++    );
+
+-	public static final Type<UpdateClientLodestonePositionPacket> TYPE = new Type<>(Simulated.path("update_client_lodestone"));
++    @Override
++    public Type<? extends CustomPacketPayload> type() {
++        return TYPE;
++    }
+
+-	public static final StreamCodec<ByteBuf, UpdateClientLodestonePositionPacket> STREAM_CODEC = StreamCodec.composite(
+-			UUIDUtil.STREAM_CODEC, UpdateClientLodestonePositionPacket::id,
+-			StreamCodec.of((byteBuf, p) -> {
+-				byteBuf.writeDouble(p.x);
+-				byteBuf.writeDouble(p.y);
+-				byteBuf.writeDouble(p.z);
+-			}, (byteBuf) ->
+-					new Vector3d(byteBuf.readDouble(), byteBuf.readDouble(), byteBuf.readDouble())), UpdateClientLodestonePositionPacket::sentPosition,
+-			UpdateClientLodestonePositionPacket::new
+-	);
++    public void handle(final PacketContext context) {
++        final Level level = context.level();
++        if (level != null) {
++            this.applyTo(level);
++        }
++    }
+
+-	@Override
+-	public Type<? extends CustomPacketPayload> type() {
+-		return TYPE;
+-	}
+-
+-	public void handle(final PacketContext context) {
+-		final Level level = context.level();
+-		if (level instanceof final ClientLevel cl) {
+-			final ClientLodestonePositions positions = ClientLodestonePositions.clientPositions.get(cl);
+-			positions.CLIENT_LODESTONE_MAP.put(this.id, this.sentPosition);
+-		}
+-	}
++    public void applyTo(final Level level) {
++        if (this.dimension.equals(level.dimension())) {
++            ClientLodestonePositions.clientPositions.get(level).update(this.id, this.position);
++        }
++    }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/name_plate/NameplateChangeNamePacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/name_plate/NameplateChangeNamePacket.java
 index bfc548f..225684d 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/name_plate/NameplateChangeNamePacket.java
@@ -3034,7 +3795,7 @@ index 08aba62..4cf1c3a 100644
          }
      }
 diff --git a/simulated/src/main/resources/simulated.mixins.json b/simulated/src/main/resources/simulated.mixins.json
-index f39d27a..8d2e75d 100644
+index f39d27a..74d9f4a 100644
 --- a/simulated/src/main/resources/simulated.mixins.json
 +++ b/simulated/src/main/resources/simulated.mixins.json
 @@ -24,8 +24,10 @@
@@ -3056,3 +3817,11 @@ index f39d27a..8d2e75d 100644
      "creative_tab_sections.CreativeModeTabMixin",
      "diving_boots.AirCurrentMixin",
      "extendo_grip.ExtendoGripItemMixin",
+@@ -82,6 +85,7 @@
+     "honey_glue.ArmorStandItemMixin",
+     "linked_controller_binding.LinkedControllerItemMixin",
+     "lodestone_compat.CompassItemMixin",
++    "lodestone_compat.ServerEntityMixin",
+     "nav_table_compat.NixieTubeBlockMixin",
+     "nav_table_compat.RedstoneLinkBlockMixin",
+     "player.PlayerMixin",
