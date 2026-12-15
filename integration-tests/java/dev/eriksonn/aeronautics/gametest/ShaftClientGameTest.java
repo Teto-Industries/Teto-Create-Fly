@@ -77,7 +77,10 @@ public final class ShaftClientGameTest implements FabricClientGameTest {
                 if (BackendManager.currentBackend() != (shaders ? BackendManager.offBackend() : Backends.INDIRECT)) {
                     throw new AssertionError("Expected indirect rendering unless shaders are active");
                 }
-                if (!shaders) checkReduction();
+                if (!shaders) {
+                    checkDrawCountBinding();
+                    checkReduction();
+                }
                 System.out.println("TETO_SHAFT backend=" + (shaders ? "shaders" : "flywheel:indirect"));
             });
             int frame = 0;
@@ -91,6 +94,28 @@ public final class ShaftClientGameTest implements FabricClientGameTest {
                 });
                 checkRows(context.takeScreenshot("shafts-" + frame++), projection);
             }
+        }
+    }
+
+    private static void checkDrawCountBinding() {
+        var caps = org.lwjgl.opengl.GL.getCapabilities();
+        if (!caps.OpenGL46 && !caps.GL_ARB_indirect_parameters) return;
+        int previous = GL46.glGetInteger(GL46.GL_PARAMETER_BUFFER_BINDING);
+        int counts = GL46.glCreateBuffers();
+        try {
+            GL46.glNamedBufferData(counts, new int[]{0}, GL46.GL_STATIC_DRAW);
+            GL46.glBindBuffer(GL46.GL_PARAMETER_BUFFER, counts);
+            try (var ignored = GlStateTracker.suspendDrawCount()) {
+                if (GL46.glGetInteger(GL46.GL_PARAMETER_BUFFER_BINDING) != 0) {
+                    throw new AssertionError("Inherited a foreign indirect draw count");
+                }
+            }
+            if (GL46.glGetInteger(GL46.GL_PARAMETER_BUFFER_BINDING) != counts) {
+                throw new AssertionError("Lost the previous renderer's draw count");
+            }
+        } finally {
+            GL46.glBindBuffer(GL46.GL_PARAMETER_BUFFER, previous);
+            GL46.glDeleteBuffers(counts);
         }
     }
 
