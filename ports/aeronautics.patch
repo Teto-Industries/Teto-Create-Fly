@@ -336,10 +336,10 @@ index 63f9019..be2ffab 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..f2167e3 100644
+index d94a701..5c8debb 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,19 @@
+@@ -6,16 +6,20 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -349,6 +349,7 @@ index d94a701..f2167e3 100644
 -      "dev.eriksonn.aeronautics.gametest.Issue6GameTests"
 +      "dev.eriksonn.aeronautics.gametest.TetoGameTests",
 +      "dev.eriksonn.aeronautics.gametest.SuspensionGameTests",
++      "dev.eriksonn.aeronautics.gametest.TypewriterGameTests",
 +      "dev.eriksonn.aeronautics.gametest.WheelGameTests"
      ],
      "fabric-client-gametest": [
@@ -871,6 +872,154 @@ index eb8120b..5b67cea 100644
 
          ms.popPose();
      }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java
+index 37c1895..1fb6e67 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java
+@@ -306,6 +306,9 @@ public class LinkedTypewriterBlockEntity extends SmartBlockEntity implements Men
+         if (simulate) {
+             return true;
+         }
++        this.pressedKeys.clear();
++        this.entryMap.deactivateAll();
++        this.entryMap.updateNetworks(this.level);
+         this.entryMap = LinkedTypewriterEntries.readKeys(registries, tag.getListOrEmpty("Keys"), this.getBlockPos());
+         return true;
+     }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterEntries.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterEntries.java
+index 6ce86b2..57a2660 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterEntries.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterEntries.java
+@@ -33,14 +33,10 @@ public class LinkedTypewriterEntries {
+
+     private final Int2ObjectLinkedOpenHashMap<KeyboardEntry> keyMap;
+
+-    private final Set<KeyboardEntry> newlyActivatedKeyboardEntries;
+-    private final Set<KeyboardEntry> newlyDeactivatedKeyboardEntries;
++    private final Set<KeyboardEntry> pendingUpdates = new HashSet<>();
+
+     public LinkedTypewriterEntries() {
+         this.keyMap = new Int2ObjectLinkedOpenHashMap<>();
+-
+-        this.newlyActivatedKeyboardEntries = new HashSet<>();
+-        this.newlyDeactivatedKeyboardEntries = new HashSet<>();
+     }
+
+     public static LinkedTypewriterEntries readKeys(final HolderLookup.Provider registryAccess, final ListTag tags, final BlockPos pos) {
+@@ -65,43 +61,40 @@ public class LinkedTypewriterEntries {
+      * Handles all redstoneLinkFrequency handling when adding and removing and updating to the server handler
+      */
+     public void updateNetworks(final Level level) {
+-        if (!level.isClientSide()) { //Iterate through activated keys first then deactivated keys to make sure if a key is activated and deactivated in the same tick it always deactivates
+-            for (final KeyboardEntry keyboardEntry : this.newlyActivatedKeyboardEntries) {
+-                Create.REDSTONE_LINK_NETWORK_HANDLER.addToNetwork(level, keyboardEntry);
+-            }
+-            this.newlyActivatedKeyboardEntries.clear();
+-
+-            for (final KeyboardEntry keyboardEntry : this.newlyDeactivatedKeyboardEntries) {
+-                Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(level, keyboardEntry);
++        if (level.isClientSide()) {
++            return;
++        }
++        // A release and re-press can arrive between ticks. Publish only the final state.
++        for (final KeyboardEntry entry : this.pendingUpdates) {
++            if (entry.isAlive()) {
++                Create.REDSTONE_LINK_NETWORK_HANDLER.addToNetwork(level, entry);
++            } else {
++                Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(level, entry);
+             }
+-            this.newlyDeactivatedKeyboardEntries.clear();
+         }
++        this.pendingUpdates.clear();
+     }
+
+     public void activateKey(final int index, final LinkedTypewriterBlockEntity lbe) {
+         final KeyboardEntry frequency = this.getEntry(index);
+         if (frequency != null) {
+             frequency.activate();
+-            this.newlyActivatedKeyboardEntries.add(frequency);
++            this.pendingUpdates.add(frequency);
+         }
+     }
+
+     public void deactivateKey(final int index) {
+         final KeyboardEntry frequency = this.getEntry(index);
+-        if (frequency != null) {
++        if (frequency != null && frequency.isAlive()) {
+             frequency.deactivate();
+-            this.newlyDeactivatedKeyboardEntries.add(frequency);
++            this.pendingUpdates.add(frequency);
+         }
+     }
+
+     public void deactivateAll() {
+-        this.keyMap.forEach((index, key) -> {
+-            if (key.isAlive()) {
+-                this.newlyDeactivatedKeyboardEntries.add(key);
+-            }
+-
+-            key.deactivate();
+-        });
++        for (final int index : this.keyMap.keySet()) {
++            this.deactivateKey(index);
++        }
+     }
+
+     /**
+@@ -111,16 +104,12 @@ public class LinkedTypewriterEntries {
+      * @param keyboardEntry Nullable. The key to set to the given key Index. If null, removes the given index.
+      */
+     public void setKey(final int index, @Nullable final LinkedTypewriterEntries.KeyboardEntry keyboardEntry) {
++        this.deactivateKey(index);
+         if (keyboardEntry == null) {
+             this.keyMap.remove(index);
+-            return;
++        } else {
++            this.keyMap.put(index, keyboardEntry);
+         }
+-
+-        if (this.keyMap.containsKey(index)) {
+-            this.keyMap.get(index).deactivate();
+-        }
+-
+-        this.keyMap.put(index, keyboardEntry);
+     }
+
+     public KeyboardEntry getEntry(final int key) {
+@@ -130,12 +119,10 @@ public class LinkedTypewriterEntries {
+     public void clearAll() {
+         this.deactivateAll();
+         this.keyMap.clear();
+-        this.newlyDeactivatedKeyboardEntries.clear();
+-        this.newlyActivatedKeyboardEntries.clear();
+     }
+
+     public void addAll(final Map<Integer, KeyboardEntry> newMap) {
+-        this.keyMap.putAll(newMap);
++        newMap.forEach(this::setKey);
+     }
+
+     public ListTag saveKeys(final HolderLookup.Provider registryAccess) {
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterInteractionHandler.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterInteractionHandler.java
+index d488fdc..20dd837 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterInteractionHandler.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterInteractionHandler.java
+@@ -242,11 +242,14 @@ public class LinkedTypewriterInteractionHandler {
+             final int control = ((KeyMappingsAccessor) mapping).getKey().getValue();
+             final ItemStack first = linkedControllerItems.get(2 * controlIndex);
+             final ItemStack second = linkedControllerItems.get(2 * controlIndex + 1);
++            controlIndex++;
++            if (first.isEmpty() && second.isEmpty()) {
++                continue;
++            }
+             newKeyBindings.put(control, new LinkedTypewriterEntries.KeyboardEntry(RedstoneLinkNetworkHandler.Frequency.of(first),
+                     RedstoneLinkNetworkHandler.Frequency.of(second),
+                     control,
+                     blockPos));
+-            controlIndex++;
+         }
+
+         VeilPacketManager.server().sendPacket(new TypewriterKeySavePacket(newKeyBindings, blockPos, false));
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
 index 5f83112..9c68078 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
@@ -1405,28 +1554,78 @@ index a701339..8a08ff3 100644
 
          if (be instanceof final LinkedTypewriterBlockEntity typeWriter) {
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/linked_typewriter/TypewriterKeySavePacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/linked_typewriter/TypewriterKeySavePacket.java
-index 04d9f71..6cbde75 100644
+index 04d9f71..1137e44 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/linked_typewriter/TypewriterKeySavePacket.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/linked_typewriter/TypewriterKeySavePacket.java
-@@ -12,7 +12,6 @@ import net.minecraft.network.codec.ByteBufCodecs;
+@@ -5,50 +5,52 @@ import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.Li
+ import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterEntries;
+ import dev.simulated_team.simulated.data.advancements.SimAdvancements;
+ import foundry.veil.api.network.handler.ServerPacketContext;
+-import io.netty.buffer.ByteBuf;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.network.RegistryFriendlyByteBuf;
+ import net.minecraft.network.codec.ByteBufCodecs;
  import net.minecraft.network.codec.StreamCodec;
  import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  import net.minecraft.world.level.Level;
 -import net.minecraft.world.level.block.entity.BlockEntity;
 
  import java.util.HashMap;
++import java.util.LinkedHashMap;
  import java.util.Map;
-@@ -36,8 +35,8 @@ public record TypewriterKeySavePacket(Map<Integer, LinkedTypewriterEntries.Keybo
+
+ public record TypewriterKeySavePacket(Map<Integer, LinkedTypewriterEntries.KeyboardEntry> changedKeys, BlockPos pos,
+-                                      boolean clearAll) implements CustomPacketPayload {
++                                      boolean replaceAll) implements CustomPacketPayload {
+
+     public static final Type<TypewriterKeySavePacket> TYPE = new Type<>(Simulated.path("linked_typewriter_save"));
+
+     public static final StreamCodec<RegistryFriendlyByteBuf, TypewriterKeySavePacket> CODEC = StreamCodec.composite(
+             ByteBufCodecs.map(HashMap::new, ByteBufCodecs.INT, LinkedTypewriterEntries.KeyboardEntry.STREAM_CODEC), TypewriterKeySavePacket::changedKeys,
+             BlockPos.STREAM_CODEC, TypewriterKeySavePacket::pos,
+-            ByteBufCodecs.BOOL, TypewriterKeySavePacket::clearAll,
++            ByteBufCodecs.BOOL, TypewriterKeySavePacket::replaceAll,
+             TypewriterKeySavePacket::new);
+
+     public TypewriterKeySavePacket(final LinkedTypewriterEntries keys, final BlockPos pos, final boolean clearAll) {
+-        this(keys.getKeyMap(), pos, clearAll);
++        // The editor sends a full snapshot; controller bindings are a partial update.
++        this(clearAll ? Map.of() : new LinkedHashMap<>(keys.getKeyMap()), pos, true);
+     }
+
+
      public void handle(final ServerPacketContext context) {
          final Level level = context.level();
 
 -        final BlockEntity be = level.getBlockEntity(this.pos);
 -        if (be instanceof final LinkedTypewriterBlockEntity lbe) {
+-            // make sure all entries have a valid pos
+-            for (final LinkedTypewriterEntries.KeyboardEntry entry : this.changedKeys.values()) {
+-                entry.setLocation(this.pos);
+-            }
+-
+-            lbe.getTypewriterEntries().clearAll();
+-            if (!this.clearAll) {
+-                lbe.getTypewriterEntries().addAll(this.changedKeys);
 +        if (level.isLoaded(this.pos) && context.player().isWithinBlockInteractionRange(this.pos, 4)
 +                && level.getBlockEntity(this.pos) instanceof final LinkedTypewriterBlockEntity lbe) {
-             // make sure all entries have a valid pos
-             for (final LinkedTypewriterEntries.KeyboardEntry entry : this.changedKeys.values()) {
-                 entry.setLocation(this.pos);
++            final LinkedTypewriterEntries entries = lbe.getTypewriterEntries();
++            if (this.replaceAll) {
++                entries.clearAll();
+             }
++            this.changedKeys.forEach((key, entry) -> {
++                if (!this.replaceAll && entry.getFirstAsItemStack().isEmpty() && entry.getSecondAsItemStack().isEmpty()) {
++                    return;
++                }
++                entry.setLocation(this.pos);
++                entries.setKey(key, entry);
++            });
+
+-            if (lbe.getTypewriterEntries().getSize() >= 26) {
++            if (entries.getSize() >= 26) {
+                 SimAdvancements.I_PAID_FOR_THE_WHOLE_TYPEWRITER.awardTo(context.player());
+             }
+
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/name_plate/NameplateChangeNamePacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/name_plate/NameplateChangeNamePacket.java
 index bfc548f..225684d 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/name_plate/NameplateChangeNamePacket.java
