@@ -484,6 +484,61 @@ index 23e0d83..ae77d48 100644
          for (final Map.Entry<BlockPos, BlockEntity> entry : self.getBlockEntities().entrySet()) {
              final BlockEntity be = entry.getValue();
              final BlockState state = self.getBlockState(entry.getKey());
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/plot/PlayerListMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/plot/PlayerListMixin.java
+index f6b2fd4..ba61f9d 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/plot/PlayerListMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/plot/PlayerListMixin.java
+@@ -2,8 +2,12 @@ package dev.ryanhcode.sable.mixin.plot;
+
+ import dev.ryanhcode.sable.ActiveSableCompanion;
+ import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+ import net.minecraft.network.protocol.Packet;
++import net.minecraft.network.protocol.game.ClientboundBlockEventPacket;
+ import net.minecraft.resources.ResourceKey;
++import net.minecraft.server.MinecraftServer;
++import net.minecraft.server.level.ServerLevel;
+ import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.server.players.PlayerList;
+ import net.minecraft.world.entity.player.Player;
+@@ -15,12 +19,16 @@ import org.spongepowered.asm.mixin.Overwrite;
+ import org.spongepowered.asm.mixin.Shadow;
+
+ import java.util.List;
++import java.util.UUID;
+
+ /**
+  * Forces distance-based packet broadcasting to take into account sublevels
+  */
+ @Mixin(PlayerList.class)
+-public class PlayerListMixin {
++public abstract class PlayerListMixin {
++
++    @Shadow
++    public abstract MinecraftServer getServer();
+
+     @Shadow
+     @Final
+@@ -33,6 +41,19 @@ public class PlayerListMixin {
+     @Overwrite
+     public void broadcast(@Nullable final Player player, final double x, final double y, final double z, final double maxDistance, final ResourceKey<Level> resourceKey, final Packet<?> packet) {
+         final ActiveSableCompanion helper = Sable.HELPER;
++        if (packet instanceof ClientboundBlockEventPacket event) {
++            final ServerLevel level = this.getServer().getLevel(resourceKey);
++            if (level != null && helper.getContaining(level, event.getPos()) instanceof ServerSubLevel body) {
++                // Block events drive client state for the whole tracked plot, even outside vanilla's radius.
++                for (final UUID id : body.getTrackingPlayers()) {
++                    final Player tracker = level.getPlayerByUUID(id);
++                    if (tracker instanceof ServerPlayer recipient && recipient != player) {
++                        recipient.connection.send(packet);
++                    }
++                }
++                return;
++            }
++        }
+         for (final ServerPlayer value : this.players) {
+             final Level level = value.level();
+             if (value != player && level.dimension() == resourceKey) {
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/plot/ServerChunkCacheMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/plot/ServerChunkCacheMixin.java
 index 56ede3b..16d7d9a 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/plot/ServerChunkCacheMixin.java

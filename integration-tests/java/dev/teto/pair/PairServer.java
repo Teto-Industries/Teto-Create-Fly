@@ -86,6 +86,25 @@ public final class PairServer implements DedicatedServerModInitializer {
                 expect(Phase.REPLACED);
             }
             case REPLACED -> {
+                // Stay in the same terrain chunk but outside vanilla's 64-block event radius.
+                level.setBlockAndUpdate(DISTANT.below(), Blocks.STONE.defaultBlockState());
+                server.getPlayerList().getPlayerByName("PairLate").teleportTo(
+                        DISTANT.getX() + 0.5, DISTANT.getY(), DISTANT.getZ() + 0.5);
+                level.setBlockAndUpdate(pair.plot().above(2), Blocks.PISTON.defaultBlockState()
+                        .setValue(BlockStateProperties.FACING, Direction.UP));
+                expect(Phase.PISTON);
+            }
+            case PISTON -> {
+                level.setBlockAndUpdate(pair.plot().above(2).east(), Blocks.REDSTONE_BLOCK.defaultBlockState());
+                expect(Phase.POWERED);
+            }
+            case POWERED -> {
+                level.removeBlock(pair.plot().above(2), false);
+                level.removeBlock(pair.plot().above(2).east(), false);
+                var view = SITE.offset(1, -2, 3);
+                server.getPlayerList().getPlayerByName("PairLate").teleportTo(
+                        view.getX() + 0.5, view.getY(), view.getZ() + 0.5);
+                level.removeBlock(DISTANT.below(), false);
                 var plot = Sable.HELPER.getContaining(level, pair.plot()).getPlot();
                 int chunks = plot.getLoadedChunks().size();
                 for (int i = 1; i <= SPAN; i++) {

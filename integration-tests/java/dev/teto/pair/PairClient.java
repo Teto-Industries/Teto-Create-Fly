@@ -41,6 +41,12 @@ public final class PairClient implements ClientModInitializer {
     private static Pair observedPair;
     private static int fullChunks;
     private static int lightUpdates;
+    private static BlockPos piston;
+    private static int extensions;
+
+    public static void onPistonExtension(BlockPos pos) {
+        if (pos.equals(piston)) extensions++;
+    }
     private static final int[] changes = new int[2];
     private static BlockPos edited;
     private static Block submitted;
@@ -165,10 +171,13 @@ public final class PairClient implements ClientModInitializer {
         client.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(SITE));
         var target = phase.barrel(pair);
         boolean away = phase.separated() && name.equals("PairLate");
+        boolean distant = (phase == Phase.PISTON || phase == Phase.POWERED) && name.equals("PairLate");
+        boolean inPosition = distant ? client.player.blockPosition().equals(DISTANT)
+                : client.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
+                        && hit.getBlockPos().equals(target);
         boolean observed = away
                 ? client.player.blockPosition().equals(REMOTE) && SubLevelContainer.getContainer(client.level).getAllSubLevels().isEmpty()
-                : client.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
-                        && hit.getBlockPos().equals(target) && Pair.matches(client.level, phase, pair);
+                : inPosition && Pair.matches(client.level, phase, pair);
         int expectedPlayers = phase.bothObservers() && !phase.separated() ? 2 : 1;
         if (!observed || client.level.players().size() != expectedPlayers) {
             stable = 0;
@@ -201,6 +210,12 @@ public final class PairClient implements ClientModInitializer {
             observedPair = null;
             if (!submittedChest) throw new AssertionError("No nearby plot chest submitted for " + name);
             chest = null;
+        }
+        if (phase == Phase.PISTON) piston = target.above(2);
+        if (phase == Phase.POWERED) {
+            System.out.println("TETO_PAIR_PISTON " + name + " extensions=" + extensions);
+            if (extensions != 1) throw new AssertionError("Expected one piston extension packet for " + name);
+            piston = null;
         }
         if (phase == Phase.DRIVE) {
             observedPair = pair;

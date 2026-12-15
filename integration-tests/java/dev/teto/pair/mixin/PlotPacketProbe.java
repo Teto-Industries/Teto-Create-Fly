@@ -3,7 +3,9 @@ package dev.teto.pair.mixin;
 import dev.teto.pair.PairClient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.network.protocol.game.ClientboundBlockEventPacket;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundLightUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
@@ -17,6 +19,11 @@ abstract class PlotPacketProbe {
     @Inject(method = "handleLevelChunkWithLight", at = @At("RETURN"))
     private void teto$afterChunk(ClientboundLevelChunkWithLightPacket packet, CallbackInfo ci) {
         PairClient.onFullChunk(packet.x(), packet.z());
+    }
+
+    @Inject(method = "handleBlockEvent", at = @At("RETURN"))
+    private void teto$afterEvent(ClientboundBlockEventPacket packet, CallbackInfo ci) {
+        if (packet.getBlock() == Blocks.PISTON && packet.getB0() == 0) PairClient.onPistonExtension(packet.getPos());
     }
 
     @Inject(method = "handleBlockUpdate", at = @At("RETURN"))

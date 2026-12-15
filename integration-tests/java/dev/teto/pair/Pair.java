@@ -18,6 +18,7 @@ import java.util.UUID;
 // Files carry barriers and the expected identity only. All observations come from the local Level.
 record Pair(UUID id, BlockPos plot) {
     static final BlockPos SITE = new BlockPos(8, 300, 8);
+    static final BlockPos DISTANT = SITE.below(80);
     static final BlockPos REMOTE = SITE.east(512);
     static final int SPAN = 16;
     static final boolean RIDE = Boolean.getBoolean("teto.ride");
@@ -26,7 +27,7 @@ record Pair(UUID id, BlockPos plot) {
     static final Path SYNC = Path.of(System.getProperty("teto.pair"));
 
     enum Phase {
-        TERRAIN, ASSEMBLED, BOTH, ADDED, REPLACED, EXTENDED, AWAY, EDITED, RETURNED, CONTROLS, RIGHT, LEFT, DRIVE, SAMPLED, RESTORED;
+        TERRAIN, ASSEMBLED, BOTH, ADDED, REPLACED, PISTON, POWERED, EXTENDED, AWAY, EDITED, RETURNED, CONTROLS, RIGHT, LEFT, DRIVE, SAMPLED, RESTORED;
 
         boolean separated() {
             return this == AWAY || this == EDITED;
@@ -65,7 +66,7 @@ record Pair(UUID id, BlockPos plot) {
                 || !level.getBlockState(pos.below()).is(Blocks.SLIME_BLOCK)) return false;
         var edit = switch (phase) {
             case ADDED -> Blocks.GOLD_BLOCK;
-            case REPLACED, EXTENDED, AWAY, EDITED, RETURNED, CONTROLS, RIGHT, LEFT, DRIVE, SAMPLED, RESTORED -> Blocks.DIAMOND_BLOCK;
+            case REPLACED, PISTON, POWERED, EXTENDED, AWAY, EDITED, RETURNED, CONTROLS, RIGHT, LEFT, DRIVE, SAMPLED, RESTORED -> Blocks.DIAMOND_BLOCK;
             default -> Blocks.AIR;
         };
         if (!level.getBlockState(pos.above()).is(edit)) return false;
@@ -76,6 +77,8 @@ record Pair(UUID id, BlockPos plot) {
             int light = engine.getLayerListener(net.minecraft.world.level.LightLayer.BLOCK).getLightValue(pos.above(3));
             if (light != (lit ? 13 : 0)) return false;
         }
+        if (phase == Phase.PISTON && !level.getBlockState(pos.above(2)).is(Blocks.PISTON)) return false;
+        if (phase == Phase.POWERED && !level.getBlockState(pos.above(3)).is(Blocks.PISTON_HEAD)) return false;
         if (phase.ordinal() >= Phase.EXTENDED.ordinal()) {
             for (int i = 1; i <= SPAN; i++) {
                 if (!level.getBlockState(pos.below().east(i)).is(Blocks.SLIME_BLOCK)) return false;
