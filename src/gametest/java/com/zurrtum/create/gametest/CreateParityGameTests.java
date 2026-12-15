@@ -6,8 +6,10 @@ import com.zurrtum.create.AllDataComponents;
 import com.zurrtum.create.AllItemTags;
 import com.zurrtum.create.AllItems;
 import com.zurrtum.create.AllSynchedDatas;
+import com.zurrtum.create.AllTrackMaterials;
 import com.zurrtum.create.api.behaviour.BlockEntityBehaviour;
 import com.zurrtum.create.api.packager.InventoryIdentifier;
+import com.zurrtum.create.catnip.data.Couple;
 import com.zurrtum.create.catnip.math.BlockFace;
 import com.zurrtum.create.content.contraptions.MountedStorageManager;
 import com.zurrtum.create.content.contraptions.actors.harvester.HarvesterMovementBehaviour;
@@ -36,14 +38,25 @@ import com.zurrtum.create.content.logistics.packagePort.postbox.PostboxBlock;
 import com.zurrtum.create.content.processing.basin.BasinBlockEntity;
 import com.zurrtum.create.content.redstone.link.controller.LecternControllerBlockEntity;
 import com.zurrtum.create.content.redstone.thresholdSwitch.ThresholdSwitchBlockEntity;
+import com.zurrtum.create.content.trains.GlobalRailwayManager;
+import com.zurrtum.create.content.trains.graph.TrackGraphSync;
+import com.zurrtum.create.content.trains.signal.EdgeGroupColor;
+import com.zurrtum.create.content.trains.signal.SignalEdgeGroup;
+import com.zurrtum.create.content.trains.track.BezierConnection;
 import com.zurrtum.create.content.trains.track.TrackBlock;
+import com.zurrtum.create.content.trains.track.TrackBlockEntity;
 import com.zurrtum.create.foundation.blockEntity.behaviour.animatedContainer.AnimatedContainerBehaviour;
 import com.zurrtum.create.foundation.blockEntity.behaviour.filtering.ServerFilteringBehaviour;
 import com.zurrtum.create.foundation.blockEntity.behaviour.inventory.InvManipulationBehaviour;
+import com.zurrtum.create.foundation.collision.CollisionList;
+import com.zurrtum.create.foundation.collision.ContinuousOBBCollider;
+import com.zurrtum.create.foundation.collision.Matrix3d;
+import com.zurrtum.create.foundation.collision.OrientedBB;
 import com.zurrtum.create.foundation.fluid.FluidHelper;
 import com.zurrtum.create.foundation.item.ItemHelper.ExtractionCountMode;
 import com.zurrtum.create.foundation.item.ItemHelper;
 import com.zurrtum.create.foundation.recipe.ItemCopyingRecipe;
+import com.zurrtum.create.infrastructure.config.AllConfigs;
 import com.zurrtum.create.infrastructure.fluids.FluidInventory;
 import com.zurrtum.create.infrastructure.fluids.FluidStack;
 import com.zurrtum.create.infrastructure.packet.c2s.ConfigureThresholdSwitchPacket;
@@ -61,6 +74,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -689,6 +703,99 @@ public final class CreateParityGameTests {
         player.setPos(Vec3.atCenterOf(pos).add(0, 1, 0));
         if (LecternControllerBlockEntity.playerInRange(player, helper.getLevel(), pos)) {
             throw helper.assertionException("Lectern accepted nearby feet");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void contraptionCollisionReusesOnlyNearbyBoxes(GameTestHelper helper) {
+        var boxes = new CollisionList();
+        var populate = new CollisionList.Populate(boxes);
+        for (int x = 0; x < 32; x++) {
+            populate.consume(x * 4, 0, 0, x * 4 + 1, 1, 1);
+        }
+        var candidates = new CollisionList();
+        var entity = new OrientedBB(new Vec3(0.5, 1.75, 0.5), new Vec3(0.25, 0.5, 0.25), new Matrix3d().asIdentity());
+        var motion = new Vec3(0, -0.5, 0);
+        var hit = ContinuousOBBCollider.collideMany(boxes, candidates, entity, motion, 0, false);
+        if (candidates.size != 1 || Math.abs(hit.temporalResponse - 0.5) > 0.001) {
+            throw helper.assertionException("Missed falling collision: " + hit.temporalResponse);
+        }
+        entity.move(new Vec3(0, 0, 10));
+        var miss = ContinuousOBBCollider.collideMany(boxes, candidates, entity, motion, 0, false);
+        if (candidates.size != 0 || miss.temporalResponse != 1 || miss.surfaceCollision) {
+            throw helper.assertionException("Next entity inherited a stale collision");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void railwayLoginPreservesSignalColors(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var railway = new GlobalRailwayManager();
+        railway.levelLoaded(server);
+        railway.cleanUp();
+        for (int i = 0; i < 128; i++) {
+            var group = new SignalEdgeGroup(UUID.randomUUID());
+            group.color = i % 2 == 0 ? EdgeGroupColor.GREEN : EdgeGroupColor.RED;
+            railway.signalEdgeGroups.put(group.id, group);
+        }
+        var received = new HashMap<UUID, EdgeGroupColor>();
+        railway.sync = new TrackGraphSync() {
+            @Override
+            public void sendEdgeGroups(List<UUID> ids, List<EdgeGroupColor> colors, ServerPlayer player) {
+                for (int i = 0; i < ids.size(); i++) received.put(ids.get(i), colors.get(i));
+            }
+        };
+        var player = helper.makeMockServerPlayerInLevel();
+        try {
+            railway.playerLogin(server, player);
+            if (received.size() != 128 || railway.signalEdgeGroups.values().stream()
+                    .anyMatch(group -> received.get(group.id) != group.color)) {
+                throw helper.assertionException("Railway login lost or mismatched edge group colors");
+            }
+        } finally {
+            server.getPlayerList().remove(player);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void curvedTrackRespectsExtendedReach(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var start = helper.absolutePos(new BlockPos(1, 1, 1));
+        var end = start.east(3).south(3);
+        var track = AllBlocks.TRACK.defaultBlockState().setValue(TrackBlock.HAS_BE, true);
+        level.setBlockAndUpdate(start, track);
+        level.setBlockAndUpdate(end, track);
+        var first = (TrackBlockEntity) level.getBlockEntity(start);
+        var last = (TrackBlockEntity) level.getBlockEntity(end);
+        var up = new Vec3(0, 1, 0);
+        var curve = new BezierConnection(Couple.create(start, end),
+                Couple.create(Vec3.atCenterOf(start), Vec3.atCenterOf(end)),
+                Couple.create(new Vec3(0, 0, 1), new Vec3(-1, 0, 0)), Couple.create(up, up),
+                true, false, AllTrackMaterials.ANDESITE);
+        first.addConnection(curve);
+        last.addConnection(curve.secondary());
+        var player = helper.makeMockServerPlayerInLevel();
+        try {
+            player.setGameMode(GameType.SURVIVAL);
+            var distance = AllConfigs.server().trains.maxTrackPlacementLength.get() + 22.5;
+            player.setPos(Vec3.atCenterOf(start).add(distance, 0, 0));
+            var reach = player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE);
+            var packet = new CurvedTrackDestroyPacket(start, end, start, true);
+            reach.setBaseValue(4);
+            packet.handle(player.connection);
+            if (!first.getConnections().containsKey(end) || !last.getConnections().containsKey(start)) {
+                throw helper.assertionException("Removed curve beyond wrench reach");
+            }
+            reach.setBaseValue(8);
+            packet.handle(player.connection);
+            if (first.getConnections().containsKey(end) || last.getConnections().containsKey(start)) {
+                throw helper.assertionException("Extended reach left a dangling curve");
+            }
+        } finally {
+            level.getServer().getPlayerList().remove(player);
         }
         helper.succeed();
     }
