@@ -7,7 +7,9 @@ import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.SableConfig;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
@@ -16,6 +18,7 @@ import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -31,8 +34,10 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
@@ -48,6 +53,42 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 public final class ServerScalingTests {
+    @GameTest
+    public void plotChunkBypassesGenerationCache(GameTestHelper helper) throws AssemblyException {
+        var level = helper.getLevel();
+        var source = helper.absolutePos(new BlockPos(2, 2, 2));
+        level.setBlockAndUpdate(source, Blocks.STONE.defaultBlockState());
+        var assembly = SimAssemblyHelper.assembleFromSingleBlock(level, source, source, true, true);
+        if (assembly == null || !(assembly.subLevel() instanceof ServerSubLevel body)) {
+            throw helper.assertionException("Expected plot");
+        }
+        var plot = source.offset(assembly.offset());
+        var container = SubLevelContainer.getContainer(level);
+        var pos = ChunkPos.containing(plot);
+        var cache = level.getChunkSource();
+        try {
+            var actual = container.getChunk(pos);
+            if (actual == null || cache.getChunk(pos.x(), pos.z(), ChunkStatus.FULL, false) != actual
+                    || level.getChunkAt(plot) != actual || cache.getChunkNow(pos.x(), pos.z()) != actual) {
+                throw helper.assertionException("Plot chunk replaced by terrain");
+            }
+            var section = actual.getSection(actual.getSectionIndex(plot.getY()));
+            level.setBlockAndUpdate(plot, Blocks.OAK_LEAVES.defaultBlockState());
+            if (!section.isRandomlyTickingBlocks()) throw helper.assertionException("Missing leaf ticks");
+            level.setBlockAndUpdate(plot, Blocks.STONE.defaultBlockState());
+            if (section.isRandomlyTickingBlocks()) throw helper.assertionException("Stale leaf ticks");
+        } finally {
+            container.removeSubLevel(body, SubLevelRemovalReason.REMOVED);
+        }
+        // Vanilla can reuse its last FULL result until the end of this tick.
+        // The Lithium hook must bypass that cache even for same-tick reuse.
+        if (cache.getChunkNow(pos.x(), pos.z()) != null
+                || (FabricLoader.getInstance().isModLoaded("lithium") && !level.getChunkAt(plot).isEmpty())) {
+            throw helper.assertionException("Plot chunk still cached after removal");
+        }
+        helper.succeed();
+    }
+
     @GameTest(maxTicks = 280)
     public void plotEntityTicksAfterStaging(GameTestHelper helper) throws AssemblyException {
         var level = helper.getLevel();

@@ -411,6 +411,55 @@ index 5ff8671..7f04879 100644
      }
 
      private ClientSubLevel sable$getSubLevel(final BlockPos pos) {
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/lithium/ServerChunkCacheMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/lithium/ServerChunkCacheMixin.java
+new file mode 100644
+index 0000000..0f18285
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/lithium/ServerChunkCacheMixin.java
+@@ -0,0 +1,43 @@
++package dev.ryanhcode.sable.mixin.compatibility.lithium;
++
++import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
++import net.minecraft.server.level.ChunkResult;
++import net.minecraft.server.level.ServerChunkCache;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.level.chunk.ChunkAccess;
++import net.minecraft.world.level.chunk.status.ChunkStatus;
++import org.spongepowered.asm.mixin.Final;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
++
++import java.util.concurrent.CompletableFuture;
++
++@Mixin(value = ServerChunkCache.class, priority = 1100)
++public abstract class ServerChunkCacheMixin {
++    @Shadow @Final private ServerLevel level;
++    @Shadow @Final private Thread mainThread;
++
++    @Shadow
++    private CompletableFuture<ChunkResult<ChunkAccess>> getChunkFutureMainThread(
++            int x, int z, ChunkStatus status, boolean create) {
++        throw new AssertionError();
++    }
++
++    // Lithium's getChunkBlocking goes directly to generation futures and caches
++    // the result. Plot coordinates can be reused before that cache is cleared.
++    // Off-thread calls re-enter getChunk on the server thread in both versions.
++    @Inject(method = "getChunk", at = @At("HEAD"), cancellable = true)
++    private void sable$lookupPlot(final int x, final int z, final ChunkStatus status, final boolean create,
++                                  final CallbackInfoReturnable<ChunkAccess> cir) {
++        if (Thread.currentThread() != this.mainThread) return;
++        final var container = SubLevelContainer.getContainer(this.level);
++        if (container != null && container.inBounds(x, z)) {
++            // plot.ServerChunkCacheMixin always supplies a completed future here,
++            // including its empty chunk for unoccupied plot coordinates.
++            cir.setReturnValue(this.getChunkFutureMainThread(x, z, status, create).join().orElse(null));
++        }
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/NearbyEntityTrackingMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/NearbyEntityTrackingMixin.java
 new file mode 100644
 index 0000000..caba586
@@ -5391,19 +5440,23 @@ index 0000000..7fc84e1
 +  ]
 +}
 diff --git a/src/main/resources/fabric.mod.json b/src/main/resources/fabric.mod.json
-index be4563d..c5533d5 100644
+index be4563d..1f2499b 100644
 --- a/src/main/resources/fabric.mod.json
 +++ b/src/main/resources/fabric.mod.json
-@@ -37,6 +37,7 @@
+@@ -37,10 +37,9 @@
      "fabric-convention-tags-v2": ">=${fabric_version}"
    },
    "custom": {
 +    "vmp:incompatibleConfig": ["use_optimized_entity_tracking"],
      "lithium:options": {
        "mixin.entity.collisions.unpushable_cramming": false,
-       "mixin.world.chunk_access": false,
+-      "mixin.world.chunk_access": false,
+-      "mixin.world.chunk_ticking": false,
+       "mixin.world.tick_scheduler": false
+     }
+   },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..db5704c 100644
+index 039132e..0b99ef9 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -22,6 +22,7 @@
@@ -5443,7 +5496,11 @@ index 039132e..db5704c 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -100,6 +109,8 @@
+@@ -97,9 +106,12 @@
+     "command.ExecuteCommandMixin",
+     "compatibility.create.AllHandleMixin",
+     "compatibility.create.RedstoneLinkNetworkHandlerMixin",
++    "compatibility.lithium.ServerChunkCacheMixin",
      "compatibility.scalablelux.BlockStarLightEngineMixin",
      "compatibility.scalablelux.StarLightEngineMixin",
      "compatibility.scalablelux.StarLightInterfaceMixin",
@@ -5452,7 +5509,7 @@ index 039132e..db5704c 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +200,7 @@
+@@ -189,6 +201,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -5460,7 +5517,7 @@ index 039132e..db5704c 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +215,7 @@
+@@ -203,6 +216,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -5468,7 +5525,7 @@ index 039132e..db5704c 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +225,8 @@
+@@ -212,6 +226,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
