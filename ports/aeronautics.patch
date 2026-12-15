@@ -338,10 +338,10 @@ index 63f9019..26145ab 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..cafc35f 100644
+index d94a701..a5e0a24 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,28 @@
+@@ -6,16 +6,29 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -360,6 +360,7 @@ index d94a701..cafc35f 100644
 -      "dev.eriksonn.aeronautics.gametest.ModelTextureClientGameTest",
 -      "dev.eriksonn.aeronautics.gametest.PlungerLauncherClientGameTest",
 -      "dev.eriksonn.aeronautics.gametest.Issue6ClientGameTest",
++      "dev.eriksonn.aeronautics.gametest.VisualParityClientTest",
 +      "dev.eriksonn.aeronautics.gametest.GameplayParityClientTest",
 +      "dev.eriksonn.aeronautics.gametest.GpuAirshipRenderClientTest",
 +      "dev.eriksonn.aeronautics.gametest.ReceiverClientGameTest",
@@ -3309,6 +3310,363 @@ index 51fa29e..dde515b 100644
 +        rotate.call(pose, 0f, y, 0f);
      }
  }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/KineticBlockEntityRendererMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/KineticBlockEntityRendererMixin.java
+index 8aceee3..7061ead 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/KineticBlockEntityRendererMixin.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/KineticBlockEntityRendererMixin.java
+@@ -2,38 +2,47 @@ package dev.simulated_team.simulated.mixin.sable_render;
+
+ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+-import com.llamalad7.mixinextras.sugar.Local;
+-import com.zurrtum.create.client.content.kinetics.base.KineticBlockEntityRenderer;
+-import com.zurrtum.create.client.flywheel.api.visualization.VisualizationManager;
++import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
+ import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
+ import dev.ryanhcode.sable.Sable;
+-import net.minecraft.world.level.LevelAccessor;
++import dev.ryanhcode.sable.sublevel.ClientSubLevel;
++import dev.simulated_team.simulated.compat.create.PlotKinetics;
++import dev.simulated_team.simulated.compat.create.SableCreateRenderContext;
++import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
++import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
++import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
++import net.minecraft.client.renderer.feature.ModelFeatureRenderer.CrumblingOverlay;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import net.minecraft.world.phys.Vec3;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+-/**
+- * Flywheel visualizes block entities from the parent client level at their
+- * plot-space positions. Sable renders sublevels with a separate transform, so
+- * those visuals cannot replace Create's block-entity renderer there.
+- */
+-@Mixin(KineticBlockEntityRenderer.class)
++// Bracketed shafts, cogs and gearboxes don't inherit KineticBlockEntityRenderer.
++@Mixin(BlockEntityRenderDispatcher.class)
+ public class KineticBlockEntityRendererMixin {
++    @Inject(method = "tryExtractRenderState", cancellable = true, at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/client/renderer/blockentity/BlockEntityRenderer;createRenderState()Lnet/minecraft/client/renderer/blockentity/state/BlockEntityRenderState;"))
++    private void simulated$instance(BlockEntity entity, float partialTick, CrumblingOverlay cracks, boolean offScreen,
++                                    CallbackInfoReturnable<BlockEntityRenderState> cir) {
++        if (cracks != null || !(entity instanceof KineticBlockEntity kinetic) || !PlotKinetics.supports(kinetic)) return;
++        if (!(Sable.HELPER.getContaining(entity) instanceof ClientSubLevel body)) return;
++        var manager = VisualizationManagerImpl.get(entity.getLevel());
++        if (manager instanceof PlotKinetics.Owner owner) {
++            owner.simulated$kinetics().include(body, kinetic);
++            cir.setReturnValue(null);
++        }
++    }
+
+-    @WrapOperation(
+-            method = "extractRenderState",
+-            at = @At(
+-                    value = "INVOKE",
+-                    target = "Lcom/zurrtum/create/client/flywheel/api/visualization/VisualizationManager;supportsVisualization(Lnet/minecraft/world/level/LevelAccessor;)Z"
+-            )
+-    )
+-    private boolean simulated$useFallbackRendererInSubLevel(
+-            final LevelAccessor level,
+-            final Operation<Boolean> original,
+-            @Local(argsOnly = true) final KineticBlockEntity blockEntity
+-    ) {
+-        if (Sable.HELPER.getContaining(blockEntity) != null) {
+-            return false;
++    @WrapOperation(method = "tryExtractRenderState", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/client/renderer/blockentity/BlockEntityRenderer;extractRenderState(Lnet/minecraft/world/level/block/entity/BlockEntity;Lnet/minecraft/client/renderer/blockentity/state/BlockEntityRenderState;FLnet/minecraft/world/phys/Vec3;Lnet/minecraft/client/renderer/feature/ModelFeatureRenderer$CrumblingOverlay;)V"))
++    private void simulated$extract(BlockEntityRenderer<?, ?> renderer, BlockEntity entity, BlockEntityRenderState state,
++                                   float partialTick, Vec3 camera, CrumblingOverlay cracks, Operation<Void> original) {
++        if (entity instanceof KineticBlockEntity && Sable.HELPER.getContaining(entity) != null) {
++            SableCreateRenderContext.run(() -> original.call(renderer, entity, state, partialTick, camera, cracks));
++        } else {
++            original.call(renderer, entity, state, partialTick, camera, cracks);
+         }
+-        return original.call(level);
+     }
+ }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/PlotKinetics.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/PlotKinetics.java
+new file mode 100644
+index 0000000..d039f29
+--- /dev/null
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/PlotKinetics.java
+@@ -0,0 +1,216 @@
++// Keep the runtime helper outside the reserved mixin package.
++package dev.simulated_team.simulated.compat.create;
++
++import com.zurrtum.create.client.content.kinetics.base.RotatingInstance;
++import com.zurrtum.create.client.content.kinetics.gearbox.GearboxVisual;
++import com.zurrtum.create.client.content.kinetics.simpleRelays.BracketedKineticBlockEntityVisual;
++import com.zurrtum.create.client.flywheel.api.visual.BlockEntityVisual;
++import com.zurrtum.create.client.flywheel.api.visual.Effect;
++import com.zurrtum.create.client.flywheel.api.visual.EffectVisual;
++import com.zurrtum.create.client.flywheel.api.visualization.VisualEmbedding;
++import com.zurrtum.create.client.flywheel.api.visualization.VisualizationContext;
++import com.zurrtum.create.client.flywheel.impl.visualization.VisualManagerImpl;
++import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
++import com.zurrtum.create.client.flywheel.lib.visual.SimpleDynamicVisual;
++import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
++import com.zurrtum.create.content.kinetics.gearbox.GearboxBlockEntity;
++import com.zurrtum.create.content.kinetics.simpleRelays.BracketedKineticBlockEntity;
++import dev.ryanhcode.sable.sublevel.ClientSubLevel;
++import net.minecraft.core.BlockPos;
++import net.minecraft.util.LightCoordsUtil;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.state.BlockState;
++import org.joml.Matrix3f;
++import org.joml.Matrix4f;
++import org.joml.Quaternionf;
++import org.joml.Vector3d;
++
++import java.util.IdentityHashMap;
++import java.util.Map;
++import java.util.Objects;
++
++/** A manager owns the effects; Flywheel owns and recreates their visuals on origin changes. */
++public final class PlotKinetics {
++    public interface Owner {
++        PlotKinetics simulated$kinetics();
++    }
++
++    private final Map<ClientSubLevel, Plot> plots = new IdentityHashMap<>();
++
++    public static boolean supports(KineticBlockEntity entity) {
++        return entity instanceof BracketedKineticBlockEntity || entity instanceof GearboxBlockEntity;
++    }
++
++    public void include(ClientSubLevel body, KineticBlockEntity entity) {
++        plots.computeIfAbsent(body, Plot::new).visible.put(entity, Boolean.TRUE);
++    }
++
++    public boolean prepare(VisualizationManagerImpl manager, float partialTick) {
++        if (plots.isEmpty()) return false;
++        boolean changed = false;
++        var iterator = plots.values().iterator();
++        while (iterator.hasNext()) {
++            Plot plot = iterator.next();
++            if (plot.visible.isEmpty()) {
++                plot.lights.clear();
++                manager.effects().queueRemove(plot);
++                changed = true;
++                iterator.remove();
++                continue;
++            }
++            plot.capture(partialTick);
++            if (!plot.queued) {
++                manager.effects().queueAdd(plot);
++                plot.queued = true;
++                changed = true;
++            }
++        }
++        // Origin changes recreate existing visuals but skip normal transaction processing.
++        if (changed && manager.getEngineImpl() != null && manager.effects() instanceof VisualManagerImpl<?, ?> effects) {
++            effects.processQueue(manager.getEngineImpl().createVisualizationContext(), partialTick);
++        }
++        return true;
++    }
++
++    public int instanceCount() {
++        return plots.values().stream().mapToInt(plot -> plot.instances).sum();
++    }
++
++    public void clear() {
++        plots.clear();
++    }
++
++    private static final class Plot implements Effect {
++        final ClientSubLevel body;
++        final BlockPos origin;
++        final Map<KineticBlockEntity, Boolean> visible = new IdentityHashMap<>();
++        final Map<KineticBlockEntity, Integer> lights = new IdentityHashMap<>();
++        final Vector3d position = new Vector3d();
++        final Matrix4f transform = new Matrix4f();
++        boolean queued;
++        volatile int instances;
++
++        Plot(ClientSubLevel body) {
++            this.body = body;
++            origin = body.getPlot().getCenterBlock();
++        }
++
++        @Override
++        public Level level() {
++            return body.getLevel();
++        }
++
++        // Read Sable's mutable interpolated pose and parent lighting on the client thread.
++        void capture(float partialTick) {
++            var pose = body.renderPose(partialTick);
++            var pivot = pose.rotationPoint();
++            var scale = pose.scale();
++            position.set(pose.position());
++            transform.rotation(new Quaternionf(pose.orientation()))
++                    .scale((float) scale.x(), (float) scale.y(), (float) scale.z())
++                    .translate((float) (origin.getX() - pivot.x()), (float) (origin.getY() - pivot.y()),
++                            (float) (origin.getZ() - pivot.z()));
++            lights.clear();
++            var center = new Vector3d();
++            for (var entity : visible.keySet()) {
++                var pos = entity.getBlockPos();
++                pose.transformPosition(center.set(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5));
++                lights.put(entity, LightCoordsUtil.getLightCoords(level(), BlockPos.containing(center.x, center.y, center.z)));
++            }
++            visible.clear();
++        }
++
++        @Override
++        public EffectVisual<?> visualize(VisualizationContext context, float partialTick) {
++            return new Machinery(this, context, partialTick);
++        }
++    }
++
++    private static final class Machinery implements EffectVisual<Plot>, SimpleDynamicVisual {
++        final Plot plot;
++        final VisualizationContext context;
++        final VisualEmbedding embedding;
++        final Map<KineticBlockEntity, Part> parts = new IdentityHashMap<>();
++        final Matrix4f matrix = new Matrix4f();
++        final Matrix3f normal = new Matrix3f();
++
++        Machinery(Plot plot, VisualizationContext context, float partialTick) {
++            this.plot = plot;
++            this.context = context;
++            embedding = context.createEmbedding(plot.origin);
++            try {
++                update(partialTick);
++            } catch (RuntimeException | Error failure) {
++                delete();
++                throw failure;
++            }
++        }
++
++        @Override
++        public void beginFrame(Context ctx) {
++            update(ctx.partialTick());
++        }
++
++        @Override
++        public void update(float partialTick) {
++            var origin = context.renderOrigin();
++            matrix.translation((float) (plot.position.x - origin.getX()), (float) (plot.position.y - origin.getY()),
++                    (float) (plot.position.z - origin.getZ())).mul(plot.transform);
++            embedding.transforms(matrix, matrix.normal(normal));
++            var iterator = parts.entrySet().iterator();
++            while (iterator.hasNext()) {
++                var entry = iterator.next();
++                var entity = entry.getKey();
++                if (!plot.lights.containsKey(entity) || entity.getBlockState() != entry.getValue().state) {
++                    entry.getValue().visual.delete();
++                    iterator.remove();
++                }
++            }
++            plot.lights.forEach((entity, light) -> {
++                Part part = parts.get(entity);
++                if (part == null) {
++                    part = new Part(embedding, entity, partialTick);
++                    parts.put(entity, part);
++                }
++                part.update(entity, light, partialTick);
++            });
++            plot.instances = parts.size();
++        }
++
++        @Override
++        public void delete() {
++            parts.values().forEach(part -> part.visual.delete());
++            parts.clear();
++            embedding.delete();
++            plot.instances = 0;
++        }
++    }
++
++    private static final class Part {
++        final BlockEntityVisual<?> visual;
++        final BlockState state;
++        BlockPos source;
++        float speed;
++        int light = -1;
++
++        Part(VisualEmbedding embedding, KineticBlockEntity entity, float partialTick) {
++            state = entity.getBlockState();
++            visual = entity instanceof GearboxBlockEntity gearbox ? new GearboxVisual(embedding, gearbox, partialTick)
++                    : BracketedKineticBlockEntityVisual.create(embedding, (BracketedKineticBlockEntity) entity, partialTick);
++            speed = entity.getSpeed();
++            source = entity.source;
++        }
++
++        void update(KineticBlockEntity entity, int brightness, float partialTick) {
++            if (speed != entity.getSpeed() || !Objects.equals(source, entity.source)) {
++                speed = entity.getSpeed();
++                source = entity.source;
++                visual.update(partialTick);
++            }
++            if (light != brightness) {
++                light = brightness;
++                visual.collectCrumblingInstances(instance -> ((RotatingInstance) instance).light(light).setChanged());
++            }
++        }
++    }
++}
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/VisualizationManagerImplMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/VisualizationManagerImplMixin.java
+index 45adfc1..09a6515 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/VisualizationManagerImplMixin.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/VisualizationManagerImplMixin.java
+@@ -1,7 +1,15 @@
+ package dev.simulated_team.simulated.mixin.sable_render;
+
+ import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
++import com.zurrtum.create.client.flywheel.api.backend.RenderContext;
++import dev.simulated_team.simulated.compat.create.PlotKinetics;
+ import dev.simulated_team.simulated.compat.create.SableCreateRenderContext;
++import com.zurrtum.create.client.flywheel.impl.task.Flag;
++import com.zurrtum.create.client.flywheel.impl.task.TaskExecutorImpl;
++import org.spongepowered.asm.mixin.Final;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+ import net.minecraft.world.level.LevelAccessor;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.injection.At;
+@@ -9,7 +17,36 @@ import org.spongepowered.asm.mixin.injection.Inject;
+ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+ @Mixin(value = VisualizationManagerImpl.class, remap = false)
+-public class VisualizationManagerImplMixin {
++public class VisualizationManagerImplMixin implements PlotKinetics.Owner {
++    @Shadow @Final private TaskExecutorImpl taskExecutor;
++    @Shadow @Final private Flag frameFlag;
++    @Unique private boolean simulated$plotFrame;
++    @Unique private final PlotKinetics simulated$plots = new PlotKinetics();
++
++    @Override
++    public PlotKinetics simulated$kinetics() {
++        return simulated$plots;
++    }
++
++    @Inject(method = "beginFrame", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/client/flywheel/api/task/Plan;execute(Lcom/zurrtum/create/client/flywheel/api/task/TaskExecutor;Ljava/lang/Object;)V"))
++    private void simulated$preparePlots(RenderContext context, CallbackInfo ci) {
++        simulated$plotFrame = simulated$plots.prepare((VisualizationManagerImpl) (Object) this, context.partialTick());
++    }
++
++    // DrawManager.flush drains the instancer creation queue. The regular render
++    // barrier is after that drain, too late for embeddings created this frame.
++    @Inject(method = "beginFrame", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/client/flywheel/api/backend/Engine;flush(Lcom/zurrtum/create/client/flywheel/backend/engine/CrumblingBlockManager;Lcom/zurrtum/create/client/flywheel/api/backend/RenderContext;)V"))
++    private void simulated$finishPlots(RenderContext context, CallbackInfo ci) {
++        if (simulated$plotFrame) taskExecutor.syncUntil(frameFlag::isRaised);
++    }
++
++    @Inject(method = "delete", at = @At("RETURN"))
++    private void simulated$forgetPlots(CallbackInfo ci) {
++        simulated$plots.clear();
++    }
++
+
+     @Inject(
+             method = "supportsVisualization",
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureAltitudeSensorPacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureAltitudeSensorPacket.java
 index 830bde5..2ba081b 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureAltitudeSensorPacket.java
