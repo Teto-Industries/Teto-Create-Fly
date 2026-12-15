@@ -71,18 +71,20 @@ def voxy_trial(mods, downloads, shaders):
     active = {name for name, mod in downloads.items() if not mod.get('disabled')}
     base = {'voxy-0.2.20-beta.jar', 'voxy-server-side-fabric.jar'}
     iris = {'iris-fabric-1.11.7+mc26.3.jar', 'EuphoriaPatcher-1.11.7-r5.10.1-fabric.jar'}
-    remove = VOXY_REMOVE
-    if shaders:
-        # Both the legacy and current Cumcraft manifests need the trial. The latter
-        # already ships BBE and MoreCulling builds which require Sodium beta.3.
-        if 'sodium-fabric-0.9.3-beta.3+mc26.3.jar' in active:
-            remove = {'sodium-fabric-0.9.3-beta.3+mc26.3.jar', 'bbe-fabric-1.4.1+mc26.3-mod.jar',
-                      'moreculling-fabric-26.3-1.9.2.jar'}
-        else:
-            remove = VOXY_REMOVE - iris
+    # Match exactly one renderer generation before substituting pins. Beta.3
+    # already ships the current BBE and MoreCulling, but not Sodium Extra.
+    if 'sodium-fabric-0.9.3-beta.3+mc26.3.jar' in active:
+        renderer = {'sodium-fabric-0.9.3-beta.3+mc26.3.jar', 'bbe-fabric-1.4.1+mc26.3-mod.jar',
+                    'moreculling-fabric-26.3-1.9.2.jar'}
+    else:
+        renderer = VOXY_REMOVE - iris
+    families = ('sodium-', 'bbe-', 'moreculling-', 'iris-', 'euphoriapatcher-', 'voxy-')
+    pins = {name for name in active if name.lower().startswith(families)}
+    pins.discard('sodium-shadowy-path-blocks-fabric-8.1.0.jar')  # shared across all profiles
     additions = set() if shaders else VOXY_ADD
-    if not (base | iris | remove) <= active or any(name not in dh or dh[name].get('disabled') for name in additions):
+    if pins != base | iris | renderer or any(name not in dh or dh[name].get('disabled') for name in additions):
         raise ValueError('Voxy or DH pins changed; recheck renderer compatibility')
+    remove = renderer if shaders else renderer | iris
     trial = {name: mod for name, mod in downloads.items() if name not in remove}
     trial.update({name: dh[name] for name in sorted(additions)})
     if shaders:

@@ -119,6 +119,20 @@ class StageTest(unittest.TestCase):
         })
         self.assertEqual(trial[cumcraft.SODIUM_BETA]['sha1'], '1e6aec741b4134258ba1d7d458bae96a2e8e187e')
 
+    def test_voxy_trials_reject_mixed_renderer_pins(self):
+        for name in ('iris-fabric-1.11.7+mc26.3.jar', 'EuphoriaPatcher-1.11.7-r5.10.1-fabric.jar',
+                     'voxy-0.2.20-beta.jar', 'voxy-server-side-fabric.jar', 'sodium-fabric-0.9.3-beta.3+mc26.3.jar',
+                     'bbe-fabric-1.4.1+mc26.3-mod.jar', 'moreculling-fabric-26.3-1.9.2.jar'):
+            self.add(name[:-4], ['client'], profiles=['voxy-opengl', 'dh-opengl'])
+        for name in cumcraft.VOXY_ADD - self.mods.keys():
+            self.add(name[:-4], ['client'], profiles=['dh-opengl'])
+        selected = dict(cumcraft.selected(self.mods, 'client', 'voxy-opengl'))
+        extra = 'sodium-extra-fabric-0.9.7+mc26.3.jar'
+        self.assertIn(extra, cumcraft.voxy_trial(self.mods, selected, False))
+        for unexpected in (extra, 'sodium-fabric-0.9.4+mc26.3.jar', 'moreculling-fabric-26.3-1.9.1.jar'):
+            with self.subTest(unexpected=unexpected), self.assertRaisesRegex(ValueError, 'pins changed'):
+                cumcraft.voxy_trial(self.mods, selected | {unexpected: {}}, True)
+
     def test_client_defaults_and_multiline_description(self):
         self.add('presencefootsteps', ['client'])
         self.add('tweakeroo', ['client'])
