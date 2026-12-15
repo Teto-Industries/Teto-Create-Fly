@@ -311,6 +311,63 @@ index bbb0332..1047a61 100644
 
              this.onRemoveChunkHolder(levelChunk);
          }
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java
+index 8396bf6..1b0aea1 100644
+--- a/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java
+@@ -155,7 +155,7 @@ public final class SubLevelBatchedTerrainRenderer {
+      * @return whether batched section rendering is enabled in the config
+      */
+     public static boolean isEnabled() {
+-        return SableClientConfig.SUB_LEVEL_BATCHED_SECTIONS.get();
++        return !VanillaChunkedSubLevelRenderData.MOVING_BLOCKS_ONLY && SableClientConfig.SUB_LEVEL_BATCHED_SECTIONS.get();
+     }
+
+     /**
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
+index e5fb954..2dfbc5d 100644
+--- a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
+@@ -4,6 +4,7 @@ import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+ import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
+ import dev.ryanhcode.sable.companion.math.JOMLConversion;
+ import dev.ryanhcode.sable.mixinterface.sublevel_render.vanilla.RenderSectionExtension;
++import dev.ryanhcode.sable.platform.SableLoaderPlatform;
+ import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+ import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
+ import dev.ryanhcode.sable.sublevel.render.SubLevelRenderData;
+@@ -47,6 +48,10 @@ import java.util.List;
+  */
+ public class VanillaChunkedSubLevelRenderData implements SubLevelRenderData {
+
++    // Sodium removes vanilla's section compiler. Submit plot terrain through
++    // the existing moving-block path, backed by the plot revision cache.
++    public static final boolean MOVING_BLOCKS_ONLY = SableLoaderPlatform.INSTANCE.isModLoaded("sodium");
++
+     private final Vector3d origin = new Vector3d();
+     /**
+      * The origin(minimum) of the render section grid
+@@ -156,6 +161,10 @@ public class VanillaChunkedSubLevelRenderData implements SubLevelRenderData {
+     }
+
+     public void resize() {
++        if (MOVING_BLOCKS_ONLY) {
++            this.sable$visibleBlocks.clear();
++            return;
++        }
+         final SectionRenderDispatcher.RenderSection[] oldRenderSections = this.renderSections;
+         final Collection<SectionRenderDispatcher.RenderSection> oldRenderSectionsList = new ObjectArrayList<>(this.allRenderSections);
+
+@@ -304,6 +313,9 @@ public class VanillaChunkedSubLevelRenderData implements SubLevelRenderData {
+
+     @Override
+     public boolean isSectionCompiled(final int x, final int y, final int z) {
++        if (MOVING_BLOCKS_ONLY) {
++            return true;
++        }
+         if (this.renderSections == null) {
+             return false;
+         }
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/storage/holding/SubLevelHoldingChunkMap.java b/src/main/java/dev/ryanhcode/sable/sublevel/storage/holding/SubLevelHoldingChunkMap.java
 index ba81f64..8362900 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/storage/holding/SubLevelHoldingChunkMap.java

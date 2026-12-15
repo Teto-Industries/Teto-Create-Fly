@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Run under a display (or xvfb-run). Like scripts/restart, smoke accepts the Minecraft EULA.
 set -euo pipefail
+if [[ -n ${PAIR_SODIUM:-} ]]; then PAIR_SODIUM=$(realpath -e "$PAIR_SODIUM"); fi
+if [[ -n ${PAIR_VOXY:-} ]]; then
+    : "${PAIR_SODIUM:?Voxy requires Sodium}"
+    PAIR_VOXY=$(realpath -e "$PAIR_VOXY")
+fi
 cd "$(dirname "$0")/.."
 fleet=false
 ride=false
@@ -47,8 +52,12 @@ launch() {
 }
 client() {
     cp -r "$build/pair/client" "$1"
+    if [[ -n ${PAIR_SODIUM:-} ]]; then
+        cp "$PAIR_SODIUM" "$1/mods/"
+        if [[ -n ${PAIR_VOXY:-} ]]; then cp "$PAIR_VOXY" "$1/mods/"; fi
+    fi
     printf '%s\n' 'onboardAccessibility:false' 'renderDistance:3' 'maxFps:30' 'pauseOnLostFocus:false' > "$1/options.txt"
-    launch "$1" "@$build/pair/client.args" --gameDir . --version 26.3 --accessToken 0 --username "$1" \
+    launch "$1" "@$build/pair/client.args" --gameDir "$work/$1" --version 26.3 --accessToken 0 --username "$1" \
         --width 640 --height 480 --quickPlayMultiplayer "127.0.0.1:$port"
 }
 await() {

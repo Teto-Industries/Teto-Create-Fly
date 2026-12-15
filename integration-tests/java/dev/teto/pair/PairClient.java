@@ -8,7 +8,10 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.block.MovingBlockRenderState;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -36,6 +39,12 @@ public final class PairClient implements ClientModInitializer {
     private static final PairFlights flights = new PairFlights();
     private static Pair observedPair;
     private static final int[] changes = new int[2];
+    private static BlockPos edited;
+    private static Block submitted;
+
+    public static void onPlotBlock(MovingBlockRenderState state) {
+        if (edited != null && edited.equals(state.blockPos)) submitted = state.blockState.getBlock();
+    }
 
     public interface FlightOwner {
         void teto$setOwner(UUID id);
@@ -145,7 +154,16 @@ public final class PairClient implements ClientModInitializer {
             }
             return;
         }
+        if (stable == 0 && phase == Phase.BOTH && net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("sodium")) {
+            edited = target.above();
+        }
         if (++stable < STABLE_TICKS) return;
+        if (edited != null && (phase == Phase.ADDED || phase == Phase.REPLACED)) {
+            var expected = phase == Phase.ADDED ? Blocks.GOLD_BLOCK : Blocks.DIAMOND_BLOCK;
+            if (submitted != expected) throw new AssertionError("Expected plot submission " + expected + ", got " + submitted);
+            System.out.println("TETO_PAIR_TERRAIN " + name + " " + submitted);
+            if (phase == Phase.REPLACED) edited = null;
+        }
         if (phase == Phase.DRIVE) {
             observedPair = pair;
             // Extract without submitting, as for a culled entity. Do not retain it in the test.
