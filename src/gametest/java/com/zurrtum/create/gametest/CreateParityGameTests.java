@@ -32,6 +32,7 @@ import com.zurrtum.create.content.kinetics.mechanicalArm.ArmInteractionPoint;
 import com.zurrtum.create.content.kinetics.mixer.MechanicalMixerBlockEntity;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import com.zurrtum.create.content.kinetics.press.MechanicalPressBlockEntity;
+import com.zurrtum.create.content.logistics.chute.ChuteBlockEntity;
 import com.zurrtum.create.content.logistics.chute.SmartChuteBlockEntity;
 import com.zurrtum.create.content.logistics.funnel.FunnelBlock;
 import com.zurrtum.create.content.logistics.packagePort.postbox.PostboxBlock;
@@ -89,9 +90,12 @@ import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
@@ -438,6 +442,31 @@ public final class CreateParityGameTests {
             if (harvester.isValidOther(level, pos, mushroom)) {
                 throw helper.assertionException("Harvester removed a mushroom colony starter on rich soil");
             }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void chuteFollowsSurvivingChestHalf(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        var chest = Blocks.CHEST.defaultBlockState().setValue(ChestBlock.FACING, Direction.NORTH);
+        level.setBlockAndUpdate(pos, chest);
+        level.setBlockAndUpdate(pos.east(), chest.setValue(ChestBlock.TYPE, ChestType.RIGHT));
+        level.setBlockAndUpdate(pos.above(), AllBlocks.CHUTE.defaultBlockState());
+        var chute = (ChuteBlockEntity) level.getBlockEntity(pos.above());
+        chute.setItem(new ItemStack(Items.STONE), 0);
+        chute.tick();
+        var other = (ChestBlockEntity) level.getBlockEntity(pos.east());
+        if (other.countItem(Items.STONE) != 1) {
+            throw helper.assertionException("Chute did not reach the other chest half");
+        }
+        level.removeBlock(pos.east(), false);
+        chute.setItem(new ItemStack(Items.DIAMOND), 0);
+        chute.tick();
+        var remaining = (ChestBlockEntity) level.getBlockEntity(pos);
+        if (!chute.getItem().isEmpty() || remaining.countItem(Items.DIAMOND) != 1 || other.countItem(Items.DIAMOND) != 0) {
+            throw helper.assertionException("Chute lost a diamond to a detached chest half");
         }
         helper.succeed();
     }

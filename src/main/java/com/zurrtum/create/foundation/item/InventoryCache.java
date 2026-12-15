@@ -77,6 +77,8 @@ public class InventoryCache implements Supplier<@Nullable Container> {
         }
         if (blockEntity instanceof Container container) {
             if (blockEntity instanceof ChestBlockEntity && block instanceof ChestBlock chestBlock) {
+                // The other half can change without replacing the block entity at pos.
+                cached = false;
                 return ChestBlock.getContainer(chestBlock, state, world, pos, true);
             }
             return container;
