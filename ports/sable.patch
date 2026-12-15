@@ -345,6 +345,51 @@ index 0000000..a76c8ac
 +        return destination == null ? to : destination.renderPose().transformPosition(to);
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ContraptionEntityRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ContraptionEntityRendererMixin.java
+new file mode 100644
+index 0000000..e3e07e4
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ContraptionEntityRendererMixin.java
+@@ -0,0 +1,39 @@
++package dev.ryanhcode.sable.mixin.compatibility.create;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.zurrtum.create.client.content.contraptions.render.ContraptionEntityRenderer;
++import com.zurrtum.create.client.content.contraptions.render.ContraptionEntityRenderer.AbstractContraptionState;
++import com.zurrtum.create.content.contraptions.AbstractContraptionEntity;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.world.phys.Vec3;
++import org.joml.Matrix4f;
++import org.joml.Quaternionf;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(ContraptionEntityRenderer.class)
++public abstract class ContraptionEntityRendererMixin {
++    // Create's toLocalVector subtracts the plot anchor, not its physical position.
++    @ModifyExpressionValue(method = "extractRenderState", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/client/Camera;position()Lnet/minecraft/world/phys/Vec3;"))
++    private Vec3 sable$plotCamera(Vec3 camera, AbstractContraptionEntity entity, AbstractContraptionState state, float pt) {
++        var body = Sable.HELPER.getContainingClient(entity);
++        return body == null ? camera : body.renderPose(pt).transformPositionInverse(camera);
++    }
++
++    @ModifyExpressionValue(method = "extractRenderState", at = @At(value = "INVOKE",
++            target = "Lorg/joml/Matrix4f;setTranslation(FFF)Lorg/joml/Matrix4f;"))
++    private Matrix4f sable$physicalLightTransform(Matrix4f matrix, AbstractContraptionEntity entity,
++                                                 AbstractContraptionState state, float pt) {
++        var body = Sable.HELPER.getContainingClient(entity);
++        if (body == null) return matrix;
++
++        // Project before narrowing the anchor to float. Create appends the local rotation;
++        // leave geometry alone because Sable projects the entity separately at submission.
++        var pose = body.renderPose(pt);
++        var anchor = pose.transformPosition(new Vec3(state.x, state.y, state.z));
++        return matrix.translation((float) anchor.x, (float) anchor.y, (float) anchor.z)
++                .rotate(new Quaternionf(pose.orientation()))
++                .scale((float) pose.scale().x(), (float) pose.scale().y(), (float) pose.scale().z());
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ContraptionVisualMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ContraptionVisualMixin.java
 new file mode 100644
 index 0000000..cdcfc89
@@ -5811,7 +5856,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..43f5d8d 100644
+index 039132e..d45af17 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -5822,7 +5867,7 @@ index 039132e..43f5d8d 100644
    "client": [
      "block_decal_render.LevelExtractorMixin",
      "block_decal_render.LevelRendererMixin",
-@@ -22,10 +23,13 @@
+@@ -22,10 +23,14 @@
      "compatibility.create.TransparentGhostBlockRendererMixin",
      "compatibility.create.AABBOutlineMixin",
      "compatibility.create.BlockClusterOutlineMixin",
@@ -5831,12 +5876,13 @@ index 039132e..43f5d8d 100644
      "compatibility.create.ItemOutlineMixin",
      "compatibility.create.ChainConveyorRendererMixin",
      "compatibility.create.LinkBlockEntityRendererMixin",
++    "compatibility.create.ContraptionEntityRendererMixin",
 +    "compatibility.create.ContraptionVisualMixin",
 +    "compatibility.create.TurntableHandlerMixin",
      "compatibility.create.SuperGlueSelectionHandlerMixin",
      "entity.entities_stick_sublevels.ClientPacketListenerMixin",
      "entity.entities_stick_sublevels.EntityHitboxDebugRendererMixin",
-@@ -51,6 +55,7 @@
+@@ -51,6 +56,7 @@
      "particle.ParticleGroupMixin",
      "particle.ParticleMixin",
      "particle.SuspendedParticleMixin",
@@ -5844,7 +5890,7 @@ index 039132e..43f5d8d 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -67,6 +72,9 @@
+@@ -67,6 +73,9 @@
      "sublevel_render.RenderSectionMixin",
      "sublevel_render.block_entity_render.LevelExtractorMixin",
      "sublevel_render.block_entity_render.LevelRendererMixin",
@@ -5854,7 +5900,7 @@ index 039132e..43f5d8d 100644
      "sublevel_render.impl.vanilla.ChunkSectionsToRenderMixin",
      "sublevel_render.impl.vanilla.CompileTaskMixin",
      "sublevel_render.impl.vanilla.LevelRendererMixin",
-@@ -77,6 +85,10 @@
+@@ -77,6 +86,10 @@
      "sublevel_sounds.ClientLevelMixin",
      "sublevel_sounds.SoundEngineMixin",
      "toast.IntegratedServerMixin",
@@ -5865,7 +5911,7 @@ index 039132e..43f5d8d 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -100,6 +112,8 @@
+@@ -100,6 +113,8 @@
      "compatibility.scalablelux.BlockStarLightEngineMixin",
      "compatibility.scalablelux.StarLightEngineMixin",
      "compatibility.scalablelux.StarLightInterfaceMixin",
@@ -5874,7 +5920,7 @@ index 039132e..43f5d8d 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +203,7 @@
+@@ -189,6 +204,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -5882,7 +5928,7 @@ index 039132e..43f5d8d 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +218,7 @@
+@@ -203,6 +219,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -5890,7 +5936,7 @@ index 039132e..43f5d8d 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +228,8 @@
+@@ -212,6 +229,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",

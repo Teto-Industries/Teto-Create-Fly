@@ -57,8 +57,14 @@ public final class PlotTurntableClientGameTest implements FabricClientGameTest {
                     .teleportTo(feet.x, feet.y + 1, feet.z));
             context.waitFor(client -> client.player.onGround() && client.player.position().distanceToSqr(feet) < 0.01);
             float yaw = context.computeOnClient(client -> client.player.getYRot());
-            context.waitFor(client -> client.player.onGround() && client.player.position().distanceToSqr(feet) < 0.01
-                    && Mth.wrapDegrees(client.player.getYRot() - yaw) < -20);
+            context.waitTicks(3);
+            context.runOnClient(client -> {
+                float delta = Mth.wrapDegrees(client.player.getYRot() - yaw);
+                if (!client.player.onGround() || client.player.position().distanceToSqr(feet) >= 0.01
+                        || !(delta > -90 && delta < -5)) {
+                    throw new AssertionError("Expected negative yaw on plot turntable over three ticks, got " + delta);
+                }
+            });
         }
     }
 }

@@ -1,6 +1,7 @@
 package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.client.content.contraptions.render.ContraptionEntityRenderer.AbstractContraptionState;
 import com.zurrtum.create.content.contraptions.ControlledContraptionEntity;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
@@ -11,6 +12,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
@@ -48,8 +50,13 @@ public final class PlotSailClientGameTest implements FabricClientGameTest {
                             : AllBlocks.SAIL.red().defaultBlockState().setValue(BlockStateProperties.FACING, Direction.SOUTH));
                     blocks.add(HUB.east(x));
                 }
+                // Wall signs have no Flywheel visual. Keep the light in the physical world.
+                level.setBlockAndUpdate(HUB.south(), Blocks.WARPED_WALL_SIGN.defaultBlockState()
+                        .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.SOUTH));
+                blocks.add(HUB.south());
+                level.setBlockAndUpdate(HUB.south(2), Blocks.LIGHT.defaultBlockState());
                 var body = SubLevelAssemblyHelper.assembleBlocks(level, HUB, blocks,
-                        new BoundingBox3i(motor.west(9), HUB.east(9)));
+                        new BoundingBox3i(motor.west(9), HUB.east(9).south()));
                 PhysicsStaffServerHandler.get(level).toggleLock(body.getUniqueId());
                 return body.getPlot().getCenterBlock();
             });
@@ -60,8 +67,18 @@ public final class PlotSailClientGameTest implements FabricClientGameTest {
             context.runOnClient(mc -> mc.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(HUB)));
             context.waitTicks(55);
             context.runOnClient(mc -> {
-                if (rotor.getContraption().getBlocks().size() != 19) {
-                    throw new AssertionError("Expected two nine-block blades, got " + rotor.getContraption().getBlocks().size());
+                if (rotor.getContraption().getBlocks().size() != 20) {
+                    throw new AssertionError("Expected two nine-block blades, hub and sign, got " + rotor.getContraption().getBlocks().size());
+                }
+                var state = (AbstractContraptionState) mc.getEntityRenderDispatcher().extractEntity(rotor, 1);
+                var children = state.blockEntity;
+                if (children == null || children.states().size() != 1) {
+                    throw new AssertionError("Immediate-mode sign missing from plot bearing");
+                }
+                var sign = children.states().getFirst();
+                int light = LightCoordsUtil.block(sign.lightCoords);
+                if (!sign.blockPos.equals(BlockPos.ZERO.south()) || light != 14) {
+                    throw new AssertionError("Expected sign one block from physical light, got " + sign.blockPos + " light=" + light);
                 }
             });
             float start = context.computeOnClient(mc -> rotor.getAngle(1));
