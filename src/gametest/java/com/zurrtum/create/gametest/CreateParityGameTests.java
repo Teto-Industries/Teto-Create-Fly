@@ -6,6 +6,7 @@ import com.zurrtum.create.AllSynchedDatas;
 import com.zurrtum.create.api.behaviour.BlockEntityBehaviour;
 import com.zurrtum.create.api.packager.InventoryIdentifier;
 import com.zurrtum.create.content.contraptions.MountedStorageManager;
+import com.zurrtum.create.content.contraptions.actors.harvester.HarvesterMovementBehaviour;
 import com.zurrtum.create.content.equipment.toolbox.ToolboxBlockEntity;
 import com.zurrtum.create.content.equipment.toolbox.ToolboxMenu;
 import com.zurrtum.create.content.fluids.spout.FillingBySpout;
@@ -32,11 +33,13 @@ import com.zurrtum.create.infrastructure.packet.s2c.ContraptionSeatMappingPacket
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.StringTag;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.DyeColor;
@@ -372,6 +375,26 @@ public final class CreateParityGameTests {
             if (!press.tryProcessOnBelt(new TransportedItemStack(new ItemStack(item)), outputs)
                     || outputs.size() != 1 || !ItemStack.matches(outputs.getFirst(), new ItemStack(Items.DIRT_PATH))) {
                 throw helper.assertionException("Expected one dirt path from " + item + ", got " + outputs);
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void harvesterRespectsMushroomSubstrate(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 2, 1));
+        var harvester = new HarvesterMovementBehaviour();
+        var mushroom = Blocks.RED_MUSHROOM.defaultBlockState();
+        level.setBlockAndUpdate(pos.below(), Blocks.MYCELIUM.defaultBlockState());
+        if (!harvester.isValidOther(level, pos, mushroom)) {
+            throw helper.assertionException("Ordinary mushroom was not harvestable");
+        }
+        var richSoil = BuiltInRegistries.BLOCK.getOptional(Identifier.parse("farmersdelight:rich_soil"));
+        if (richSoil.isPresent()) {
+            level.setBlockAndUpdate(pos.below(), richSoil.get().defaultBlockState());
+            if (harvester.isValidOther(level, pos, mushroom)) {
+                throw helper.assertionException("Harvester removed a mushroom colony starter on rich soil");
             }
         }
         helper.succeed();

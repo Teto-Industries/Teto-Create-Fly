@@ -8,6 +8,9 @@ import com.zurrtum.create.foundation.item.ItemHelper;
 import com.zurrtum.create.foundation.utility.BlockHelper;
 import com.zurrtum.create.infrastructure.config.AllConfigs;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -21,6 +24,8 @@ import net.minecraft.world.phys.Vec3;
 import org.apache.commons.lang3.mutable.MutableBoolean;
 
 public class HarvesterMovementBehaviour extends MovementBehaviour {
+    private static final ResourceKey<Block> RICH_SOIL =
+        ResourceKey.create(Registries.BLOCK, Identifier.parse("farmersdelight:rich_soil"));
 
     @Override
     public boolean isActive(MovementContext context) {
@@ -145,6 +150,9 @@ public class HarvesterMovementBehaviour extends MovementBehaviour {
                 return false;
             }
 
+            if (state.getBlock() instanceof MushroomBlock) {
+                return !world.getBlockState(pos.below()).is(RICH_SOIL);
+            }
             if (state.getBlock() instanceof VegetationBlock) {
                 return true;
             }
