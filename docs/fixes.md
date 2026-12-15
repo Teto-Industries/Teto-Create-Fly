@@ -93,6 +93,34 @@ Compared against [LyXith/create-aeronautics-fly `943753a3`](https://github.com/L
 
 **Local integration, not gameplay fixes:** `36085329` waits for entity ticking before the restart fixture (two one-block assemblies before, two-block assembly and all three JVM phases passed after). `7d54e61d` sampled buffer tails; `866eb379` measures every accepted snapshot against logical peaks without changing tolerances. `cd1019d3` fixes clean patch verification when a patch adds files (mismatch before; fresh apply and second prepare passed after). `53159a6f` runs two real observers, `7b1b6790` covers plot growth and range crossings, `94aa85df` measures repeated dirty updates, `050b09c0` corrects the client tick sampling gap (both observers saw 8,400 transitions per chunk), `75298605` covers a terrain plate across restarts, and `910315ca` verifies a loaded belt across assembly and disassembly. `e953b937` runs shared Create regression tests with and without the ports; `c02c2d4d` / `4d0655d0` split releases; `1ac46b3a` pins source builds, wires our jars and adds the glued barrel/shaft test; `6c9e783e` adds isolated restart checks. `cfb0a8c1` removes the manual [pack override](migration.md) now that VMP reads Sable’s declaration. Seven staging unit tests passed. [VMP 60888c93](https://github.com/RelativityMC/VMP-fabric/blob/60888c93/src/main/java/com/ishland/vmp/common/playerwatching/NearbyEntityTracking.java) also indexes raw coordinates and replaces Sable’s tracking membership checks. Making the injection optional would not preserve visibility.
 
+## Combined verification
+
+Desktop `~/develop/teto-final`, Java 25.0.5.1, Minecraft 26.3. Log names below refer to `logs/<name>.log`. Fresh detached Sable `113035f3` and Aeronautics `943753a3` checkouts accepted both patches at `fd4864ea` and again with the fixes through `dfc923e5` (`prepareFinal`, `buildFinal`). `standaloneFinal`: 13/13 without physics. `serverFinal`: 123/123 required across all nine suites, including generated Ponder. No snapshot changes.
+
+- **Sable** · `354d4006`, extract `SubLevelDynamicLights.tick`. In `vanilla` and `sodium` a loopback disconnect unloaded the synced server spec before the dedicated test server stopped ticking. Reading the unloaded spec crashed the server. `LateJoinClientGameTest` now exercises a light tick after disconnect. No LyXith PR.
+- **Teto integration** · `f1b506ee`. With that crash out of the way, `trackingRed` exposed the original `NoSuchFieldException: syncedChunks`. `5f84c170` removed that cache. `PlotTrackingProbe` counts the real tracking enumeration: once on join, no repeats on stable ticks or when a client sees the plot grow and shrink from two blocks wide to three and back. Only the GameTest mixin list changed in Aeronautics. No upstream PR.
+- **Create Fly** · `5c838808`, `EntityBlockRenderType.getRenderType` (upstream file at `3e3eac3e`). Under Iris, the custom cardinal-lighting pipelines left the rotor dark in `iris` and `irisFinal`, as in the older GPU-only `rev7`. With an active shader pack, the renderer now selects the vanilla sheets already handled by Iris. `sheetTrial` and `irisFixed` passed the unchanged red blade area and displacement assertions, then the rest of the client suite. Compare `irisFinal/screenshots/0011_rotor-start.png` and `sheetTrial/screenshots/001{1,2}_rotor-*.png`. No upstream PR.
+- **Cumcraft workaround** · `dfc923e5`, Create Fly `MixinPlugin`, server only. Current working `mods.json` (SHA-256 `6e30b1cac0653ce9fcec8a4e94a59520e897374f322d8442990d721da70c8725`) staged 39 mods with Fabric API 0.169.4+26.3. `stage`: 279 brewing failures on **each** boot, no cooking failures. REI 26.3.825 still invokes the client tooltip method ([#2104](https://github.com/shedaniel/RoughlyEnoughItems/issues/2104)); Farmer’s Delight 26.3-3.6.31+refabricated now uses `Optional.ofNullable` for the container. Only the brewing workaround needed another version. `stageFinal`: both providers registered, zero ERROR/FATAL on fresh boot and restart. Compare `desktop:/tmp/tmp.M6jI4jYzIx` and `desktop:/tmp/tmp.79doON6Glt`. Seven staging unit tests passed (`pythonFinal`). No new upstream PR or deployment.
+
+**RX 7700 XT**, `5c838808`, headless sway on `/dev/dri/renderD128`. `GpuAirshipRenderClientTest`: 1,001 blocks, 1280×720, RD 8, vsync off. These are world-frame timings, not displayed refresh rates. Raw samples are under `<profile>Fixed/gpu-airship-frame-ns.txt`.
+
+| Log | Profile | Frames | Median FPS | p95 ms | Result |
+| --- | --- | ---: | ---: | ---: | --- |
+| `vanillaFixed` | Vanilla | 31,175 | 4,060.04 | 0.304 | Full client suite |
+| `sodiumFixed` | Sodium 0.9.4 + Voxy 0.2.21-beta | 31,438 | 2,819.84 | 0.426 | Full client suite |
+| `irisFixed` | Sodium 0.9.3-beta.3 + Iris 1.11.7 + Voxy 0.2.20-beta + Complementary Reimagined r5.10.1 / Euphoria 1.11.7 | 9,933 | 869.41 | 1.287 | Full client suite |
+
+**Multiplayer and restart.** `pair`, `fleet` and `restart` ran with `354d4006` before the test, pack and Iris fixes. Shader pairs ran again at `5c838808`. Two rendered observers (requested 640×480, RD 3); 20 warmup ticks followed by 100 sampled ticks in 5 s. Callback work in ms and approximate aggregate outbound TCP payload, not sustained throughput. Both observers saw 120/120 changes per chunk, zero full resends and restored terrain.
+
+| Log | p50 / p95 / p99 / max | B/s | Observations |
+| --- | --- | ---: | --- |
+| `pair` | 2.155 / 2.669 / 3.531 / 5.884 | 11,353 | Sodium/Voxy. Gold → diamond GPU sections, piston extension, light replacement, parent reinit, disable/re-enable. |
+| `fleet` | 2.459 / 4.659 / 14.201 / 17.068 | 49,895 | Sodium/Voxy. Both 20/20; max height/roll errors 0.340 blocks/0.8174°, zero stale globals or plot chunks. |
+| `airFixed` | 2.164 / 2.940 / 3.338 / 5.750 | 14,275 | Iris profile above. 1,154 hull blocks, 20 lanterns, 17 waterlogged slabs, four drives at −128 RPM, 200 flight ticks. Parent block light 12; zero plot and clock snapshots. |
+| `rideFixed` | 1.998 / 2.567 / 3.860 / 6.658 | 7,518 | Same Iris profile. Two seated riders, peak Y 171.094 → 169.794, both drives back at +256 RPM. |
+
+`ride` reached the flight marker but strict teardown rejected a Netty “Negative index in crash report handler” error. `rideFinal` and `rideFixed` passed the same strict checks. `restart` passed three separate JVMs with terrain light 14 → 0 → 14. Pair directories are under `.suite/aeronautics/aeronautics/build/`; each log gives its exact path.
+
 ## Incoming changes and sharing
 
 - **Fly:** source review through `c9881703`. Pending runtime comparisons: `ed28c303` clears accumulated GUI fire model parts with Sodium, `0bd8817c` and `e3618e9d` handle IME composition, `b38eedc0` sets Ponder belt casing NBT. The RRV API update (`c9881703`) does not address the separate REI errors fixed above.

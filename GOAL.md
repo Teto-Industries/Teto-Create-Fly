@@ -94,6 +94,12 @@ Use `desktop:~/develop/teto-align` for this revision. The old `teto-aero` checko
 
 Desktop `~/develop/teto-issue6`, isolated from the concurrent retention work. Integrated `786a0207`: 111/111 required server tests and the rendered client suite passed (`mergedServer.log`, `mergedClient.log`). [Issue #6](https://github.com/bobqianic/create-aeronautics-fabric/issues/6) led to the focused before/after cases in [the ledger](docs/fixes.md). See `cardRed/Green`, `navRed/Green`, `navRenderRed/Green`, `propRed/Green`, `wheelRed2/Green`, `typeRed/Green`, `plungeRed/Green`, `rotRed3/Green2` and `rxWaitRed/rxWait` logs. The corrected rotor fixture waits for terrain and compares actual blade pixels. An earlier screenshot showed only sky on both builds. A dead rotor and invisible sails are reproduced, but not the reporter’s crash. Do not equate the tire air-gap test with every floating wheel report, or the slope check with riding a moving deck. Check cross-plot wireless range transitions, held typewriter binding, sail placement with the reported pack, and gyro and borehead visuals separately.
 
+## Combined integration checkpoint — 5c838808
+
+Desktop `~/develop/teto-final`: clean port apply and build, 13/13 standalone and 123/123 integrated server tests. All 12 client scenarios passed on the RX 7700 XT under vanilla, Sodium/Voxy and Iris/Complementary with Euphoria, including the unchanged rotor pixel check. Two observers verified incremental edits, terrain meshes, lighting, seated flight and 20/20 fleet flights each. The 1,154-block lit flight held 20 TPS with no full resends over 100 sampled ticks. Restart light: 14 → 0 → 14.
+
+The current 39-mod Cumcraft stage booted twice without errors after the REI 26.3.825 workaround. Farmer’s Delight 3.6.31 fixed its own display issue. See [measurements and fixes](docs/fixes.md#combined-verification). Short test runs are not a production soak or a saved-world upgrade.
+
 ## Release gates
 
 [Behavior matrix and reference builds](docs/parity.md) · [Cumcraft staging, migration and rollback](docs/migration.md)
