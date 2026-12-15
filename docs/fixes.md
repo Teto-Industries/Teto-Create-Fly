@@ -93,6 +93,26 @@ Compared against [LyXith/create-aeronautics-fly `943753a3`](https://github.com/L
 
 **Local integration, not gameplay fixes:** `36085329` waits for entity ticking before the restart fixture (two one-block assemblies before, two-block assembly and all three JVM phases passed after). `7d54e61d` sampled buffer tails; `866eb379` measures every accepted snapshot against logical peaks without changing tolerances. `cd1019d3` fixes clean patch verification when a patch adds files (mismatch before; fresh apply and second prepare passed after). `53159a6f` runs two real observers, `7b1b6790` covers plot growth and range crossings, `94aa85df` measures repeated dirty updates, `050b09c0` corrects the client tick sampling gap (both observers saw 8,400 transitions per chunk), `75298605` covers a terrain plate across restarts, and `910315ca` verifies a loaded belt across assembly and disassembly. `e953b937` runs shared Create regression tests with and without the ports; `c02c2d4d` / `4d0655d0` split releases; `1ac46b3a` pins source builds, wires our jars and adds the glued barrel/shaft test; `6c9e783e` adds isolated restart checks. `cfb0a8c1` removes the manual [pack override](migration.md) now that VMP reads Sable’s declaration. Seven staging unit tests passed. [VMP 60888c93](https://github.com/RelativityMC/VMP-fabric/blob/60888c93/src/main/java/com/ishland/vmp/common/playerwatching/NearbyEntityTracking.java) also indexes raw coordinates and replaces Sable’s tracking membership checks. Making the injection optional would not preserve visibility.
 
+## Moving plot visual review
+
+Compared Teto `d250d9e2` with `ff6fc0b4`. Upstream comparisons: Create Fly `c9881703` and LyXith Aeronautics `943753a3`. Local changes only, no upstream PR. Evidence under `desktop:~/develop/teto-visuals/logs/`.
+
+| Owner and extraction paths | Reproduction | Evidence |
+|---|---|---|
+| Simulated · `90bd0d77` · KineticBlockEntityRendererMixin, SableCreateRenderContext | Power a five-segment dyed belt on a plot. Flywheel rejected non-controllers before extraction. | `beltRed2.log`: segment 1 had zero red pixels. `beltGreen.log` and all three verified runs: moving pixels on each segment. |
+| Simulated · `74917a48`, `9fc19336` · PlotKinetics, VisualizationManagerImplMixin | Fly 170 shafts. Each frame waited for instance creation and resampled light. Embedded children missed ticks and world light sections. | Vanilla and Sodium: 170 instances in one environment, both counts zero after disassembly. Iris disables Flywheel. No separate overstress pixel check. |
+| Aeronautics · `480a7217`, `f1bf8e0c`, `31a1b6f8` · HotAirEmberParticle, HotAirBurnerRenderer, BurnerFlameAtlas, AeroRenderTypes, AeronauticsFabricClient, burner shaders and queue/mixin removal | Power a burner inside an envelope. Iris logged a missing flame program; the vanilla shader darkened in fog. | Burner screenshots and ember checks passed. No missing flame override in `verifiedI.log` or stock Complementary `finalI.log`. Voxy still reports its separate End shader patch failure (`inIceCaves`) as before. |
+| Simulated · `c2b26ab1` · EndSeaRenderer | Look up from below the sea with classic blending, then away. The whole square submitted even out of view. | Pixel checks from above and below passed in each profile. No GPU submission counter. |
+| Create Fly · `fa87dc2c`, `6570412b`, `ff6fc0b4` · AllExtensions, StagingBuffer, IndirectCullingGroup, IndirectDrawManager, cull.glsl | Fly the 1,001-block ship with only two shafts. `flight.jfr` showed repeated outline lookup and fence polling; even tiny groups built the depth pyramid. | Full client and flight tests passed. No isolated speedup attributed to individual changes. |
+
+RX 7700 XT, headless sway, 1280×720, distance 8. Median FPS for GPU airship / 170 shafts. Earlier logs `before{,S,I}` and `vanilla,sodium,iris`; retests `verified{V,S,I}.log`. The earlier Vanilla and Sodium airship medians remain higher. Vanilla timing varied substantially; the diagnostic profile also recorded 4.13 s of Fabric test phase waits in 10 s. `finalServer.log` passed 123/123.
+
+| Profile | Before visual series | Reviewed | Retest |
+|---|---:|---:|---:|
+| Vanilla | 4021 / 2586 | 2648 / 3126 | 3771 / 3526 |
+| Sodium + Voxy | 2815 / 1942 | 2430 / 2078 | 2686 / 2542 |
+| Iris + Voxy + Complementary + Euphoria | 871 / 874 | 805 / 762 | 873 / 877 |
+
 ## Combined verification
 
 Desktop `~/develop/teto-final`, Java 25.0.5.1, Minecraft 26.3. Log names below refer to `logs/<name>.log`. Fresh detached Sable `113035f3` and Aeronautics `943753a3` checkouts accepted both patches at `fd4864ea` and again with the fixes through `dfc923e5` (`prepareFinal`, `buildFinal`). `standaloneFinal`: 13/13 without physics. `serverFinal`: 123/123 required across all nine suites, including generated Ponder. No snapshot changes.
