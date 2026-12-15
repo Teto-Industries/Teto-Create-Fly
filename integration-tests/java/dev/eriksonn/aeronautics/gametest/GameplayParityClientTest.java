@@ -1,5 +1,11 @@
 package dev.eriksonn.aeronautics.gametest;
 
+import com.mojang.blaze3d.platform.InputConstants;
+import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.AllDataComponents;
+import com.zurrtum.create.AllItems;
+import com.zurrtum.create.client.content.redstone.link.controller.LinkedControllerClientHandler;
+import com.zurrtum.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.Pose3d;
 import dev.ryanhcode.sable.mixinterface.entity.entity_sublevel_collision.EntityMovementExtension;
@@ -8,21 +14,35 @@ import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import dev.ryanhcode.sable.sublevel.water_occlusion.WaterOcclusionContainer;
 import dev.ryanhcode.sable.util.BoundedBitVolume3i;
+import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterBlockEntity;
+import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterEntries;
+import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterInteractionHandler.Mode;
+import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterInteractionHandler;
 import dev.simulated_team.simulated.content.navigation_targets.lodestone_compass_compatability.ClientLodestonePositions;
+import dev.simulated_team.simulated.events.SimulatedCommonClientEvents;
+import dev.simulated_team.simulated.index.SimBlocks;
 import dev.simulated_team.simulated.index.SimDataComponents;
+import dev.simulated_team.simulated.mixin.accessor.RedstoneLinkBlockEntityAccessor;
 import dev.simulated_team.simulated.util.hold_interaction.BlockHoldInteraction;
 import dev.simulated_team.simulated.util.hold_interaction.HoldInteractionManager;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.item.properties.numeric.CompassAngleState;
+import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Input;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.item.component.LodestoneTracker;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.material.FogType;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 
@@ -41,6 +61,38 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
             context.runOnClient(GameplayParityClientTest::hold);
             context.runOnClient(GameplayParityClientTest::compass);
             context.runOnClient(GameplayParityClientTest::water);
+            var writerPos = context.computeOnClient(mc -> mc.player.blockPosition().east(2).above(2));
+            world.getServer().runOnServer(server -> {
+                var pilot = server.getPlayerList().getPlayers().getFirst();
+                pilot.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(SimBlocks.LINKED_TYPEWRITER.get()));
+                server.overworld().setBlockAndUpdate(writerPos, SimBlocks.LINKED_TYPEWRITER.get().defaultBlockState());
+            });
+            context.waitFor(mc -> mc.player.getMainHandItem().is(SimBlocks.LINKED_TYPEWRITER.asItem())
+                    && mc.level.getBlockEntity(writerPos) instanceof LinkedTypewriterBlockEntity);
+            context.runOnClient(GameplayParityClientTest::type);
+            context.waitTicks(10);
+            world.getServer().runOnServer(server -> {
+                var pilot = server.getPlayerList().getPlayers().getFirst();
+                var data = pilot.getMainHandItem().get(DataComponents.BLOCK_ENTITY_DATA);
+                if (data == null) throw new AssertionError("Missing binding on " + pilot.getMainHandItem());
+                var tag = data.copyTagWithoutId();
+                var keys = LinkedTypewriterEntries.readKeys(server.registryAccess(), tag.getListOrEmpty("Keys"), writerPos);
+                var entry = keys.getEntry(InputConstants.KEY_A);
+                if (entry == null || !entry.getFirstAsItemStack().is(Items.CLOCK)
+                        || !entry.getSecondAsItemStack().is(Items.DIAMOND)) {
+                    throw new AssertionError("Link frequencies did not reach the server inventory");
+                }
+                pilot.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(AllItems.LINKED_CONTROLLER));
+            });
+            context.waitFor(mc -> mc.player.getMainHandItem().is(AllItems.LINKED_CONTROLLER));
+            context.runOnClient(GameplayParityClientTest::copyController);
+            context.waitTicks(10);
+            world.getServer().runOnServer(server -> {
+                var writer = (LinkedTypewriterBlockEntity) server.overworld().getBlockEntity(writerPos);
+                if (writer.getTypewriterEntries().getSize() != 1) {
+                    throw new AssertionError("Controller did not copy to the server typewriter");
+                }
+            });
         }
     }
 
@@ -154,6 +206,71 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
         } finally {
             level.setBlockAndUpdate(pos, original);
             level.setBlockAndUpdate(pos.above(), above);
+        }
+    }
+
+    private static void type(Minecraft mc) {
+        var player = mc.player;
+        var level = mc.level;
+        var hand = InteractionHand.MAIN_HAND;
+        var original = player.getItemInHand(hand);
+        var pos = player.blockPosition().east(2).above(2);
+        var state = level.getBlockState(pos);
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
+        try {
+            level.setBlockAndUpdate(pos, AllBlocks.REDSTONE_LINK.defaultBlockState());
+            var entity = (com.zurrtum.create.content.redstone.link.RedstoneLinkBlockEntity) level.getBlockEntity(pos);
+            entity.addBehavioursDeferred(new java.util.ArrayList<>());
+            var link = ((RedstoneLinkBlockEntityAccessor) entity).getLink();
+            link.frequencyFirst = Frequency.of(new ItemStack(Items.CLOCK));
+            link.frequencyLast = Frequency.of(new ItemStack(Items.DIAMOND));
+            var stack = new ItemStack(SimBlocks.LINKED_TYPEWRITER.get());
+            player.setItemInHand(hand, stack);
+            stack.useOn(new UseOnContext(player, hand, hit));
+            LinkedTypewriterInteractionHandler.tick();
+            SimulatedCommonClientEvents.onAfterKeyPress(InputConstants.KEY_A, 0, InputConstants.RELEASE, 0);
+            if (LinkedTypewriterInteractionHandler.getMode() != Mode.BINDING_FROM_ITEM) {
+                throw new AssertionError("Releasing a movement key consumed typewriter binding");
+            }
+            mc.options.keyLeft.setDown(true);
+            SimulatedCommonClientEvents.onAfterKeyPress(InputConstants.KEY_A, 0, InputConstants.PRESS, 0);
+            if (mc.options.keyLeft.isDown() || LinkedTypewriterInteractionHandler.getMode() != Mode.IDLE) {
+                throw new AssertionError("Binding did not consume keypress and leave binding mode");
+            }
+        } finally {
+            mc.options.keyLeft.setDown(false);
+            player.setItemInHand(hand, original);
+            level.setBlockAndUpdate(pos, state);
+            LinkedTypewriterInteractionHandler.setMode(Mode.IDLE);
+        }
+    }
+
+    private static void copyController(Minecraft mc) {
+        var player = mc.player;
+        var hand = InteractionHand.MAIN_HAND;
+        var level = mc.level;
+        var pos = player.blockPosition().east(2).above(2);
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
+        var original = player.getItemInHand(hand);
+        var state = level.getBlockState(pos);
+        try {
+            level.setBlockAndUpdate(pos, AllBlocks.REDSTONE_LINK.defaultBlockState());
+            var controller = new ItemStack(AllItems.LINKED_CONTROLLER);
+            controller.set(AllDataComponents.LINKED_CONTROLLER_ITEMS, ItemContainerContents.fromItems(List.of(new ItemStack(Items.DIAMOND))));
+            player.setItemInHand(hand, controller);
+            if (SimulatedCommonClientEvents.onRightClickBlock(player, hand, pos, hit) != null) {
+                throw new AssertionError("Controller use on a link was intercepted");
+            }
+            level.setBlockAndUpdate(pos, SimBlocks.LINKED_TYPEWRITER.get().defaultBlockState());
+            if (mc.gameMode.useItemOn(player, hand, hit) != InteractionResult.SUCCESS
+                    || LinkedControllerClientHandler.MODE != LinkedControllerClientHandler.Mode.IDLE) {
+                throw new AssertionError("Main-hand copy activated the linked controller instead");
+            }
+        } finally {
+            mc.options.keyLeft.setDown(false);
+            player.setItemInHand(hand, original);
+            level.setBlockAndUpdate(pos, state);
+            LinkedTypewriterInteractionHandler.setMode(Mode.IDLE);
         }
     }
 }

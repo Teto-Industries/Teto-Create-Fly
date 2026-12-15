@@ -1120,6 +1120,90 @@ index eb8120b..5b67cea 100644
 
          ms.popPose();
      }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlock.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlock.java
+index 55ca9f4..61365e3 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlock.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlock.java
+@@ -2,7 +2,6 @@ package dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter;
+
+ import net.minecraft.util.Prediction;
+
+-import com.google.common.collect.ImmutableList;
+ import com.zurrtum.create.AllItems;
+ import com.zurrtum.create.content.equipment.wrench.IWrenchable;
+ import com.zurrtum.create.client.content.redstone.link.controller.LinkedControllerClientHandler;
+@@ -20,9 +19,10 @@ import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.world.Containers;
+ import net.minecraft.world.InteractionHand;
+ import net.minecraft.world.InteractionResult;
+-import net.minecraft.world.InteractionResult;
+ import net.minecraft.world.entity.player.Player;
+-import net.minecraft.world.item.BlockItem;
++import net.minecraft.world.entity.LivingEntity;
++import net.minecraft.world.item.component.TypedEntityData;
++import net.minecraft.nbt.CompoundTag;
+ import net.minecraft.world.item.Item;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraft.world.item.context.BlockPlaceContext;
+@@ -32,7 +32,6 @@ import net.minecraft.world.level.Level;
+ import net.minecraft.world.level.LevelReader;
+ import net.minecraft.world.level.block.Block;
+ import net.minecraft.world.level.block.HorizontalDirectionalBlock;
+-import net.minecraft.world.level.block.ShulkerBoxBlock;
+ import net.minecraft.world.level.block.entity.BlockEntity;
+ import net.minecraft.world.level.block.entity.BlockEntityType;
+ import net.minecraft.world.level.block.state.BlockState;
+@@ -176,7 +175,38 @@ public class LinkedTypewriterBlock extends HorizontalDirectionalBlock implements
+     @Override
+     public ItemStack getCloneItemStack(final LevelReader level, final BlockPos pos, final BlockState state,
+                                        final boolean includeData) {
+-        return new ItemStack(this);
++        return level.getBlockEntity(pos) instanceof LinkedTypewriterBlockEntity writer
++                ? configuredStack(writer) : new ItemStack(this);
++    }
++
++    private ItemStack configuredStack(final LinkedTypewriterBlockEntity writer) {
++        final ItemStack stack = new ItemStack(this);
++        stack.applyComponents(writer.collectComponents());
++        if (!writer.getTypewriterEntries().getKeyMap().isEmpty()) {
++            // Match TypewriterSaveKeyToItemPacket, without copying a live session's CurrentUser.
++            final CompoundTag tag = new CompoundTag();
++            tag.put("Keys", writer.getTypewriterEntries().saveKeys(writer.getLevel().registryAccess()));
++            stack.set(DataComponents.BLOCK_ENTITY_DATA, TypedEntityData.of(writer.getType(), tag));
++        }
++        return stack;
++    }
++
++    @Override
++    public void setPlacedBy(final Level level, final BlockPos pos, final BlockState state,
++                            final LivingEntity placer, final ItemStack stack) {
++        super.setPlacedBy(level, pos, state, placer, stack);
++        // Item bindings use top-level Keys, not SmartBlockEntity's simulated_legacy_data wrapper.
++        final var data = stack.get(DataComponents.BLOCK_ENTITY_DATA);
++        if (level.isClientSide() || data == null || data.type() != getBlockEntityType()) {
++            return;
++        }
++        final CompoundTag tag = data.copyTagWithoutId();
++        if (tag.contains("Keys") && level.getBlockEntity(pos) instanceof LinkedTypewriterBlockEntity writer) {
++            final var keys = LinkedTypewriterEntries.readKeys(level.registryAccess(), tag.getListOrEmpty("Keys"), pos);
++            writer.getTypewriterEntries().addAll(keys.getKeyMap());
++            writer.setChanged();
++            writer.sendData();
++        }
+     }
+
+     @Override
+@@ -197,9 +227,7 @@ public class LinkedTypewriterBlock extends HorizontalDirectionalBlock implements
+     public @NotNull List<ItemStack> getDrops(@NotNull final BlockState state, final LootParams.Builder params) {
+         final BlockEntity blockEntity = params.getOptionalParameter(LootContextParams.BLOCK_ENTITY);
+         if (blockEntity instanceof final LinkedTypewriterBlockEntity typewriter) {
+-            final ItemStack itemStack = new ItemStack(this);
+-            params.withDynamicDrop(ShulkerBoxBlock.CONTENTS, consumer -> itemStack.copy());
+-            return ImmutableList.of(itemStack);
++            return List.of(configuredStack(typewriter));
+         }
+         return super.getDrops(state, params);
+     }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java
 index 37c1895..1fb6e67 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java
@@ -1268,6 +1352,109 @@ index d488fdc..20dd837 100644
          }
 
          VeilPacketManager.server().sendPacket(new TypewriterKeySavePacket(newKeyBindings, blockPos, false));
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItemBindHandler.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItemBindHandler.java
+index cae9ba0..3361308 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItemBindHandler.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItemBindHandler.java
+@@ -1,11 +1,94 @@
+ package dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter;
+
++import com.mojang.blaze3d.platform.InputConstants;
++import com.zurrtum.create.catnip.data.Couple;
++import com.zurrtum.create.client.catnip.outliner.Outliner;
++import com.zurrtum.create.content.redstone.link.RedstoneLinkBlockEntity;
++import com.zurrtum.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency;
++import dev.simulated_team.simulated.client.SubLevelAABBOutline;
++import dev.simulated_team.simulated.content.blocks.redstone.AbstractLinkedReceiverBlockEntity;
++import dev.simulated_team.simulated.data.SimLang;
++import dev.simulated_team.simulated.mixin.accessor.RedstoneLinkBlockEntityAccessor;
++import dev.simulated_team.simulated.network.packets.linked_typewriter.TypewriterSaveKeyToItemPacket;
++import dev.simulated_team.simulated.util.SimColors;
++import foundry.veil.api.network.VeilPacketManager;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.input.KeyEvent;
+ import net.minecraft.core.BlockPos;
++import net.minecraft.world.InteractionHand;
++import net.minecraft.world.level.block.entity.BlockEntity;
+
+ public final class LinkedTypewriterItemBindHandler {
++    private static BlockPos clickedPos;
++    private static InteractionHand hand;
++
+     private LinkedTypewriterItemBindHandler() {}
+-    public static void tick() {}
+-    public static void keyPress(int key, int scanCode, int action, int modifiers) {}
+-    public static void reset() {}
+-    public static void setClickedPos(BlockPos pos) {}
++
++    public static void setClickedPos(final BlockPos pos) {
++        final var player = Minecraft.getInstance().player;
++        if (pos == null || player == null) {
++            reset();
++            return;
++        }
++        clickedPos = pos.immutable();
++        hand = player.getMainHandItem().getItem() instanceof LinkedTypewriterItem
++                ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
++        player.sendOverlayMessage(SimLang.translate("linked_typewriter.bind_item").component());
++    }
++
++    public static void tick() {
++        final Minecraft mc = Minecraft.getInstance();
++        if (frequency(mc) == null) {
++            reset();
++            return;
++        }
++        final var shape = mc.level.getBlockState(clickedPos).getShape(mc.level, clickedPos);
++        int index = 0;
++        for (final var box : shape.toAabbs()) {
++            Outliner.getInstance().showOutline("linked_typewriter_" + index++, new SubLevelAABBOutline(box.move(clickedPos)))
++                    .colored(SimColors.GROSS_BINDING_BROWN).lineWidth(1 / 16f);
++        }
++        if (mc.level.getGameTime() % 20 == 0) {
++            mc.player.sendOverlayMessage(SimLang.translate("linked_typewriter.bind_item").component());
++        }
++    }
++
++    private static Couple<Frequency> frequency(final Minecraft mc) {
++        if (clickedPos == null || mc.level == null || mc.player == null || mc.gui.screen() != null
++                || !(mc.player.getItemInHand(hand).getItem() instanceof LinkedTypewriterItem)) {
++            return null;
++        }
++        final BlockEntity target = mc.level.getBlockEntity(clickedPos);
++        if (target instanceof AbstractLinkedReceiverBlockEntity receiver) {
++            return receiver.getFrequency();
++        }
++        if (target instanceof RedstoneLinkBlockEntity link) {
++            return ((RedstoneLinkBlockEntityAccessor) link).getLink().getNetworkKey();
++        }
++        return null;
++    }
++
++    public static void keyPress(final int key, final int scanCode, final int action, final int modifiers) {
++        if (action != InputConstants.PRESS) {
++            return;
++        }
++        final Minecraft mc = Minecraft.getInstance();
++        final Couple<Frequency> frequency = frequency(mc);
++        if (frequency != null && key != InputConstants.KEY_ESCAPE && key >= 0) {
++            final var entry = new LinkedTypewriterEntries.KeyboardEntry(frequency.getFirst(), frequency.getSecond(), key, BlockPos.ZERO);
++            VeilPacketManager.server().sendPacket(new TypewriterSaveKeyToItemPacket(hand, entry));
++            LinkedTypewriterInteractionHandler.preventPress(key, scanCode);
++            final var name = InputConstants.getKey(new KeyEvent(key, scanCode, modifiers)).getDisplayName();
++            mc.player.sendOverlayMessage(SimLang.translate("linked_typewriter.bind_success", name).component());
++        }
++        reset();
++    }
++
++    public static void reset() {
++        clickedPos = null;
++        hand = null;
++        if (LinkedTypewriterInteractionHandler.getMode() == LinkedTypewriterInteractionHandler.Mode.BINDING_FROM_ITEM) {
++            LinkedTypewriterInteractionHandler.setMode(LinkedTypewriterInteractionHandler.Mode.IDLE);
++        }
++    }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
 index 5f83112..9c68078 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
@@ -1669,6 +1856,33 @@ index c9c8477..b7e9ec8 100644
      }
 
      @Override
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonClientEvents.java b/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonClientEvents.java
+index f2a2a63..28dbdb2 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonClientEvents.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonClientEvents.java
+@@ -1,6 +1,8 @@
+ package dev.simulated_team.simulated.events;
+
++import com.zurrtum.create.AllItems;
+ import dev.ryanhcode.sable.util.SableDistUtil;
++import dev.simulated_team.simulated.index.SimBlocks;
+ import dev.simulated_team.simulated.SimulatedClient;
+ import dev.simulated_team.simulated.client.BlockPropertiesTooltip;
+ import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterInteractionHandler;
+@@ -191,6 +193,13 @@ public class SimulatedCommonClientEvents {
+             return InteractionResult.FAIL;
+         }
+
++        // Create Fly consumes linked controllers before vanilla dispatches useItemOn to the block.
++        if (!player.isSpectator() && !player.isShiftKeyDown() && player.getItemInHand(hand).is(AllItems.LINKED_CONTROLLER)) {
++            final var state = player.level().getBlockState(pos);
++            if (state.is(SimBlocks.LINKED_TYPEWRITER.get())) {
++                return state.useItemOn(player.getItemInHand(hand), player.level(), player, hand, hitResult);
++            }
++        }
+         return null;
+     }
+
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java b/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java
 index ee9b0c8..6d760cf 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java
