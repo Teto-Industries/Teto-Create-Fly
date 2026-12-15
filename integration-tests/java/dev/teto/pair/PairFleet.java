@@ -29,7 +29,7 @@ final class PairFleet {
     private int flights;
 
     void tick(ServerLevel level, int tick) throws Exception {
-        for (var plane : planes) peaks.sample(plane.body);
+        for (var plane : planes) peaks.sample(plane.body, 0);
         switch (tick % PERIOD) {
             case 0 -> {
                 checkGround(level);

@@ -16,12 +16,16 @@ final class PairFlights {
 
     private static final class Peak {
         double altitude;
+        double bufferedAltitude;
+        int samples;
         double roll;
     }
 
-    void sample(SubLevel body) {
+    void sample(SubLevel body, double bufferedAltitude) {
         var pose = body.logicalPose();
         var peak = peaks.computeIfAbsent(body.getUniqueId(), id -> new Peak());
+        peak.samples++;
+        peak.bufferedAltitude = Math.max(peak.bufferedAltitude, bufferedAltitude);
         peak.altitude = Math.max(peak.altitude, pose.position().y());
         pose.orientation().transform(wing.set(1, 0, 0));
         peak.roll = Math.max(peak.roll, Math.toDegrees(Math.atan2(wing.y, wing.x)));
@@ -44,16 +48,22 @@ final class PairFlights {
             throw new AssertionError(name + " client=" + peaks.size() + " server=" + flights.size() + " expected=" + expected);
         }
         double heightError = 0;
+        String worst = null;
         double rollError = 0;
         for (var flight : flights) {
             var fields = flight.split(" ");
             var peak = peaks.get(UUID.fromString(fields[0]));
             if (peak == null) throw new AssertionError("Missing flight on " + name + ": " + flight);
-            heightError = Math.max(heightError, Math.abs(peak.altitude - Double.parseDouble(fields[1])));
+            double delta = Math.abs(peak.altitude - Double.parseDouble(fields[1]));
+            if (delta > heightError) {
+                worst = fields[0] + " server=" + fields[1] + " client=" + peak.altitude
+                        + " buffered=" + peak.bufferedAltitude + " samples=" + peak.samples;
+            }
+            heightError = Math.max(heightError, delta);
             rollError = Math.max(rollError, Math.abs(peak.roll - Double.parseDouble(fields[2])));
         }
         System.out.println("TETO_PAIR_FLIGHTS " + name + " " + peaks.size() + "/" + expected
                 + " maxHeightError=" + heightError + " maxRollError=" + rollError);
-        if (!(heightError <= 1 && rollError <= 5)) throw new AssertionError("Divergent flight on " + name);
+        if (!(heightError <= 1 && rollError <= 5)) throw new AssertionError("Divergent flight on " + name + ": highest altitude error " + worst);
     }
 }

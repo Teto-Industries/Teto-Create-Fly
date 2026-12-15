@@ -1,6 +1,7 @@
 package dev.teto.pair;
 
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.simulated_team.simulated.content.blocks.steering_wheel.SteeringWheelBlockEntity;
 import dev.simulated_team.simulated.index.SimClickInteractions;
 import dev.simulated_team.simulated.util.hold_interaction.HoldInteractionManager;
@@ -95,7 +96,9 @@ public final class PairClient implements ClientModInitializer {
                         !entity.isRemoved() && entity instanceof dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBlockEntity);
             }
             for (var body : SubLevelContainer.getContainer(client.level).getAllSubLevels()) {
-                if (!body.getUniqueId().equals(pair.id())) flights.sample(body);
+                if (body.getUniqueId().equals(pair.id())) continue;
+                var buffer = ((ClientSubLevel) body).getInterpolator().buffer;
+                flights.sample(body, buffer.isEmpty() ? 0 : buffer.getLast().pose().position().y());
             }
         }
         if (!Files.exists(SYNC.resolve(phase.name())) || stable == STABLE_TICKS) return;
