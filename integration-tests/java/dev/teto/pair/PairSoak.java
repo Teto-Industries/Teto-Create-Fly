@@ -48,9 +48,7 @@ public final class PairSoak {
         }
         if (tick == work.length) {
             System.out.println("TETO_PAIR_SNAPSHOTS " + snapshots);
-            if (snapshots != 2 * (WARMUP + SAMPLES)) {
-                throw new AssertionError("Expected one snapshot per dirty chunk, got " + snapshots);
-            }
+            if (snapshots != 0) throw new AssertionError("Expected no plot resends, got " + snapshots);
             if (fleet != null) {
                 fleet.checkGround(level);
                 fleet.peaks.publish();

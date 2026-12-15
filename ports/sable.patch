@@ -63,6 +63,20 @@ index 8e462d7..c590f11 100644
 -# Create-Fly：GitHub 仓库 LyXith/create-fly-fly 的 JitPack ref（tag / 分支）
 -create_fly_version=pack-26.3-latest
 \ No newline at end of file
+diff --git a/src/main/java/dev/ryanhcode/sable/SableCommonEvents.java b/src/main/java/dev/ryanhcode/sable/SableCommonEvents.java
+index 9040782..e5aed40 100644
+--- a/src/main/java/dev/ryanhcode/sable/SableCommonEvents.java
++++ b/src/main/java/dev/ryanhcode/sable/SableCommonEvents.java
+@@ -46,6 +46,9 @@ public class SableCommonEvents {
+             final LevelPlot plot = container.getPlot(chunkPos);
+             final BlockPos blockPos = new BlockPos(x, y, z);
+
++            // Assembly and splitting also write directly to chunks, bypassing
++            // UPDATE_CLIENTS. ChunkHolder deduplicates vanilla notifications.
++            level.getChunkSource().blockChanged(blockPos);
+             plotChunk.handleBlockChange(localX, y, localZ, oldState, newState);
+             plot.updateBoundingBox();
+             // Only grow the plot when a block is placed. Removing blocks (for
 diff --git a/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java b/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java
 index a734d81..b2996e3 100644
 --- a/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java
@@ -372,6 +386,39 @@ index 71c284f..71b1a4c 100644
 
          poseStack.pushPose();
 
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/plot/LevelChunkMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/plot/LevelChunkMixin.java
+index 23e0d83..8ebb613 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/plot/LevelChunkMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/plot/LevelChunkMixin.java
+@@ -7,6 +7,7 @@ import dev.ryanhcode.sable.SableCommonEvents;
+ import dev.ryanhcode.sable.api.SubLevelHelper;
+ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+ import dev.ryanhcode.sable.sublevel.SubLevel;
++import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.network.protocol.game.ClientboundLevelChunkPacketData;
+ import net.minecraft.server.level.ServerLevel;
+@@ -86,10 +87,17 @@ public class LevelChunkMixin {
+         return container != null && container.inBounds(((LevelChunk) (Object) this).getPos());
+     }
+
++    // Plot removal bypasses ClientPacketListener.queueLightRemoval. Finish queued
++    // vanilla deltas before this position can receive another (immediate) snapshot.
++    @Inject(method = "setLoaded", at = @At("HEAD"))
++    private void sable$releasePlotLight(final boolean loaded, final CallbackInfo ci) {
++        if (!loaded && this.level.isClientSide() && this.sable$isPlotChunk()) {
++            PlotChunkHolder.releaseClientLight((LevelChunk) (Object) this);
++        }
++    }
++
+     /**
+-     * 子关卡里任意一个方块变化，服务端就把整个 plot 区块重发一次
+-     * ({@code PlotChunkHolder.networkDirty} → {@code SubLevelTrackingSystem.sendChunkUpdates} →
+-     * {@code ClientboundLevelChunkWithLightPacket})，客户端收到后走 {@link LevelChunk#replaceWithPacketData}。
++     * Initial plot snapshots use {@link LevelChunk#replaceWithPacketData}.
+      *
+      * <p>该方法开头会 {@code clearAllBlockEntities()} 把区块里**所有**方块实体销毁重建，于是每个实例上
+      * 只存在于客户端的私有状态都会归零 —— 最典型的是 Create 飞轮的 {@code FlywheelBlockEntity.angle}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
 index b42abe2..6d4f5a3 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
@@ -434,6 +481,100 @@ index bbb0332..1047a61 100644
 
              this.onRemoveChunkHolder(levelChunk);
          }
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/plot/PlotChunkHolder.java b/src/main/java/dev/ryanhcode/sable/sublevel/plot/PlotChunkHolder.java
+index cba73af..5644a96 100644
+--- a/src/main/java/dev/ryanhcode/sable/sublevel/plot/PlotChunkHolder.java
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/plot/PlotChunkHolder.java
+@@ -3,12 +3,12 @@ package dev.ryanhcode.sable.sublevel.plot;
+ import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+ import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
+ import net.minecraft.util.Util;
+-import net.minecraft.core.BlockPos;
+ import net.minecraft.core.SectionPos;
+ import net.minecraft.server.level.*;
+ import net.minecraft.world.level.ChunkPos;
+ import net.minecraft.world.level.Level;
+ import net.minecraft.world.level.LevelHeightAccessor;
++import net.minecraft.world.level.LightLayer;
+ import net.minecraft.world.level.block.state.BlockState;
+ import net.minecraft.world.level.chunk.LevelChunk;
+ import net.minecraft.world.level.chunk.LevelChunkSection;
+@@ -29,12 +29,6 @@ public class PlotChunkHolder extends ChunkHolder {
+
+     private @Nullable BoundingBox3i boundingBox;
+
+-    /**
+-     * 该区块的方块数据相对已同步给客户端的版本是否已过期。
+-     * 方块变更时置位，由 {@code SubLevelTrackingSystem} 在 tick 中重新下发整个区块后清除。
+-     */
+-    private boolean networkDirty = false;
+-
+     /**
+      * Creates a new plot chunk holder with a level & chunk position.
+      * Builds a bounding box for the chunk if non-empty.
+@@ -107,8 +101,6 @@ public class PlotChunkHolder extends ChunkHolder {
+     public void handleBlockChange(final int x, final int y, final int z, final BlockState oldState, final BlockState newState) {
+         if (this.chunk.getLevel().isClientSide()) return;
+
+-        // 方块内容变了，客户端手上这份区块数据就过期了
+-        this.networkDirty = true;
+         if (oldState.isAir() && !newState.isAir()) {
+             // block placed, expand or create bounding box
+             if (this.boundingBox == null) {
+@@ -134,10 +126,29 @@ public class PlotChunkHolder extends ChunkHolder {
+         }
+     }
+
+-    // PORT-NOTE(mc26.1): ChunkHolder.blockChanged now returns boolean (whether broadcasting just became needed).
++    @net.fabricmc.api.Environment(net.fabricmc.api.EnvType.CLIENT)
++    public static void releaseClientLight(final LevelChunk chunk) {
++        final var level = (net.minecraft.client.multiplayer.ClientLevel) chunk.getLevel();
++        final var engine = level.getLightEngine();
++        final ChunkPos pos = chunk.getPos();
++        final CompletableFuture<Void> drained = new CompletableFuture<>();
++        level.queueLightUpdate(() -> drained.complete(null));
++        while (!drained.isDone()) level.pollLightUpdates();
++        for (int y = engine.getMinLightSection(); y < engine.getMaxLightSection(); y++) {
++            final SectionPos section = SectionPos.of(pos, y);
++            engine.queueSectionData(LightLayer.BLOCK, section, null);
++            engine.queueSectionData(LightLayer.SKY, section, null);
++        }
++        for (int y = level.getMinSectionY(); y <= level.getMaxSectionY(); y++) {
++            engine.updateSectionStatus(SectionPos.of(pos, y), true);
++        }
++    }
++
++    // sectionLightChanged checks INITIALIZE_LIGHT. Plot chunks are already full
++    // and never populate GenerationChunkHolder's generation futures.
+     @Override
+-    public boolean blockChanged(final BlockPos blockPos) {
+-        return super.blockChanged(blockPos);
++    public LevelChunk getChunkIfPresent(final ChunkStatus status) {
++        return this.chunk;
+     }
+
+     /**
+@@ -157,20 +168,6 @@ public class PlotChunkHolder extends ChunkHolder {
+         return this.chunk;
+     }
+
+-    /**
+-     * @return 是否需要把该区块重新同步给客户端（不清除标记）
+-     */
+-    public boolean isNetworkDirty() {
+-        return this.networkDirty;
+-    }
+-
+-    /**
+-     * 清除“需要重新同步”标记，应当在真正把区块发给客户端之后调用。
+-     */
+-    public void clearNetworkDirty() {
+-        this.networkDirty = false;
+-    }
+-
+     /**
+      * @return the bounding box of this chunk holder
+      */
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java
 index 8396bf6..1b0aea1 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java
@@ -758,55 +899,140 @@ index 1e44fa6..65436ed 100644
 
      /**
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/system/SubLevelTrackingSystem.java b/src/main/java/dev/ryanhcode/sable/sublevel/system/SubLevelTrackingSystem.java
-index 2efd8bd..5568c4b 100644
+index 2efd8bd..3e8fd81 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/system/SubLevelTrackingSystem.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/system/SubLevelTrackingSystem.java
-@@ -27,6 +27,7 @@ import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
- import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
- import net.minecraft.network.protocol.game.ClientGamePacketListener;
- import net.minecraft.network.protocol.game.ClientboundBundlePacket;
-+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
- import net.minecraft.server.level.ServerLevel;
+@@ -17,7 +17,6 @@ import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
+ import dev.ryanhcode.sable.sublevel.plot.SubLevelPlayerChunkSender;
+ import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
+ import dev.ryanhcode.sable.network.tcp.SablePacketSink;
+-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+ import it.unimi.dsi.fastutil.objects.ObjectList;
+@@ -31,7 +30,6 @@ import net.minecraft.server.level.ServerLevel;
  import net.minecraft.server.level.ServerPlayer;
  import net.minecraft.world.entity.player.Player;
-@@ -286,13 +287,16 @@ public class SubLevelTrackingSystem implements SubLevelObserver {
-                 holder.clearNetworkDirty();
-             }
+ import net.minecraft.world.level.ChunkPos;
+-import net.minecraft.world.level.chunk.LevelChunk;
+ import org.jetbrains.annotations.Nullable;
+ import org.joml.Vector2i;
+ import org.joml.Vector3d;
+@@ -50,12 +48,6 @@ public class SubLevelTrackingSystem implements SubLevelObserver {
+     private final Set<UUID> pluginNeededPlayers = new ObjectOpenHashSet<>();
+     private final List<SubLevelTrackingPlugin> plugins = new ObjectArrayList<>();
 
+-    /**
+-     * 记录每个 plot 已经下发过（通过完整同步或增量）的区块，用于发现后来才创建的区块，
+-     * 以及避免重复下发。
+-     */
+-    private final Map<LevelPlot, LongOpenHashSet> syncedChunks = new Object2ObjectOpenHashMap<>();
+-
+     private int interpolationTick;
+     private long lastSendMs = -1;
+
+@@ -82,7 +74,6 @@ public class SubLevelTrackingSystem implements SubLevelObserver {
+     @Override
+     public void onSubLevelRemoved(final SubLevel subLevel, final SubLevelRemovalReason reason) {
+         this.additionQueue.remove(subLevel);
+-        this.syncedChunks.remove(subLevel.getPlot());
+         final ServerSubLevel serverSubLevel = (ServerSubLevel) subLevel;
+         this.sendRemoval(this.serverWidePlayerSink(serverSubLevel), serverSubLevel);
+     }
+@@ -128,16 +119,10 @@ public class SubLevelTrackingSystem implements SubLevelObserver {
+             packets.add(new ClientboundCustomPayloadPacket(extraPacket));
+         }
+
+-        final LongOpenHashSet synced = this.syncedChunks.computeIfAbsent(plot, x -> new LongOpenHashSet());
+-
++        // ServerLevelPlot.addChunkHolder sends the initial snapshot for later growth.
++        // Subsequent block, block entity and light deltas go through ChunkHolder.
+         for (final PlotChunkHolder holder : chunks) {
+-            final LevelChunk chunk = holder.getChunk();
+-            SubLevelPlayerChunkSender.sendChunk(packets::add, plot.getLightEngine(), chunk);
+-            synced.add(ChunkPos.pack(chunk.getPos().x, chunk.getPos().z));
+-            // Intentionally do NOT clear networkDirty here: sendChunkUpdates runs
+-            // later in the same tick and re-sends any chunk whose blocks/light
+-            // changed, which guarantees the freshly-populated plot reaches the
+-            // client even if this full sync raced the block placement.
++            SubLevelPlayerChunkSender.sendChunk(packets::add, plot.getLightEngine(), holder.getChunk());
+         }
+
+         packets.add(new ClientboundCustomPayloadPacket(new ClientboundFinalizeSubLevelPacket(l)));
+@@ -244,73 +229,9 @@ public class SubLevelTrackingSystem implements SubLevelObserver {
+
+         // send positional updates separately
+         this.sendBoundsUpdates(container);
+-        this.sendChunkUpdates(container);
+         this.sendMovementUpdates(container);
+     }
+
+-    /**
+-     * 把新建的、或内容已经变化（例如在区块边界放置方块）的 plot 区块增量下发到正在追踪该子关卡的客户端。
+-     * <p>
+-     * 完整同步（{@link #sendFullSync}）只在玩家开始追踪时发生，之后客户端不会自动收到新创建区块的数据，
+-     * 因此需要在这里补齐，否则会出现“服务端放下了、客户端要重进才看得到”的现象。
+-     */
+-    private void sendChunkUpdates(final SubLevelContainer container) {
+-        for (final SubLevel subLevel : container.getAllSubLevels()) {
+-            if (subLevel.isRemoved() || !(subLevel instanceof final ServerSubLevel serverSubLevel)) {
+-                continue;
+-            }
+-
+-            final Collection<UUID> tracking = serverSubLevel.getTrackingPlayers();
+-            if (tracking.isEmpty()) {
+-                continue;
+-            }
+-
+-            final LevelPlot plot = subLevel.getPlot();
+-            final LongOpenHashSet synced = this.syncedChunks.computeIfAbsent(plot, x -> new LongOpenHashSet());
+-
+-            for (final PlotChunkHolder holder : plot.getLoadedChunks()) {
+-                final LevelChunk chunk = holder.getChunk();
+-                if (chunk == null) {
+-                    continue;
+-                }
+-
+-                final long key = ChunkPos.pack(chunk.getPos().x, chunk.getPos().z);
+-                final boolean isNew = !synced.contains(key);
+-
+-                if (!isNew && !holder.isNetworkDirty()) {
+-                    continue;
+-                }
+-
+-                this.sendChunkToTrackingPlayers(plot, chunk, tracking);
+-                synced.add(key);
+-                holder.clearNetworkDirty();
+-            }
+-
 -            // 清理已经不再加载的区块，避免集合无限增长
 -            synced.retainAll(this.collectLoadedChunkKeys(plot));
-+            // Every loaded holder now has a synced key. Only an excess key
-+            // can indicate an eviction; avoid a second scan on stable plots.
-+            if (synced.size() > plot.getLoadedChunks().size()) {
-+                synced.retainAll(collectLoadedChunkKeys(plot));
-+            }
-         }
-     }
-
+-        }
+-    }
+-
 -    private LongOpenHashSet collectLoadedChunkKeys(final LevelPlot plot) {
 -        final LongOpenHashSet keys = new LongOpenHashSet();
-+    private static LongOpenHashSet collectLoadedChunkKeys(final LevelPlot plot) {
-+        final LongOpenHashSet keys = new LongOpenHashSet(plot.getLoadedChunks().size());
-         for (final PlotChunkHolder holder : plot.getLoadedChunks()) {
-             final LevelChunk chunk = holder.getChunk();
-             if (chunk != null) {
-@@ -303,10 +307,15 @@ public class SubLevelTrackingSystem implements SubLevelObserver {
-     }
-
-     private void sendChunkToTrackingPlayers(final LevelPlot plot, final LevelChunk chunk, final Collection<UUID> tracking) {
-+        // Capture block entity tags and lighting once for this broadcast, not once per observer.
-+        ClientboundLevelChunkWithLightPacket snapshot = null;
-         for (final UUID uuid : tracking) {
-             final ServerPlayer player = this.level.getServer().getPlayerList().getPlayer(uuid);
-             if (player != null) {
+-        for (final PlotChunkHolder holder : plot.getLoadedChunks()) {
+-            final LevelChunk chunk = holder.getChunk();
+-            if (chunk != null) {
+-                keys.add(ChunkPos.pack(chunk.getPos().x, chunk.getPos().z));
+-            }
+-        }
+-        return keys;
+-    }
+-
+-    private void sendChunkToTrackingPlayers(final LevelPlot plot, final LevelChunk chunk, final Collection<UUID> tracking) {
+-        for (final UUID uuid : tracking) {
+-            final ServerPlayer player = this.level.getServer().getPlayerList().getPlayer(uuid);
+-            if (player != null) {
 -                SubLevelPlayerChunkSender.sendChunk(player.connection::send, plot.getLightEngine(), chunk);
-+                if (snapshot == null) {
-+                    snapshot = new ClientboundLevelChunkWithLightPacket(chunk, plot.getLightEngine(), null, null);
-+                }
-+                player.connection.send(snapshot);
-             }
-         }
-     }
+-            }
+-        }
+-    }
+-
+     /**
+      * Sends updates regarding sub-level plot bound changes to all tracking players
+      *
 diff --git a/src/main/resources/data/sable/physics_block_properties/cardboard.json b/src/main/resources/data/sable/physics_block_properties/cardboard.json
 new file mode 100644
 index 0000000..cd1808f

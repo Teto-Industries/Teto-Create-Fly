@@ -1,15 +1,40 @@
 package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.content.contraptions.AssemblyException;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 public final class ServerPerfSyncTests {
+    @GameTest
+    public void directPlotWriteQueuesVanillaBroadcast(final GameTestHelper helper) throws AssemblyException {
+        final var level = helper.getLevel();
+        final var source = helper.absolutePos(new BlockPos(2, 2, 2));
+        level.setBlockAndUpdate(source, Blocks.STONE.defaultBlockState());
+        final var assembly = SimAssemblyHelper.assembleFromSingleBlock(level, source, source, true, true);
+        if (assembly == null || !(assembly.subLevel() instanceof ServerSubLevel body)) {
+            throw helper.assertionException("Expected a moving block");
+        }
+        final var plot = source.offset(assembly.offset());
+        final var holder = SubLevelContainer.getContainer(level).getChunkHolder(ChunkPos.containing(plot));
+        helper.runAfterDelay(3, () -> {
+            try {
+                if (holder.hasChangesToBroadcast()) throw helper.assertionException("Assembly didn't drain");
+                holder.getChunk().setBlockState(plot.above(), Blocks.GLOWSTONE.defaultBlockState(), 0);
+                if (!holder.hasChangesToBroadcast()) throw helper.assertionException("Direct plot edit not queued");
+                helper.succeed();
+            } finally {
+                body.markRemoved();
+            }
+        });
+    }
+
     @GameTest
     public void submergedPlankRises(final GameTestHelper helper) throws AssemblyException {
         final var level = helper.getLevel();

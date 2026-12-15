@@ -76,10 +76,13 @@ public final class PairServer implements DedicatedServerModInitializer {
             case BOTH -> {
                 level.setBlockAndUpdate(pair.plot().above(), Blocks.GOLD_BLOCK.defaultBlockState());
                 level.setBlockAndUpdate(pair.plot().west(), Blocks.CHEST.defaultBlockState());
+                level.setBlockAndUpdate(pair.plot().above(2), Blocks.TORCH.defaultBlockState());
                 expect(Phase.ADDED);
             }
             case ADDED -> {
-                level.setBlockAndUpdate(pair.plot().above(), Blocks.DIAMOND_BLOCK.defaultBlockState());
+                level.removeBlock(pair.plot().above(2), false);
+                // Direct writes during relocation skip Level.sendBlockUpdated.
+                level.getChunkAt(pair.plot()).setBlockState(pair.plot().above(), Blocks.DIAMOND_BLOCK.defaultBlockState(), 0);
                 expect(Phase.REPLACED);
             }
             case REPLACED -> {

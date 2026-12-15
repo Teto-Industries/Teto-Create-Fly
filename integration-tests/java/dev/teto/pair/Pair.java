@@ -69,6 +69,13 @@ record Pair(UUID id, BlockPos plot) {
             default -> Blocks.AIR;
         };
         if (!level.getBlockState(pos.above()).is(edit)) return false;
+        if (phase == Phase.ADDED || phase == Phase.REPLACED) {
+            boolean lit = phase == Phase.ADDED;
+            if (level.getBlockState(pos.above(2)).is(Blocks.TORCH) != lit) return false;
+            var engine = Sable.HELPER.getContaining(level, pos).getPlot().getLightEngine();
+            int light = engine.getLayerListener(net.minecraft.world.level.LightLayer.BLOCK).getLightValue(pos.above(3));
+            if (light != (lit ? 13 : 0)) return false;
+        }
         if (phase.ordinal() >= Phase.EXTENDED.ordinal()) {
             for (int i = 1; i <= SPAN; i++) {
                 if (!level.getBlockState(pos.below().east(i)).is(Blocks.SLIME_BLOCK)) return false;

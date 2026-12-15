@@ -39,6 +39,8 @@ public final class PairClient implements ClientModInitializer {
     private int flightStage;
     private static final PairFlights flights = new PairFlights();
     private static Pair observedPair;
+    private static int fullChunks;
+    private static int lightUpdates;
     private static final int[] changes = new int[2];
     private static BlockPos edited;
     private static Block submitted;
@@ -65,12 +67,25 @@ public final class PairClient implements ClientModInitializer {
         if (FLEET) flights.receive(id, tick, altitude);
     }
 
+    private static boolean inChunk(BlockPos pos, int x, int z) {
+        return pos.getX() >> 4 == x && pos.getZ() >> 4 == z;
+    }
+
+    public static void onFullChunk(int x, int z) {
+        if (observedPair != null && (inChunk(observedPair.plot(), x, z)
+                || inChunk(observedPair.plot().east(SPAN), x, z))) fullChunks++;
+    }
+
+    public static void onBlockLight(int x, int z) {
+        if (observedPair != null && inChunk(observedPair.plot(), x, z)) lightUpdates++;
+    }
+
     // The render loop may process two alternating server updates before a single client tick.
-    public static void onPlotPacket(ClientLevel level, int x, int z) {
+    public static void onPlotPacket(ClientLevel level, BlockPos changed) {
         if (observedPair == null) return;
         for (int i = 0; i < changes.length; i++) {
             var pos = observedPair.plot().east(i == 0 ? 1 : SPAN - 1);
-            if (pos.getX() >> 4 != x || pos.getZ() >> 4 != z) continue;
+            if (!pos.equals(changed)) continue;
             var next = (changes[i] & 1) == 0 ? Blocks.GOLD_BLOCK : Blocks.IRON_BLOCK;
             if (level.getBlockState(pos).is(next)) changes[i]++;
         }
@@ -176,7 +191,14 @@ public final class PairClient implements ClientModInitializer {
             System.out.println("TETO_PAIR_TERRAIN " + name + " " + submitted);
             if (phase == Phase.REPLACED) edited = null;
         }
+        if (phase == Phase.BOTH) observedPair = pair;
+        if (phase == Phase.ADDED || phase == Phase.REPLACED) {
+            System.out.println("TETO_PAIR_LIGHT " + name + " " + phase + " packets=" + lightUpdates);
+            if (lightUpdates == 0 || fullChunks != 0) throw new AssertionError("Expected incremental torch update");
+            lightUpdates = 0;
+        }
         if (phase == Phase.REPLACED) {
+            observedPair = null;
             if (!submittedChest) throw new AssertionError("No nearby plot chest submitted for " + name);
             chest = null;
         }
@@ -187,6 +209,8 @@ public final class PairClient implements ClientModInitializer {
         }
         if (phase == Phase.SAMPLED) {
             observedPair = null;
+            System.out.println("TETO_PAIR_RESENDS " + name + " " + fullChunks);
+            if (fullChunks != 0) throw new AssertionError("Unexpected plot chunk resends: " + fullChunks);
             int expected = PairSoak.WARMUP + PairSoak.SAMPLES;
             if (FLEET) flights.verify(name, expected / PairFleet.PERIOD * PairFleet.SIZE);
             System.out.println("TETO_PAIR_CHANGES " + name + " " + changes[0] + "/" + changes[1]);
