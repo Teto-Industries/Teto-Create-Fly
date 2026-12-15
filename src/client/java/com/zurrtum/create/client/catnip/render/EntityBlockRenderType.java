@@ -1,5 +1,6 @@
 package com.zurrtum.create.client.catnip.render;
 
+import com.zurrtum.create.client.flywheel.lib.util.ShadersModHelper;
 import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
@@ -46,6 +47,7 @@ public enum EntityBlockRenderType {
     }
 
     public RenderType getRenderType(int cardinalLighting) {
+        if (ShadersModHelper.isShaderPackInUse()) return type;
         return switch (cardinalLighting) {
             case 1 -> overworld;
             case 2 -> nether;
