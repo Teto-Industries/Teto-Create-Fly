@@ -16,6 +16,7 @@ import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 
 import static dev.teto.pair.Pair.*;
@@ -27,6 +28,7 @@ public final class PairClient implements ClientModInitializer {
     private int stable;
     private int waiting;
     private Phase input;
+    private WeakReference<?> unsubmitted;
     private boolean sawPropeller;
     private Pair aircraft;
     private int flightStage;
@@ -132,7 +134,11 @@ public final class PairClient implements ClientModInitializer {
             return;
         }
         if (++stable < STABLE_TICKS) return;
-        if (phase == Phase.DRIVE) observedPair = pair;
+        if (phase == Phase.DRIVE) {
+            observedPair = pair;
+            // Extract without submitting, as for a culled entity. Do not retain it in the test.
+            unsubmitted = new WeakReference<>(client.getEntityRenderDispatcher().extractEntity(client.player, 0));
+        }
         if (phase == Phase.SAMPLED) {
             observedPair = null;
             int expected = PairSoak.WARMUP + PairSoak.SAMPLES;
@@ -141,6 +147,12 @@ public final class PairClient implements ClientModInitializer {
             if (changes[0] != expected || changes[1] != expected) {
                 throw new AssertionError("Expected " + expected + " transitions per chunk for " + name);
             }
+        }
+        if (phase == Phase.RESTORED) {
+            // Outside the timed workload, in the dedicated test JVM only.
+            for (int attempt = 0; attempt < 3 && !unsubmitted.refersTo(null); attempt++) System.gc();
+            System.out.println("TETO_PAIR_RENDER_RELEASED " + unsubmitted.refersTo(null));
+            if (!unsubmitted.refersTo(null)) throw new AssertionError("Retained unsubmitted entity render state");
         }
         if (phase == Phase.RESTORED && FLEET) {
             if (!sawPropeller) throw new AssertionError("No live global propeller");

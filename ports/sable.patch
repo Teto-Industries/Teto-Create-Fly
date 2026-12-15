@@ -155,6 +155,130 @@ index 2563050..fb86c9e 100644
      )
      /**
       * 目标方法是 static，因此本回调也必须声明为 static（Mixin 不允许 static 目标用非 static 回调）。
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderDispatcherMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderDispatcherMixin.java
+index 01189d3..f240364 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderDispatcherMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderDispatcherMixin.java
+@@ -24,17 +24,12 @@ import org.spongepowered.asm.mixin.injection.Inject;
+ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+-import java.util.IdentityHashMap;
+-import java.util.Map;
+-
+ /**
+  * Rotates entity rendering to match the sub-level's rotation
+  */
+ @Mixin(EntityRenderDispatcher.class)
+ public class EntityRenderDispatcherMixin {
+
+-    @Unique
+-    private final Map<EntityRenderState, SableRenderData> sable$renderData = new IdentityHashMap<>();
+     @Unique
+     private boolean sable$rotated = false;
+     @Unique
+@@ -79,25 +74,16 @@ public class EntityRenderDispatcherMixin {
+         }
+
+         this.sable$adjustLeashes(entity, renderState);
+-        this.sable$renderData.put(renderState, new SableRenderData(entity, partialTicks));
++        // Extraction need not lead to submission. Keep the billboard correction on
++        // the frame's state instead of pinning every skipped state in the dispatcher.
++        transformation.sable$setBillboardRotation(orientation != null && EntitySubLevelUtil.shouldKick(entity)
++                ? new Quaternionf(orientation).conjugate() : null);
+     }
+
+     @Inject(method = "submit", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/PoseStack;translate(DDD)V", shift = At.Shift.AFTER, ordinal = 0))
+     private <S extends EntityRenderState> void sable$rotateEntity(S renderState, net.minecraft.client.renderer.state.level.CameraRenderState camera, double x, double y, double z, PoseStack poseStack, SubmitNodeCollector submitNodeCollector, CallbackInfo ci) {
+-        final SableRenderData renderData = this.sable$renderData.remove(renderState);
+-        if (renderData == null) {
+-            return;
+-        }
+-
+-        final Entity entity = renderData.entity();
+-        if (!EntitySubLevelUtil.shouldKick(entity)) {
+-            return;
+-        }
+-
+-        final float partialTick = renderData.partialTick();
+-        final Quaterniond orientation = EntitySubLevelRotationHelper.getEntityOrientation(entity, level -> ((ClientSubLevel) level).renderPose(), partialTick, EntitySubLevelRotationHelper.Type.ENTITY);
+-
+-        if (orientation == null) {
++        final Quaternionf correction = ((EntityTransformationExtension) renderState).sable$getBillboardRotation();
++        if (correction == null) {
+             return;
+         }
+
+@@ -106,8 +92,8 @@ public class EntityRenderDispatcherMixin {
+         // the same sub-level orientation here as well rotated every kicked entity twice as soon
+         // as the sub-level had any orientation (retained entities skip this method, which is why
+         // only arrows / mobs looked wrong). Only the billboard/camera correction is kept here.
+-        this.sable$cameraOrientation = new Quaternionf(camera.orientation);
+-        camera.orientation = new Quaternionf(orientation).conjugate().mul(camera.orientation);
++        this.sable$cameraOrientation = camera.orientation;
++        camera.orientation = new Quaternionf(correction).mul(camera.orientation);
+         this.sable$rotated = true;
+     }
+
+@@ -139,8 +125,4 @@ public class EntityRenderDispatcherMixin {
+             leashState.end = new Vec3(end.x, end.y, end.z);
+         }
+     }
+-
+-    @Unique
+-    private record SableRenderData(Entity entity, float partialTick) {
+-    }
+ }
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderStateMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderStateMixin.java
+index 6c9d09d..bbf0a42 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderStateMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/EntityRenderStateMixin.java
+@@ -4,6 +4,7 @@ import dev.ryanhcode.sable.mixinterface.entity.entity_rotations_and_riding.Entit
+ import net.minecraft.client.renderer.entity.state.EntityRenderState;
+ import org.joml.Quaternionf;
+ import org.joml.Vector3f;
++import org.jetbrains.annotations.Nullable;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.Unique;
+
+@@ -18,6 +19,19 @@ public class EntityRenderStateMixin implements EntityTransformationExtension {
+     @Unique
+     private Vector3f sable$pivot;
+
++    @Unique
++    private @Nullable Quaternionf sable$billboardRotation;
++
++    @Override
++    public void sable$setBillboardRotation(@Nullable Quaternionf rotation) {
++        this.sable$billboardRotation = rotation;
++    }
++
++    @Override
++    public @Nullable Quaternionf sable$getBillboardRotation() {
++        return this.sable$billboardRotation;
++    }
++
+     @Override
+     public void sable$setSubLevelOrientation(Quaternionf orientation) {
+         this.sable$orientation = orientation;
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
+index 3143252..4b65f1b 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
++++ b/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
+@@ -2,8 +2,13 @@ package dev.ryanhcode.sable.mixinterface.entity.entity_rotations_and_riding;
+
+ import org.joml.Quaternionf;
+ import org.joml.Vector3f;
++import org.jetbrains.annotations.Nullable;
+
+ public interface EntityTransformationExtension {
++    void sable$setBillboardRotation(@Nullable Quaternionf rotation);
++
++    @Nullable Quaternionf sable$getBillboardRotation();
++
+     void sable$setSubLevelOrientation(Quaternionf orientation);
+
+     void sable$setSubLevelScale(Vector3f scale);
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java b/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java
 index bbb0332..1047a61 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java
