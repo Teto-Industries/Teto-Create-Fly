@@ -122,6 +122,36 @@ index ba4c8fa..5df2ccf 100644
      }
 
      /**
+diff --git a/src/main/java/dev/ryanhcode/sable/fabric/client/SableFabricClient.java b/src/main/java/dev/ryanhcode/sable/fabric/client/SableFabricClient.java
+index d7e32f7..769372b 100644
+--- a/src/main/java/dev/ryanhcode/sable/fabric/client/SableFabricClient.java
++++ b/src/main/java/dev/ryanhcode/sable/fabric/client/SableFabricClient.java
+@@ -7,11 +7,13 @@ import dev.ryanhcode.sable.fabric.network.FabricSablePacketContext;
+ import dev.ryanhcode.sable.network.tcp.SableTCPPacket;
+ import dev.ryanhcode.sable.network.tcp.SableTCPPackets;
+ import dev.ryanhcode.sable.physics.config.FloatingBlockMaterialDataHandler;
++import dev.ryanhcode.sable.platform.SableLoaderPlatform;
+ import dev.ryanhcode.sable.sublevel.render.SubLevelRenderer;
+ import fuzs.forgeconfigapiport.fabric.api.v5.ConfigRegistry;
+ import fuzs.forgeconfigapiport.fabric.api.v5.ModConfigEvents;
+ import fuzs.forgeconfigapiport.fabric.api.v5.client.ConfigScreenFactoryRegistry;
+ import net.fabricmc.api.ClientModInitializer;
++import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientBlockEntityEvents;
+ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+ import net.fabricmc.fabric.api.resource.IdentifiableResourceReloadListener;
+@@ -29,6 +31,11 @@ public final class SableFabricClient implements ClientModInitializer {
+     @Override
+     public void onInitializeClient() {
+         SableClient.init();
++        if (SableLoaderPlatform.INSTANCE.isModLoaded("sodium")) {
++            // Sodium cancels vanilla's extraction loop, including its removal pass.
++            ClientBlockEntityEvents.BLOCK_ENTITY_UNLOAD.register((entity, level) ->
++                    level.getGloballyRenderedBlockEntities().remove(entity));
++        }
+         SableTCPPackets.entries().stream()
+                 .filter(SableTCPPackets.Entry::clientbound)
+                 .forEach(SableFabricClient::registerClientboundReceiver);
 diff --git a/src/main/java/dev/ryanhcode/sable/fabric/platform/SableChunkEventPlatformImpl.java b/src/main/java/dev/ryanhcode/sable/fabric/platform/SableChunkEventPlatformImpl.java
 index 4c83e04..6e66c28 100644
 --- a/src/main/java/dev/ryanhcode/sable/fabric/platform/SableChunkEventPlatformImpl.java
