@@ -1,7 +1,9 @@
 package com.zurrtum.create.gametest;
 
+import com.zurrtum.create.AllBlockTags;
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.AllDataComponents;
+import com.zurrtum.create.AllItemTags;
 import com.zurrtum.create.AllItems;
 import com.zurrtum.create.AllSynchedDatas;
 import com.zurrtum.create.api.behaviour.BlockEntityBehaviour;
@@ -9,6 +11,7 @@ import com.zurrtum.create.api.packager.InventoryIdentifier;
 import com.zurrtum.create.catnip.math.BlockFace;
 import com.zurrtum.create.content.contraptions.MountedStorageManager;
 import com.zurrtum.create.content.contraptions.actors.harvester.HarvesterMovementBehaviour;
+import com.zurrtum.create.content.contraptions.actors.plough.PloughMovementBehaviour;
 import com.zurrtum.create.content.equipment.toolbox.ToolboxBlockEntity;
 import com.zurrtum.create.content.equipment.toolbox.ToolboxMenu;
 import com.zurrtum.create.content.fluids.FluidNetwork;
@@ -19,15 +22,19 @@ import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.transport.BeltInventory;
 import com.zurrtum.create.content.kinetics.belt.transport.TransportedItemStack;
+import com.zurrtum.create.content.kinetics.crank.HandCrankBlockEntity;
+import com.zurrtum.create.content.kinetics.deployer.DeployerBlockEntity;
 import com.zurrtum.create.content.kinetics.mechanicalArm.AllArmInteractionPointTypes;
 import com.zurrtum.create.content.kinetics.mechanicalArm.ArmBlockEntity;
 import com.zurrtum.create.content.kinetics.mechanicalArm.ArmInteractionPoint;
+import com.zurrtum.create.content.kinetics.mixer.MechanicalMixerBlockEntity;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import com.zurrtum.create.content.kinetics.press.MechanicalPressBlockEntity;
 import com.zurrtum.create.content.logistics.chute.SmartChuteBlockEntity;
 import com.zurrtum.create.content.logistics.funnel.FunnelBlock;
 import com.zurrtum.create.content.logistics.packagePort.postbox.PostboxBlock;
 import com.zurrtum.create.content.processing.basin.BasinBlockEntity;
+import com.zurrtum.create.content.redstone.link.controller.LecternControllerBlockEntity;
 import com.zurrtum.create.content.redstone.thresholdSwitch.ThresholdSwitchBlockEntity;
 import com.zurrtum.create.content.trains.track.TrackBlock;
 import com.zurrtum.create.foundation.blockEntity.behaviour.animatedContainer.AnimatedContainerBehaviour;
@@ -55,6 +62,7 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.DyeColor;
@@ -586,6 +594,101 @@ public final class CreateParityGameTests {
         filter.setFilter(ItemStack.EMPTY);
         if (filter.count != 16 || !filter.getFilter().isEmpty()) {
             throw helper.assertionException("Clearing an exact pearl filter should keep the stack limit of 16");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void mixerRetractsBelowMinimumSpeed(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlockAndUpdate(pos, AllBlocks.BASIN.defaultBlockState());
+        level.setBlockAndUpdate(pos.above(2), AllBlocks.MECHANICAL_MIXER.defaultBlockState());
+        var mixer = (MechanicalMixerBlockEntity) level.getBlockEntity(pos.above(2));
+        mixer.tick();
+        mixer.setSpeed(1);
+        mixer.running = true;
+        mixer.runningTicks = 20;
+        mixer.processingTicks = 5;
+        mixer.tick();
+        if (mixer.runningTicks <= 20 || mixer.processingTicks != 5) {
+            throw helper.assertionException("Slow mixer kept processing instead of retracting");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void crankChasesDegreesPerTick(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlockAndUpdate(pos, AllBlocks.HAND_CRANK.defaultBlockState());
+        var crank = (HandCrankBlockEntity) level.getBlockEntity(pos);
+        crank.turn(false);
+        crank.tick();
+        if (Math.abs(crank.getSpeed()) != 32 || Math.abs(crank.independentAngle - crank.getSpeed() * 0.075f) > 0.001f) {
+            throw helper.assertionException("Crank did not chase a quarter of the angular speed at 32 RPM");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void efficiencySpeedsUpDeployerMining(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlockAndUpdate(pos, AllBlocks.DEPLOYER.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, Direction.UP));
+        level.setBlockAndUpdate(pos.above(2), Blocks.OBSIDIAN.defaultBlockState());
+        var deployer = (DeployerBlockEntity) level.getBlockEntity(pos);
+        deployer.tick();
+        deployer.mode = DeployerBlockEntity.Mode.PUNCH;
+        deployer.setSpeed(32);
+        var player = deployer.getPlayer();
+        var pick = new ItemStack(Items.DIAMOND_PICKAXE);
+        player.cast().setItemInHand(InteractionHand.MAIN_HAND, pick);
+        deployer.state = DeployerBlockEntity.State.EXPANDING;
+        deployer.tick();
+        var plain = player.getBlockBreakingProgress();
+        player.setBlockBreakingProgress(null);
+        pick.enchant(level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.EFFICIENCY), 5);
+        deployer.state = DeployerBlockEntity.State.EXPANDING;
+        deployer.timer = 0;
+        deployer.tick();
+        var enchanted = player.getBlockBreakingProgress();
+        if (plain == null || enchanted == null || enchanted.getValue() <= plain.getValue()) {
+            throw helper.assertionException("Deployer mining progress: " + plain + " vs " + enchanted);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void seatAndPloughTagsApply(GameTestHelper helper) {
+        for (var color : DyeColor.values()) {
+            var seat = AllBlocks.SEAT.pick(color);
+            if (!seat.defaultBlockState().is(AllBlockTags.SEATS) || !new ItemStack(seat).is(AllItemTags.SEATS)) {
+                throw helper.assertionException("Missing seat tag for " + color);
+            }
+        }
+        var plough = new PloughMovementBehaviour();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        if (plough.canBreak(helper.getLevel(), pos, Blocks.NETHER_PORTAL.defaultBlockState())
+                || !plough.canBreak(helper.getLevel(), pos, Blocks.SHORT_GRASS.defaultBlockState())) {
+            throw helper.assertionException("Plough did not distinguish portals from grass");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void lecternChecksEyesInsteadOfFeet(GameTestHelper helper) {
+        var player = helper.makeMockPlayer(GameType.SURVIVAL);
+        var pos = helper.absolutePos(new BlockPos(1, 2, 1));
+        player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE).setBaseValue(4);
+        player.setPos(Vec3.atCenterOf(pos).add(0, -2, 0));
+        if (!LecternControllerBlockEntity.playerInRange(player, helper.getLevel(), pos)) {
+            throw helper.assertionException("Lectern ignored nearby eyes");
+        }
+        player.setPos(Vec3.atCenterOf(pos).add(0, 1, 0));
+        if (LecternControllerBlockEntity.playerInRange(player, helper.getLevel(), pos)) {
+            throw helper.assertionException("Lectern accepted nearby feet");
         }
         helper.succeed();
     }
