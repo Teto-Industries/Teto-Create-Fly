@@ -337,13 +337,14 @@ index 63f9019..f6f0fc1 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..6330f07 100644
+index d94a701..cafc35f 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,26 @@
+@@ -6,16 +6,28 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
++      "dev.eriksonn.aeronautics.gametest.GameplayParityTests",
 +      "com.zurrtum.create.gametest.CreateParityGameTests",
        "dev.eriksonn.aeronautics.gametest.generated.GeneratedPonderGameTests",
        "dev.eriksonn.aeronautics.gametest.FunctionalGameTests",
@@ -358,6 +359,7 @@ index d94a701..6330f07 100644
 -      "dev.eriksonn.aeronautics.gametest.ModelTextureClientGameTest",
 -      "dev.eriksonn.aeronautics.gametest.PlungerLauncherClientGameTest",
 -      "dev.eriksonn.aeronautics.gametest.Issue6ClientGameTest",
++      "dev.eriksonn.aeronautics.gametest.GameplayParityClientTest",
 +      "dev.eriksonn.aeronautics.gametest.GpuAirshipRenderClientTest",
 +      "dev.eriksonn.aeronautics.gametest.ReceiverClientGameTest",
 +      "com.zurrtum.create.gametest.ModifierClientGameTest",
@@ -744,10 +746,19 @@ index 4ac499c..8f34905 100644
  org.gradle.parallel=true
  org.gradle.caching=true
 diff --git a/gradle/fabric-module.gradle b/gradle/fabric-module.gradle
-index d80390c..a4cc0a3 100644
+index d80390c..558ab2a 100644
 --- a/gradle/fabric-module.gradle
 +++ b/gradle/fabric-module.gradle
-@@ -62,19 +62,12 @@ dependencies {
+@@ -14,8 +14,6 @@ sourceSets {
+         java {
+             exclude 'dev/simulated_team/simulated/mixin/diagram/VanillaSubLevelRenderDispatcherMixin.java'
+             exclude 'dev/simulated_team/simulated/mixin/end_sea/VanillaSubLevelRenderDispatcherMixin.java'
+-            exclude 'dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java'
+-            exclude 'dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemPropertyFunctionMixin.java'
+             exclude 'dev/eriksonn/aeronautics/mixin/levitite/VanillaChunkedSubLevelRenderDataMixin.java'
+             exclude 'dev/eriksonn/aeronautics/mixin/render/vanilla/LevelRendererMixin.java'
+             exclude 'dev/eriksonn/aeronautics/mixin/render/sodium/DefaultMaterialsMixin.java'
+@@ -62,19 +60,12 @@ dependencies {
      implementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
      implementation "io.github.llamalad7:mixinextras-fabric:${mixinextras_version}"
      implementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
@@ -836,10 +847,21 @@ index 99c1273..347d605 100644
 +    }
  }
 diff --git a/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountBlockEntity.java b/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountBlockEntity.java
-index 2841916..bb89efe 100644
+index 2841916..7a8aa69 100644
 --- a/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountBlockEntity.java
 +++ b/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountBlockEntity.java
-@@ -134,6 +134,10 @@ public class WheelMountBlockEntity extends KineticBlockEntity implements BlockEn
+@@ -68,7 +68,10 @@ import java.util.List;
+
+ public class WheelMountBlockEntity extends KineticBlockEntity implements BlockEntitySubLevelActor, Clearable, ClipboardCloneable, SpecialBlockEntityItemRequirement {
+     private static final MutableComponent SCROLL_OPTION_TITLE = OffroadLang.translate("scroll_option.suspension_strength").component();
++    static final double AXLE_OFFSET = 22.0 / 16.0;
++    static final double STEERING_ARM = 10.0 / 16.0;
+     private static final double MAX_ALLOWED_EXTENSION = 0.65;
++    private static final double LANDING_MARGIN = 0.25;
+     private static final double NO_WHEEL_EXTENSION = 0.5;
+
+     private static final Collection<WheelMountBlockEntity> queuedWheelMounts = new ObjectOpenHashSet<>();
+@@ -134,6 +137,10 @@ public class WheelMountBlockEntity extends KineticBlockEntity implements BlockEn
          return realValue;
      }
 
@@ -850,7 +872,38 @@ index 2841916..bb89efe 100644
      @Override
      public void sable$physicsTick(final ServerSubLevel subLevel, final RigidBodyHandle handle, final double timeStep) {
          final ItemStack item = this.getHeldItem();
-@@ -200,13 +204,11 @@ public class WheelMountBlockEntity extends KineticBlockEntity implements BlockEn
+@@ -151,6 +158,7 @@ public class WheelMountBlockEntity extends KineticBlockEntity implements BlockEn
+         final MassData massData = subLevel.getMassTracker();
+
+         final Direction facing = this.getBlockState().getValue(WheelMountBlock.HORIZONTAL_FACING);
++        // Keep the chassis impulse and damping at the original suspension attachment.
+         final Vec3 localPos = Vec3.atCenterOf(blockPos.relative(facing));
+         this.queuedForcePos.set(localPos.x, localPos.y, localPos.z);
+         final double normalMass = 1.0 / massData.getInverseNormalMass(this.queuedForcePos, OrientedBoundingBox3d.UP);
+@@ -170,17 +178,15 @@ public class WheelMountBlockEntity extends KineticBlockEntity implements BlockEn
+         normal = new Vec3i(normal.getZ(), 0, normal.getX());
+         final Vector3dc normalD = this.getRotatedWheelAxis(normal);
+
+-        final TerrainCastResult extensionToTerrain = this.computeMaxExtensionToTerrain(normalD, pose);
+-        final double maxExtension = extensionToTerrain.maxExtension();
+-
+-        this.extension = Mth.lerp(1.0, this.extension, maxExtension);
+-
+-        if (maxExtension > suspensionRestDistance + radius + 0.25) {
++        final TerrainCastResult extensionToTerrain = this.computeMaxExtensionToTerrain(normalD, pose, radius);
++        if (extensionToTerrain == null) {
+             this.extension = suspensionRestDistance;
++            this.queuedForce.zero();
+             return;
+         }
++        this.extension = extensionToTerrain.maxExtension();
+
+-        final double distance = (suspensionRestDistance / 6.0) + this.extension;
++        final double distance = (suspensionRestDistance / 6.0) + extensionToTerrain.springDistance();
+         final double springLength = Mth.clamp(distance - radius, 0.0, suspensionRestDistance);
+
+         final Vector3d velocity = Sable.HELPER.getVelocity(this.level, JOMLConversion.toJOML(localPos));
+@@ -200,13 +206,11 @@ public class WheelMountBlockEntity extends KineticBlockEntity implements BlockEn
 
          this.queuedForce.set(localForce.x, localForce.y, localForce.z);
 
@@ -861,19 +914,158 @@ index 2841916..bb89efe 100644
 -            } else {
 -                this.touchingFriction = 1.0;
 -            }
-+        // Keep the extra suspension damping range, but only apply traction within tire reach.
-+        if (maxExtension - radius <= MAX_ALLOWED_EXTENSION) {
++        // The landing damper can carry load before the tread reaches the surface.
++        if (extensionToTerrain.touchesTread(radius)) {
 +            final BlockPos contact = extensionToTerrain.minInteractingBlock();
-+            final double surfaceFriction = contact == null ? 1.0 : PhysicsBlockPropertyHelper.getFriction(this.level.getBlockState(contact));
++            final double surfaceFriction = PhysicsBlockPropertyHelper.getFriction(this.level.getBlockState(contact));
 +            this.touchingFriction = dampingFriction(tire, surfaceFriction);
 
              final double brakeStrength = this.level.getSignal(blockPos.above(), Direction.UP) / 15.0;
              final double surfaceBraking = Math.min(this.touchingFriction, 1.0);
+@@ -316,17 +320,15 @@ public class WheelMountBlockEntity extends KineticBlockEntity implements BlockEn
+         normal = new Vec3i(normal.getZ(), 0, normal.getX());
+         final Vector3dc rotatedAxis = this.getRotatedWheelAxis(normal);
+
+-        final TerrainCastResult extensionToTerrain = this.computeMaxExtensionToTerrain(rotatedAxis, pose);
+-        final double unclampedExtension = extensionToTerrain.maxExtension - radius;
+-
+-        this.liftedUp = unclampedExtension > MAX_ALLOWED_EXTENSION;
+-        if (extensionToTerrain.minInteractingBlock() == null) {
++        final TerrainCastResult extensionToTerrain = this.computeMaxExtensionToTerrain(rotatedAxis, pose, radius);
++        this.liftedUp = extensionToTerrain == null || !extensionToTerrain.touchesTread(radius);
++        if (this.liftedUp) {
+             this.touchingFriction = 1.0;
+-        } else {
+-            this.touchingFriction = fudgeFriction(PhysicsBlockPropertyHelper.getFriction(this.level.getBlockState(extensionToTerrain.minInteractingBlock())));
++            return MAX_ALLOWED_EXTENSION;
+         }
+
+-        return Mth.clamp(unclampedExtension, -0.45, MAX_ALLOWED_EXTENSION);
++        this.touchingFriction = fudgeFriction(PhysicsBlockPropertyHelper.getFriction(this.level.getBlockState(extensionToTerrain.minInteractingBlock())));
++        return Math.max(extensionToTerrain.maxExtension() - radius, -0.45);
+     }
+
+     @Override
+@@ -344,21 +346,38 @@ public class WheelMountBlockEntity extends KineticBlockEntity implements BlockEn
+         return false;
+     }
+
+-    private record TerrainCastResult(double maxExtension, @NotNull Direction normal, @Nullable SubLevel subLevel, @Nullable BlockPos minInteractingBlock) {}
++    private record TerrainCastResult(double maxExtension, double springDistance, @NotNull Direction normal,
++                                     @Nullable SubLevel subLevel, @NotNull BlockPos minInteractingBlock) {
++        boolean touchesTread(final double radius) {
++            return this.maxExtension <= radius + MAX_ALLOWED_EXTENSION;
++        }
++    }
+
+-    private TerrainCastResult computeMaxExtensionToTerrain(final Vector3dc normalD, final Pose3dc pose) {
++    private @Nullable TerrainCastResult computeMaxExtensionToTerrain(final Vector3dc normalD, final Pose3dc pose, final double radius) {
+         final Direction facing = this.getBlockState().getValue(WheelMountBlock.HORIZONTAL_FACING);
+-        final Vec3 wheelPosCenter = Vec3.atCenterOf(this.getBlockPos().relative(facing));
+-        double minExtension = 5.0;
++        final Vec3 axle = Vec3.atLowerCornerOf(facing.getUnitVec3i());
++        final Vec3 wheelPosCenter = Vec3.atCenterOf(this.getBlockPos())
++                .add(axle.scale(AXLE_OFFSET - STEERING_ARM))
++                .add(JOMLConversion.toMojang(this.getRotatedWheelAxis(facing.getUnitVec3i())).scale(STEERING_ARM));
++        final Vec3 forward = JOMLConversion.toMojang(normalD);
++        // Sample the shoulders inside the rim, where the tread still has vertical reach.
++        final double offset = 0.8 * radius;
++        final double shoulderRise = radius - Math.sqrt(radius * radius - offset * offset);
++        final SubLevel vehicle = Sable.HELPER.getContaining(this);
++        double roadHeight = Double.NaN;
++        int roadHits = 0;
++        double springDistance = 0.0;
++        final double rayLength = radius + MAX_ALLOWED_EXTENSION + LANDING_MARGIN;
++        double minExtension = rayLength;
+         Direction minNormal = Direction.UP;
+         SubLevel minHitSubLevel = null;
+         BlockPos minInteractingBlock = null;
+
+         for (int i = -1; i <= 1; i++) {
+-            final Vec3 localPosO = wheelPosCenter.add(JOMLConversion.toMojang(normalD).scale(i));
++            final Vec3 localPosO = wheelPosCenter.add(forward.scale(i * offset));
+
+-            final ClipContext clipContext = new ClipContext(localPosO, localPosO.subtract(0.0, 5.0, 0.0), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty());
+-            ((ClipContextExtension) clipContext).sable$setIgnoredSubLevel(Sable.HELPER.getContaining(this));
++            final ClipContext clipContext = new ClipContext(localPosO, localPosO.subtract(0.0, rayLength, 0.0), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty());
++            ((ClipContextExtension) clipContext).sable$setIgnoredSubLevel(vehicle);
+             final BlockHitResult clipResult = this.level.clip(clipContext);
+
+             if (clipResult.getType() == HitResult.Type.MISS) {
+@@ -394,13 +413,36 @@ public class WheelMountBlockEntity extends KineticBlockEntity implements BlockEn
+                 continue;
+             }
+
+-            minExtension = Math.min(minExtension, dist);
+-            minNormal = clipResult.getDirection();
+-            minHitSubLevel = hitSubLevel;
+-            minInteractingBlock = clipResult.getBlockPos();
++            // The flat-road spring was tuned at the chassis attachment with a one-block
++            // pitch lever. Project a continuous plane there, never a step or a gap.
++            if (hitSubLevel == null && dir == Direction.UP) {
++                if (roadHits == 0) {
++                    roadHeight = clipResult.getLocation().y;
++                }
++                if (Math.abs(clipResult.getLocation().y - roadHeight) < 1e-6) {
++                    roadHits++;
++                    if (i == 0) {
++                        final Vec3 attachment = Vec3.atCenterOf(this.getBlockPos().relative(facing));
++                        final Vec3 delta = attachment.subtract(wheelPosCenter);
++                        springDistance = dist + (hitNormal.x * delta.x + hitNormal.z * delta.z
++                                - Math.abs(hitNormal.dot(normalD))) / hitNormal.y;
++                    }
++                }
++            }
++
++            final double extension = dist + (i == 0 ? 0.0 : shoulderRise);
++            if (extension < minExtension) {
++                minExtension = extension;
++                minNormal = dir;
++                minHitSubLevel = hitSubLevel;
++                minInteractingBlock = clipResult.getBlockPos();
++            }
+         }
+
+-        return new TerrainCastResult(minExtension, minNormal, minHitSubLevel, minInteractingBlock);
++        if (minInteractingBlock == null) {
++            return null;
++        }
++        return new TerrainCastResult(minExtension, roadHits == 3 ? springDistance : minExtension, minNormal, minHitSubLevel, minInteractingBlock);
+     }
+
+     private @NotNull Vector3dc getRotatedWheelAxis(final Vec3i normal) {
+diff --git a/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountRenderer.java b/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountRenderer.java
+index eab7d06..007a036 100644
+--- a/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountRenderer.java
++++ b/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountRenderer.java
+@@ -55,11 +55,11 @@ public class WheelMountRenderer extends KineticBlockEntityRenderer<WheelMountBlo
+         final SuperByteBuffer springBottom = CachedBuffers.partial(OffroadPartialModels.SPRING_LOWER, blockState);
+         final SuperByteBuffer springMiddle = CachedBuffers.partial(OffroadPartialModels.SPRING_MIDDLE, blockState);
+
+-        final double wheelPivotOffsetHor = 10.0 / 16.0;
++        final double wheelPivotOffsetHor = WheelMountBlockEntity.STEERING_ARM;
+         final double springWheelPivotOffsetHor = 12.0 / 16.0;
+         final double springWheelPivotOffsetVer = -2.0 / 16.0;
+
+-        final double horizontalWheelPosition = 22.0 / 16.0;
++        final double horizontalWheelPosition = WheelMountBlockEntity.AXLE_OFFSET;
+         final double verticalWheelPosition = -be.getLerpedExtension(partialTicks);
+
+         final double teleMountHor = 0.0 / 16.0;
+@@ -97,7 +97,7 @@ public class WheelMountRenderer extends KineticBlockEntityRenderer<WheelMountBlo
+         ms.translate(0.0, verticalWheelPosition, 26.0 / 16.0 - horizontalWheelPosition);
+
+         ms.translate(0.5, 0.5, 0.5);
+-        ms.rotateAround(Axis.YP.rotation((float) be.getLerpedYaw(partialTicks)), 0.0F, 0.0F, (float) (-horizontalWheelPosition + 6.0 / 16.0));
++        ms.rotateAround(Axis.YP.rotation((float) be.getLerpedYaw(partialTicks)), 0.0F, 0.0F, (float) (wheelPivotOffsetHor - 26.0 / 16.0));
+         ms.translate(-0.5, -0.5, -0.5);
+
+         teleMount.light(light).submit(RenderTypes.cutoutMovingBlock(), ms, buffer);
 diff --git a/offroad/src/main/java/dev/ryanhcode/offroad/content/components/TireLike.java b/offroad/src/main/java/dev/ryanhcode/offroad/content/components/TireLike.java
-index 1a6d5f7..65024ee 100644
+index 1a6d5f7..0c79fec 100644
 --- a/offroad/src/main/java/dev/ryanhcode/offroad/content/components/TireLike.java
 +++ b/offroad/src/main/java/dev/ryanhcode/offroad/content/components/TireLike.java
-@@ -10,25 +10,34 @@ import org.jetbrains.annotations.Nullable;
+@@ -10,25 +10,40 @@ import org.jetbrains.annotations.Nullable;
 
  import java.util.Optional;
 
@@ -881,7 +1073,8 @@ index 1a6d5f7..65024ee 100644
 +public record TireLike(float radius, Vec3 rotation, Vec3 offset, Optional<Identifier> model, float minimumFriction) {
      public static final Codec<TireLike> CODEC = RecordCodecBuilder.create(
              i -> i.group(
-                     Codec.FLOAT.optionalFieldOf("radius", 1.0f).forGetter(TireLike::radius),
+-                    Codec.FLOAT.optionalFieldOf("radius", 1.0f).forGetter(TireLike::radius),
++                    Codec.floatRange(Float.MIN_VALUE, Float.MAX_VALUE).optionalFieldOf("radius", 1.0f).forGetter(TireLike::radius),
                      Vec3.CODEC.optionalFieldOf("rotation", new Vec3(90, 0, 0)).forGetter(TireLike::rotation),
                      Vec3.CODEC.optionalFieldOf("offset", new Vec3(0, 0, 0)).forGetter(TireLike::offset),
 -                    Identifier.CODEC.optionalFieldOf("model").forGetter(TireLike::model)
@@ -889,6 +1082,12 @@ index 1a6d5f7..65024ee 100644
 +                    Codec.FLOAT.optionalFieldOf("minimumFriction", 0.0f).forGetter(TireLike::minimumFriction)
              ).apply(i, TireLike::new));
 
++    public TireLike {
++        if (!Float.isFinite(radius) || radius <= 0.0f) {
++            throw new IllegalArgumentException("Tire radius must be positive and finite");
++        }
++    }
++
 +    public TireLike(float radius, Vec3 rotation, Vec3 offset, @Nullable Identifier model, float minimumFriction) {
 +        this(radius, rotation, offset, Optional.ofNullable(model), minimumFriction);
 +    }
@@ -1034,10 +1233,20 @@ index 47cf4e7..93d622c 100644
          }
      }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableBlockEntity.java
-index e38ec4e..7a6eff8 100644
+index e38ec4e..cfb5e87 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableBlockEntity.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableBlockEntity.java
-@@ -17,6 +17,7 @@ import net.minecraft.core.HolderLookup;
+@@ -5,7 +5,9 @@ import com.zurrtum.create.api.behaviour.BlockEntityBehaviour;
+ import dev.ryanhcode.sable.Sable;
+ import dev.ryanhcode.sable.sublevel.SubLevel;
+ import dev.simulated_team.simulated.content.blocks.nav_table.navigation_target.NavigationTarget;
++import dev.simulated_team.simulated.content.navigation_targets.lodestone_compass_compatability.ClientLodestonePositions;
+ import dev.simulated_team.simulated.data.advancements.SimAdvancements;
++import dev.simulated_team.simulated.index.SimDataComponents;
+ import dev.simulated_team.simulated.util.SimMathUtils;
+ import com.zurrtum.create.catnip.animation.LerpedFloat;
+ import com.zurrtum.create.catnip.data.Iterate;
+@@ -17,6 +19,7 @@ import net.minecraft.core.HolderLookup;
  import net.minecraft.core.Vec3i;
  import net.minecraft.nbt.CompoundTag;
  import net.minecraft.nbt.ListTag;
@@ -1045,7 +1254,15 @@ index e38ec4e..7a6eff8 100644
  import net.minecraft.nbt.Tag;
  import net.minecraft.world.Clearable;
  import net.minecraft.world.entity.item.ItemEntity;
-@@ -250,7 +251,7 @@ public class NavTableBlockEntity extends SmartBlockEntity implements Clearable {
+@@ -30,6 +33,7 @@ import javax.annotation.Nullable;
+ import java.util.EnumMap;
+ import java.util.List;
+ import java.util.Map;
++import java.util.Optional;
+
+ public class NavTableBlockEntity extends SmartBlockEntity implements Clearable {
+
+@@ -250,7 +254,7 @@ public class NavTableBlockEntity extends SmartBlockEntity implements Clearable {
 
      @Override
      protected void write(final CompoundTag tag, final HolderLookup.Provider registries, final boolean clientPacket) {
@@ -1054,7 +1271,7 @@ index e38ec4e..7a6eff8 100644
 
          if (this.currentTarget != null) {
              this.writeCurrentTarget(tag);
-@@ -263,7 +264,8 @@ public class NavTableBlockEntity extends SmartBlockEntity implements Clearable {
+@@ -263,18 +267,26 @@ public class NavTableBlockEntity extends SmartBlockEntity implements Clearable {
 
      @Override
      protected void read(final CompoundTag tag, final HolderLookup.Provider registries, final boolean clientPacket) {
@@ -1064,6 +1281,24 @@ index e38ec4e..7a6eff8 100644
          this.inventory.slot.setStack(stack);
 
          if (tag.contains("CurrentTarget")) {
+             this.currentTarget = this.readCurrentTarget(tag);
+             this.isPowering = true;
+         } else {
++            this.currentTarget = null;
+             this.isPowering = false;
+         }
+
+         this.relativeAngle = tag.getFloatOr("RelativeAngle", 0);
+         if (clientPacket) {
++            // The table already syncs its projected target to tracking clients.
++            final var id = stack.get(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER);
++            if (id != null && this.level != null) {
++                ClientLodestonePositions.clientPositions.get(this.level).update(id,
++                        Optional.ofNullable(this.currentTarget).map(BlockPos::containing));
++            }
+             this.lerpedAngleDegrees.chase(this.relativeAngle, 0.8f, LerpedFloat.Chaser.EXP);
+         }
+
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java
 index eb8120b..5b67cea 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java
@@ -1111,6 +1346,90 @@ index eb8120b..5b67cea 100644
 
          ms.popPose();
      }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlock.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlock.java
+index 55ca9f4..61365e3 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlock.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlock.java
+@@ -2,7 +2,6 @@ package dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter;
+
+ import net.minecraft.util.Prediction;
+
+-import com.google.common.collect.ImmutableList;
+ import com.zurrtum.create.AllItems;
+ import com.zurrtum.create.content.equipment.wrench.IWrenchable;
+ import com.zurrtum.create.client.content.redstone.link.controller.LinkedControllerClientHandler;
+@@ -20,9 +19,10 @@ import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.world.Containers;
+ import net.minecraft.world.InteractionHand;
+ import net.minecraft.world.InteractionResult;
+-import net.minecraft.world.InteractionResult;
+ import net.minecraft.world.entity.player.Player;
+-import net.minecraft.world.item.BlockItem;
++import net.minecraft.world.entity.LivingEntity;
++import net.minecraft.world.item.component.TypedEntityData;
++import net.minecraft.nbt.CompoundTag;
+ import net.minecraft.world.item.Item;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraft.world.item.context.BlockPlaceContext;
+@@ -32,7 +32,6 @@ import net.minecraft.world.level.Level;
+ import net.minecraft.world.level.LevelReader;
+ import net.minecraft.world.level.block.Block;
+ import net.minecraft.world.level.block.HorizontalDirectionalBlock;
+-import net.minecraft.world.level.block.ShulkerBoxBlock;
+ import net.minecraft.world.level.block.entity.BlockEntity;
+ import net.minecraft.world.level.block.entity.BlockEntityType;
+ import net.minecraft.world.level.block.state.BlockState;
+@@ -176,7 +175,38 @@ public class LinkedTypewriterBlock extends HorizontalDirectionalBlock implements
+     @Override
+     public ItemStack getCloneItemStack(final LevelReader level, final BlockPos pos, final BlockState state,
+                                        final boolean includeData) {
+-        return new ItemStack(this);
++        return level.getBlockEntity(pos) instanceof LinkedTypewriterBlockEntity writer
++                ? configuredStack(writer) : new ItemStack(this);
++    }
++
++    private ItemStack configuredStack(final LinkedTypewriterBlockEntity writer) {
++        final ItemStack stack = new ItemStack(this);
++        stack.applyComponents(writer.collectComponents());
++        if (!writer.getTypewriterEntries().getKeyMap().isEmpty()) {
++            // Match TypewriterSaveKeyToItemPacket, without copying a live session's CurrentUser.
++            final CompoundTag tag = new CompoundTag();
++            tag.put("Keys", writer.getTypewriterEntries().saveKeys(writer.getLevel().registryAccess()));
++            stack.set(DataComponents.BLOCK_ENTITY_DATA, TypedEntityData.of(writer.getType(), tag));
++        }
++        return stack;
++    }
++
++    @Override
++    public void setPlacedBy(final Level level, final BlockPos pos, final BlockState state,
++                            final LivingEntity placer, final ItemStack stack) {
++        super.setPlacedBy(level, pos, state, placer, stack);
++        // Item bindings use top-level Keys, not SmartBlockEntity's simulated_legacy_data wrapper.
++        final var data = stack.get(DataComponents.BLOCK_ENTITY_DATA);
++        if (level.isClientSide() || data == null || data.type() != getBlockEntityType()) {
++            return;
++        }
++        final CompoundTag tag = data.copyTagWithoutId();
++        if (tag.contains("Keys") && level.getBlockEntity(pos) instanceof LinkedTypewriterBlockEntity writer) {
++            final var keys = LinkedTypewriterEntries.readKeys(level.registryAccess(), tag.getListOrEmpty("Keys"), pos);
++            writer.getTypewriterEntries().addAll(keys.getKeyMap());
++            writer.setChanged();
++            writer.sendData();
++        }
+     }
+
+     @Override
+@@ -197,9 +227,7 @@ public class LinkedTypewriterBlock extends HorizontalDirectionalBlock implements
+     public @NotNull List<ItemStack> getDrops(@NotNull final BlockState state, final LootParams.Builder params) {
+         final BlockEntity blockEntity = params.getOptionalParameter(LootContextParams.BLOCK_ENTITY);
+         if (blockEntity instanceof final LinkedTypewriterBlockEntity typewriter) {
+-            final ItemStack itemStack = new ItemStack(this);
+-            params.withDynamicDrop(ShulkerBoxBlock.CONTENTS, consumer -> itemStack.copy());
+-            return ImmutableList.of(itemStack);
++            return List.of(configuredStack(typewriter));
+         }
+         return super.getDrops(state, params);
+     }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java
 index 37c1895..1fb6e67 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java
@@ -1126,11 +1445,37 @@ index 37c1895..1fb6e67 100644
          return true;
      }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterEntries.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterEntries.java
-index 6ce86b2..57a2660 100644
+index 6ce86b2..9139d60 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterEntries.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterEntries.java
-@@ -33,14 +33,10 @@ public class LinkedTypewriterEntries {
+@@ -1,6 +1,5 @@
+ package dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter;
 
+-import com.mojang.datafixers.util.Pair;
+ import com.mojang.serialization.Codec;
+ import com.mojang.serialization.DataResult;
+ import com.mojang.serialization.codecs.RecordCodecBuilder;
+@@ -12,7 +11,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
+ import com.zurrtum.create.catnip.data.Couple;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.HolderLookup;
+-import net.minecraft.core.RegistryAccess;
++import net.minecraft.core.component.DataComponents;
+ import net.minecraft.nbt.ListTag;
+ import net.minecraft.nbt.NbtOps;
+ import net.minecraft.nbt.Tag;
+@@ -31,31 +30,31 @@ import java.util.*;
+
+ public class LinkedTypewriterEntries {
+
++    public static final int MAX_BINDINGS = 128;
++
++    // 26.3 InputConstants uses SDL scancodes, despite the legacy glfwKeyCode field.
++    // A through F24 except Escape, extended keypad, and left/right modifiers.
++    public static boolean isBindableKey(final int key) {
++        return key >= 4 && key <= 115 && key != 41 || key == 220 || key >= 224 && key <= 231;
++    }
++
      private final Int2ObjectLinkedOpenHashMap<KeyboardEntry> keyMap;
 
 -    private final Set<KeyboardEntry> newlyActivatedKeyboardEntries;
@@ -1145,7 +1490,26 @@ index 6ce86b2..57a2660 100644
      }
 
      public static LinkedTypewriterEntries readKeys(final HolderLookup.Provider registryAccess, final ListTag tags, final BlockPos pos) {
-@@ -65,43 +61,40 @@ public class LinkedTypewriterEntries {
+         final LinkedTypewriterEntries keys = new LinkedTypewriterEntries();
+
+-        for (final Tag tag : tags) {
+-            final RegistryOps<Tag> ops = registryAccess.createSerializationContext(NbtOps.INSTANCE);
+-            final DataResult<Pair<KeyboardEntry, Tag>> result = KeyboardEntry.CODEC.decode(ops, tag);
+-            if (result.isError()) { //if there was an error saving the entry, we want to output to the console instead of crashing
+-                Simulated.LOGGER.error(result.error().get().message());
+-            } else {
+-                final KeyboardEntry entry = result.getOrThrow().getFirst();
++        final RegistryOps<Tag> ops = registryAccess.createSerializationContext(NbtOps.INSTANCE);
++        for (int i = 0; i < Math.min(tags.size(), MAX_BINDINGS); i++) {
++            KeyboardEntry.CODEC.parse(ops, tags.get(i)).result().ifPresent(entry -> {
+                 entry.setLocation(pos);
+                 keys.setKey(entry.glfwKeyCode, entry);
+-            }
++            });
+         }
+
+         return keys;
+@@ -65,43 +64,40 @@ public class LinkedTypewriterEntries {
       * Handles all redstoneLinkFrequency handling when adding and removing and updating to the server handler
       */
      public void updateNetworks(final Level level) {
@@ -1205,27 +1569,31 @@ index 6ce86b2..57a2660 100644
      }
 
      /**
-@@ -111,16 +104,12 @@ public class LinkedTypewriterEntries {
+@@ -111,16 +107,16 @@ public class LinkedTypewriterEntries {
       * @param keyboardEntry Nullable. The key to set to the given key Index. If null, removes the given index.
       */
      public void setKey(final int index, @Nullable final LinkedTypewriterEntries.KeyboardEntry keyboardEntry) {
-+        this.deactivateKey(index);
-         if (keyboardEntry == null) {
-             this.keyMap.remove(index);
--            return;
-+        } else {
-+            this.keyMap.put(index, keyboardEntry);
+-        if (keyboardEntry == null) {
+-            this.keyMap.remove(index);
++        if (keyboardEntry != null && (index != keyboardEntry.glfwKeyCode || !isBindableKey(index)
++                || this.keyMap.size() >= MAX_BINDINGS && !this.keyMap.containsKey(index))) {
+             return;
          }
 -
 -        if (this.keyMap.containsKey(index)) {
 -            this.keyMap.get(index).deactivate();
--        }
++        this.deactivateKey(index);
++        if (keyboardEntry == null) {
++            this.keyMap.remove(index);
++        } else {
++            this.keyMap.put(index, keyboardEntry);
+         }
 -
 -        this.keyMap.put(index, keyboardEntry);
      }
 
      public KeyboardEntry getEntry(final int key) {
-@@ -130,12 +119,10 @@ public class LinkedTypewriterEntries {
+@@ -130,12 +126,10 @@ public class LinkedTypewriterEntries {
      public void clearAll() {
          this.deactivateAll();
          this.keyMap.clear();
@@ -1239,6 +1607,55 @@ index 6ce86b2..57a2660 100644
      }
 
      public ListTag saveKeys(final HolderLookup.Provider registryAccess) {
+@@ -198,16 +192,12 @@ public class LinkedTypewriterEntries {
+         private BlockPos pos;
+
+         public KeyboardEntry(RedstoneLinkNetworkHandler.Frequency first, RedstoneLinkNetworkHandler.Frequency second, final int constant, final BlockPos pos) {
+-            if (first == null) {
+-                first = RedstoneLinkNetworkHandler.Frequency.EMPTY;
+-            }
+-
+-            if (second == null) {
+-                second = RedstoneLinkNetworkHandler.Frequency.EMPTY;
+-            }
++            this(first == null ? ItemStack.EMPTY : first.getStack(), second == null ? ItemStack.EMPTY : second.getStack(), constant, pos);
++        }
+
+-            this.first = first;
+-            this.second = second;
++        private KeyboardEntry(final ItemStack first, final ItemStack second, final int constant, final BlockPos pos) {
++            this.first = frequency(first);
++            this.second = frequency(second);
+
+             this.currentlyActive = false;
+             this.pos = pos;
+@@ -215,14 +205,20 @@ public class LinkedTypewriterEntries {
+             this.glfwKeyCode = constant;
+         }
+
+-        private KeyboardEntry(final RedstoneLinkNetworkHandler.Frequency first, final RedstoneLinkNetworkHandler.Frequency second, final int constant) {
+-            this(first, second, constant, null);
++        public static KeyboardEntry createFromCodec(final ItemStack first, final ItemStack second, final int glfwKey) {
++            return new KeyboardEntry(first, second, glfwKey, null);
+         }
+
+-        public static KeyboardEntry createFromCodec(final ItemStack first, final ItemStack second, final int glfwKey) {
+-            final RedstoneLinkNetworkHandler.Frequency firstFreq = RedstoneLinkNetworkHandler.Frequency.of(first);
+-            final RedstoneLinkNetworkHandler.Frequency secondFreq = RedstoneLinkNetworkHandler.Frequency.of(second);
+-            return new KeyboardEntry(firstFreq, secondFreq, glfwKey);
++        // Create compares only item and dye color. Never embed arbitrary item data in the binding.
++        private static RedstoneLinkNetworkHandler.Frequency frequency(final ItemStack stack) {
++            if (stack.isEmpty()) {
++                return RedstoneLinkNetworkHandler.Frequency.EMPTY;
++            }
++            final ItemStack normalized = new ItemStack(stack.getItem());
++            if (stack.has(DataComponents.DYED_COLOR)) {
++                normalized.set(DataComponents.DYED_COLOR, stack.get(DataComponents.DYED_COLOR));
++            }
++            return RedstoneLinkNetworkHandler.Frequency.of(normalized);
+         }
+
+         private static Optional<Item> mapItem(final Item item) {
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterInteractionHandler.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterInteractionHandler.java
 index d488fdc..20dd837 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterInteractionHandler.java
@@ -1259,6 +1676,186 @@ index d488fdc..20dd837 100644
          }
 
          VeilPacketManager.server().sendPacket(new TypewriterKeySavePacket(newKeyBindings, blockPos, false));
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItem.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItem.java
+index 58ef062..86fd4d2 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItem.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItem.java
+@@ -1,23 +1,14 @@
+ package dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter;
+
+ import com.zurrtum.create.content.redstone.link.RedstoneLinkBlockEntity;
+-import com.zurrtum.create.content.redstone.link.RedstoneLinkNetworkHandler;
+ import com.zurrtum.create.client.foundation.utility.RaycastHelper;
+ import dev.simulated_team.simulated.content.blocks.redstone.AbstractLinkedReceiverBlockEntity;
+-import dev.simulated_team.simulated.mixin.accessor.RedstoneLinkBlockEntityAccessor;
+-import com.zurrtum.create.catnip.data.Couple;
+-import net.minecraft.ChatFormatting;
+ import net.minecraft.core.BlockPos;
+-import net.minecraft.core.component.DataComponents;
+-import net.minecraft.nbt.CompoundTag;
+-import net.minecraft.network.chat.Component;
+ import net.minecraft.world.InteractionHand;
+ import net.minecraft.world.InteractionResult;
+ import net.minecraft.world.entity.ai.attributes.Attributes;
+ import net.minecraft.world.entity.player.Player;
+ import net.minecraft.world.item.BlockItem;
+-import net.minecraft.world.item.ItemStack;
+-import net.minecraft.world.item.TooltipFlag;
+ import net.minecraft.world.item.context.UseOnContext;
+ import net.minecraft.world.level.Level;
+ import net.minecraft.world.level.block.Block;
+@@ -25,8 +16,6 @@ import net.minecraft.world.level.block.entity.BlockEntity;
+ import net.minecraft.world.phys.BlockHitResult;
+ import net.minecraft.world.phys.HitResult;
+
+-import java.util.List;
+-
+ public class LinkedTypewriterItem extends BlockItem {
+     public LinkedTypewriterItem(final Block block, final Properties properties) {
+         super(block, properties);
+@@ -39,16 +28,8 @@ public class LinkedTypewriterItem extends BlockItem {
+
+         final BlockPos clickedPos = context.getClickedPos();
+
+-        Couple<RedstoneLinkNetworkHandler.Frequency> frequency = null;
+         final BlockEntity be = level.getBlockEntity(clickedPos);
+-        if (be instanceof final AbstractLinkedReceiverBlockEntity abe) {
+-            frequency = abe.getFrequency();
+-        } else if (be instanceof final RedstoneLinkBlockEntity lbe) {
+-            frequency = ((RedstoneLinkBlockEntityAccessor) lbe).getLink().getNetworkKey();
+-        }
+-
+-        //should never be null here, but whatever
+-        if (frequency != null) {
++        if (be instanceof AbstractLinkedReceiverBlockEntity || be instanceof RedstoneLinkBlockEntity) {
+             if (!level.isClientSide()) {
+                 return InteractionResult.CONSUME;
+             }
+@@ -60,8 +41,7 @@ public class LinkedTypewriterItem extends BlockItem {
+             }
+
+             //the rest of this needs to be handled on the client...
+-            LinkedTypewriterInteractionHandler.setMode(LinkedTypewriterInteractionHandler.Mode.BINDING_FROM_ITEM);
+-            LinkedTypewriterItemBindHandler.setClickedPos(clickedPos);
++            LinkedTypewriterItemBindHandler.begin(context);
+             return InteractionResult.SUCCESS;
+         } else if (level.isClientSide()) {
+             LinkedTypewriterItemBindHandler.reset();
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItemBindHandler.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItemBindHandler.java
+index cae9ba0..61a6fe3 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItemBindHandler.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterItemBindHandler.java
+@@ -1,11 +1,106 @@
+ package dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter;
+
++import com.mojang.blaze3d.platform.InputConstants;
++import com.zurrtum.create.catnip.data.Couple;
++import com.zurrtum.create.client.catnip.outliner.Outliner;
++import com.zurrtum.create.content.redstone.link.RedstoneLinkBlockEntity;
++import com.zurrtum.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency;
++import dev.simulated_team.simulated.client.SubLevelAABBOutline;
++import dev.simulated_team.simulated.content.blocks.redstone.AbstractLinkedReceiverBlockEntity;
++import dev.simulated_team.simulated.data.SimLang;
++import dev.simulated_team.simulated.mixin.accessor.RedstoneLinkBlockEntityAccessor;
++import dev.simulated_team.simulated.network.packets.linked_typewriter.TypewriterSaveKeyToItemPacket;
++import dev.simulated_team.simulated.util.SimColors;
++import foundry.veil.api.network.VeilPacketManager;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.input.KeyEvent;
+ import net.minecraft.core.BlockPos;
++import net.minecraft.world.InteractionHand;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.item.context.UseOnContext;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.entity.BlockEntity;
+
+ public final class LinkedTypewriterItemBindHandler {
++    private static BlockPos clickedPos;
++    private static InteractionHand hand;
++    private static Level level;
++    private static ItemStack original;
++    private static ItemStack snapshot;
++
+     private LinkedTypewriterItemBindHandler() {}
+-    public static void tick() {}
+-    public static void keyPress(int key, int scanCode, int action, int modifiers) {}
+-    public static void reset() {}
+-    public static void setClickedPos(BlockPos pos) {}
++
++    public static void begin(final UseOnContext context) {
++        final var player = Minecraft.getInstance().player;
++        if (player == null) {
++            return;
++        }
++        clickedPos = context.getClickedPos().immutable();
++        hand = context.getHand();
++        level = context.getLevel();
++        original = context.getItemInHand();
++        snapshot = original.copy();
++        LinkedTypewriterInteractionHandler.setMode(LinkedTypewriterInteractionHandler.Mode.BINDING_FROM_ITEM);
++        player.sendOverlayMessage(SimLang.translate("linked_typewriter.bind_item").component());
++    }
++
++    public static void tick() {
++        final Minecraft mc = Minecraft.getInstance();
++        if (frequency(mc) == null) {
++            reset();
++            return;
++        }
++        final var shape = mc.level.getBlockState(clickedPos).getShape(mc.level, clickedPos);
++        int index = 0;
++        for (final var box : shape.toAabbs()) {
++            Outliner.getInstance().showOutline("linked_typewriter_" + index++, new SubLevelAABBOutline(box.move(clickedPos)))
++                    .colored(SimColors.GROSS_BINDING_BROWN).lineWidth(1 / 16f);
++        }
++        if (mc.level.getGameTime() % 20 == 0) {
++            mc.player.sendOverlayMessage(SimLang.translate("linked_typewriter.bind_item").component());
++        }
++    }
++
++    private static Couple<Frequency> frequency(final Minecraft mc) {
++        if (clickedPos == null || mc.level != level || mc.player == null || mc.gui.screen() != null
++                || mc.player.getItemInHand(hand) != original || !ItemStack.matches(original, snapshot)) {
++            return null;
++        }
++        final BlockEntity target = mc.level.getBlockEntity(clickedPos);
++        if (target instanceof AbstractLinkedReceiverBlockEntity receiver) {
++            return receiver.getFrequency();
++        }
++        if (target instanceof RedstoneLinkBlockEntity link) {
++            final var behaviour = ((RedstoneLinkBlockEntityAccessor) link).getLink();
++            return behaviour == null ? null : behaviour.getNetworkKey();
++        }
++        return null;
++    }
++
++    public static void keyPress(final int key, final int scanCode, final int action, final int modifiers) {
++        if (action != InputConstants.PRESS) {
++            return;
++        }
++        final Minecraft mc = Minecraft.getInstance();
++        final Couple<Frequency> frequency = frequency(mc);
++        if (frequency != null && LinkedTypewriterEntries.isBindableKey(key)) {
++            final var entry = new LinkedTypewriterEntries.KeyboardEntry(frequency.getFirst(), frequency.getSecond(), key, BlockPos.ZERO);
++            VeilPacketManager.server().sendPacket(new TypewriterSaveKeyToItemPacket(hand, entry));
++            LinkedTypewriterInteractionHandler.preventPress(key, scanCode);
++            final var name = InputConstants.getKey(new KeyEvent(key, scanCode, modifiers)).getDisplayName();
++            mc.player.sendOverlayMessage(SimLang.translate("linked_typewriter.bind_success", name).component());
++        }
++        reset();
++    }
++
++    public static void reset() {
++        clickedPos = null;
++        hand = null;
++        level = null;
++        original = null;
++        snapshot = null;
++        if (LinkedTypewriterInteractionHandler.getMode() == LinkedTypewriterInteractionHandler.Mode.BINDING_FROM_ITEM) {
++            LinkedTypewriterInteractionHandler.setMode(LinkedTypewriterInteractionHandler.Mode.IDLE);
++        }
++    }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
 index 5f83112..9c68078 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
@@ -1327,6 +1924,48 @@ index 5f83112..9c68078 100644
          if (this.level.isClientSide()) {
              this.tickAudio();
              this.oldClientAngle = this.clientAngle;
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelHandler.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelHandler.java
+index 238facb..300f972 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelHandler.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelHandler.java
+@@ -139,13 +139,23 @@ public class SteeringWheelHandler extends BlockHoldInteraction {
+
+     @Override
+     public void stop() {
+-        if (blockEntity != null && !blockEntity.isRemoved()) {
+-            blockEntity.held = false;
+-            blockEntity = null;
+-        }
++        final BlockPos pos = this.getInteractionPos();
++        final boolean release = this.hasWheel(Minecraft.getInstance().level);
++        this.reset();
++        if (release) VeilPacketManager.server().sendPacket(new SteeringWheelPacket(true, effectiveAngle, pos));
++    }
+
+-        VeilPacketManager.server().sendPacket(new SteeringWheelPacket(true, effectiveAngle, this.getInteractionPos()));
+-        super.stop();
++    private boolean hasWheel(final Level level) {
++        return level != null && blockEntity != null && !blockEntity.isRemoved() && blockEntity.getLevel() == level
++                && level.hasChunkAt(this.getInteractionPos()) && level.getBlockEntity(this.getInteractionPos()) == blockEntity;
++    }
++
++    @Override
++    public void reset() {
++        if (blockEntity != null) blockEntity.held = false;
++        blockEntity = null;
++        wasShiftKeyDown = false;
++        super.reset();
+     }
+
+     @Override
+@@ -162,6 +172,7 @@ public class SteeringWheelHandler extends BlockHoldInteraction {
+
+     @Override
+     public boolean activeTick(final Level level, final LocalPlayer player) {
++        if (!this.hasWheel(level)) return true;
+         effectiveAngle = rawAngle;
+         if (HoldInteractionManager.unblockedShift()) {
+             effectiveAngle = Mth.clamp(Math.round(effectiveAngle / 45) * 45, -blockEntity.angleInput.getValue(), blockEntity.angleInput.getValue());
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java
 index d885651..870bcfc 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java
@@ -1660,6 +2299,582 @@ index c9c8477..b7e9ec8 100644
      }
 
      @Override
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/CompassNavigationTarget.java b/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/CompassNavigationTarget.java
+index 6e43345..3230183 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/CompassNavigationTarget.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/CompassNavigationTarget.java
+@@ -13,19 +13,16 @@ import org.jetbrains.annotations.Nullable;
+
+ public class CompassNavigationTarget implements NavigationTarget {
+
+-	@Override
+-	public @Nullable Vec3 getTarget(final NavTableBlockEntity navBE, final ItemStack self) {
+-		final Level level = navBE.getLevel();
+-		if (self.has(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER)) {
+-			final LodestoneTrackingMap map = LodestoneTrackingMap.getOrLoad(level);
+-			if (map != null) {
+-				final LodestoneInformation information = map.getInformation(self.get(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER));
+-				if (information != null) {
+-					return JOMLConversion.toMojang(information.projectedPos());
+-				}
+-			}
+-		}
++    @Override
++    public @Nullable Vec3 getTarget(final NavTableBlockEntity navBE, final ItemStack self) {
++        final Level level = navBE.getLevel();
++        final var id = self.get(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER);
++        if (id == null) {
++            return Vec3.atCenterOf(level.getRespawnData().pos());
++        }
+
+-		return Vec3.atCenterOf(level.getRespawnData().pos());
+-	}
++        final LodestoneTrackingMap map = LodestoneTrackingMap.getOrLoad(level);
++        final LodestoneInformation information = map == null ? null : map.getInformation(id);
++        return information == null ? null : JOMLConversion.toMojang(information.projectedPos());
++    }
+ }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/lodestone_compass_compatability/ClientLodestonePositions.java b/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/lodestone_compass_compatability/ClientLodestonePositions.java
+index 79ca30b..830406b 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/lodestone_compass_compatability/ClientLodestonePositions.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/lodestone_compass_compatability/ClientLodestonePositions.java
+@@ -2,14 +2,21 @@ package dev.simulated_team.simulated.content.navigation_targets.lodestone_compas
+
+ import dev.simulated_team.simulated.compat.create.CommonLevelAttached;
+ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+-import org.joml.Vector3d;
++import net.minecraft.core.BlockPos;
+
++import java.util.Optional;
+ import java.util.UUID;
+
+ public class ClientLodestonePositions {
+
+-	public static final CommonLevelAttached<ClientLodestonePositions> clientPositions = new CommonLevelAttached<>(level -> new ClientLodestonePositions());
+-	public final Object2ObjectOpenHashMap<UUID, Vector3d> CLIENT_LODESTONE_MAP = new Object2ObjectOpenHashMap<>();
+-
++    public static final CommonLevelAttached<ClientLodestonePositions> clientPositions = new CommonLevelAttached<>(level -> new ClientLodestonePositions());
++    public final Object2ObjectOpenHashMap<UUID, BlockPos> CLIENT_LODESTONE_MAP = new Object2ObjectOpenHashMap<>();
+
++    public void update(final UUID id, final Optional<BlockPos> position) {
++        if (position.isPresent()) {
++            this.CLIENT_LODESTONE_MAP.put(id, position.get());
++        } else {
++            this.CLIENT_LODESTONE_MAP.remove(id);
++        }
++    }
+ }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/lodestone_compass_compatability/LodestoneTrackingMap.java b/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/lodestone_compass_compatability/LodestoneTrackingMap.java
+index 972b7c5..6550e93 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/lodestone_compass_compatability/LodestoneTrackingMap.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/navigation_targets/lodestone_compass_compatability/LodestoneTrackingMap.java
+@@ -3,7 +3,6 @@ package dev.simulated_team.simulated.content.navigation_targets.lodestone_compas
+ import com.mojang.serialization.Codec;
+ import dev.simulated_team.simulated.compat.create.CommonLevelAttached;
+ import dev.ryanhcode.sable.Sable;
+-import dev.ryanhcode.sable.api.SubLevelHelper;
+ import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
+ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+ import dev.ryanhcode.sable.sublevel.SubLevel;
+@@ -16,13 +15,11 @@ import dev.ryanhcode.sable.sublevel.tracking_points.TrackingPoint;
+ import dev.simulated_team.simulated.network.packets.lodestone_compass.UpdateClientLodestonePositionPacket;
+ import foundry.veil.api.network.VeilPacketManager;
+ import it.unimi.dsi.fastutil.objects.ObjectIterator;
+-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
++import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.server.level.ServerLevel;
+-import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.world.level.Level;
+ import net.minecraft.world.level.block.Blocks;
+-import net.minecraft.world.level.block.state.BlockState;
+ import net.minecraft.world.level.saveddata.SavedData;
+ import net.minecraft.world.level.saveddata.SavedDataType;
+ import org.jetbrains.annotations.NotNull;
+@@ -32,238 +29,227 @@ import org.joml.Vector3dc;
+
+ import java.lang.ref.WeakReference;
+ import java.util.List;
++import java.util.Optional;
+ import java.util.UUID;
+ import net.minecraft.resources.Identifier;
+
+ public class LodestoneTrackingMap extends SavedData {
+
+-	//Static members begin//
+-	public static final String FILE_ID = "simulated_lodestone_tracker";
+-	private static final Codec<List<LodestoneInformation>> INFORMATION_CODEC = LodestoneInformation.CODEC.listOf();
+-	private static SavedDataType<LodestoneTrackingMap> type(final ServerLevel level) {
+-		return new SavedDataType<>(
+-			Identifier.fromNamespaceAndPath("simulated", "lodestone_tracker"),
+-			() -> new LodestoneTrackingMap(level),
+-			INFORMATION_CODEC.fieldOf("TrackerInformation").codec().xmap(
+-					information -> load(level, information),
+-					map -> List.copyOf(map.lodestoneInformationSet)),
+-			null);
+-	}
+-
+-	private static final CommonLevelAttached<LodestoneTrackingMap> LODESTONE_MAP = new CommonLevelAttached<>(level -> {
+-		if (level instanceof ServerLevel sl) {
+-			return sl.getDataStorage().computeIfAbsent(type(sl));
+-		}
+-
+-		return null;
+-	});
+-
+-	private static final Vector3dc ZERO = new Vector3d();
+-	private static final Vector3d DUMMY = new Vector3d();
+-	private static final BlockPos.MutableBlockPos DUMMY_POS = new BlockPos.MutableBlockPos();
+-
+-	public static LodestoneTrackingMap getOrLoad(final Level level) {
+-		if (level.isClientSide()) {
+-			return null;
+-		}
+-
+-		return LODESTONE_MAP.get(level);
+-	}
+-
+-	private static LodestoneTrackingMap load(final ServerLevel level, final List<LodestoneInformation> information) {
+-		final LodestoneTrackingMap lodestoneMap = new LodestoneTrackingMap(level);
+-		lodestoneMap.lodestoneInformationSet.addAll(information);
+-
+-		return lodestoneMap;
+-	}
+-	//Static members end//
+-
+-	private final ObjectOpenHashSet<LodestoneInformation> lodestoneInformationSet = new ObjectOpenHashSet<>();
+-	private final WeakReference<ServerLevel> associatedLevel;
+-
+-	public LodestoneTrackingMap(final ServerLevel level) {
+-		this.associatedLevel = new WeakReference<>(level);
+-	}
+-
+-	/**
+-	 * Ticks the lodestone maps, removing any invalid points
+-	 */
+-	public void tick() {
+-		if (this.checkLevel()) {
+-			return;
+-		}
+-
+-		final ServerLevel serverLevel = this.associatedLevel.get();
+-		final SubLevelTrackingPointSavedData data = SubLevelTrackingPointSavedData.getOrLoad(serverLevel);
+-
+-		final int before = this.lodestoneInformationSet.size();
+-		this.checkLoadedLodestonePositions(data, serverLevel);
+-		if (before != this.lodestoneInformationSet.size()) {
+-			this.setDirty();
+-		}
+-
+-		this.updateProjectedPositions(data, serverLevel);
+-	}
+-
+-	private void checkLoadedLodestonePositions(final SubLevelTrackingPointSavedData data, final ServerLevel serverLevel) {
+-		final ObjectIterator<LodestoneInformation> lodestoneIter = this.lodestoneInformationSet.iterator();
+-		while (lodestoneIter.hasNext()) {
+-			final LodestoneInformation info = lodestoneIter.next();
+-			final TrackingPoint point = data.getTrackingPoint(info.id());
+-
+-			if (point == null) { //if somehow the tracking point data says we don't exist, then we shouldn't
+-				lodestoneIter.remove();
+-				continue;
+-			}
+-
+-			final Vector3d lodestonePoint = point.point();
+-
+-			//make sure we don't queue any positions inside unloaded plots
+-			//TODO: the level is still loaded in recently removed plots, I'm unsure if this will be an issue but noting just in case
+-			if ((point.inSubLevel() && Sable.HELPER.getContaining(serverLevel, point.point()) == null) || !serverLevel.isLoaded(DUMMY_POS.set(lodestonePoint.x, lodestonePoint.y, lodestonePoint.z))) {
+-				continue;
+-			}
+-
+-			final BlockState state = serverLevel.getBlockState(DUMMY_POS);
+-			if (!state.is(Blocks.LODESTONE)) {
+-				data.removeTrackingPoint(info.id());
+-				lodestoneIter.remove();
+-			}
+-		}
+-	}
+-
+-	private void updateProjectedPositions(final SubLevelTrackingPointSavedData data, final ServerLevel serverLevel) {
+-		for (final LodestoneInformation info : this.lodestoneInformationSet) {
+-			final TrackingPoint point = data.getTrackingPoint(info.id());
+-
+-			if (point != null) {
+-				if (point.inSubLevel()) {
+-					final SubLevel existing = Sable.HELPER.getContaining(serverLevel, point.point());
+-
+-					if (existing != null) {
+-						existing.logicalPose().transformPosition(point.point(), info.projectedPos());
+-					} else {
+-						//sublevel might be in holding
+-						if (point.subLevelID() != null) {
+-							final SubLevelHoldingChunkMap holdingMap = ServerSubLevelContainer
+-									.getContainer(serverLevel).getHoldingChunkMap();
+-
+-							final HoldingSubLevel holdingSubLevel = holdingMap
+-									.getHoldingSubLevel(point.subLevelID());
+-
+-							//sublevel is in holding
+-							if (holdingSubLevel != null) {
+-								holdingSubLevel.data().pose()
+-										.transformPosition(point.point(), info.projectedPos());
+-							} else {//sublevel is serialzied
+-
+-								//we're uncached / newly loaded
+-								if (info.projectedPos().equals(ZERO)) {
+-									final GlobalSavedSubLevelPointer lastPointer = point.lastSavedSubLevelPointer();
+-									if (lastPointer != null) {
+-										final SubLevelData subLevelData = holdingMap.getStorage().attemptLoadSubLevel(lastPointer.chunkPos(), lastPointer.local());
+-
+-										if (subLevelData != null) {
+-											subLevelData.pose().transformPosition(point.point(), info.projectedPos());
+-										}
+-									}
+-								}
+-							}
+-						}
+-					}
+-				} else {
+-					info.projectedPos().set(point.point());
+-				}
+-			}
+-		}
+-	}
+-
+-	public LodestoneInformation getInformation(final UUID id) {
+-		for (final LodestoneInformation info : this.lodestoneInformationSet) {
+-			if (info.id().equals(id)) {
+-				return info;
+-			}
+-		}
+-
+-		return null;
+-	}
+-
+-	/**
+-	 * Adds a tracking point for a lodestone based on the given position <p><b>
+-	 * Should ONLY be called when a position is known to be loaded <p/><b/>
+-	 *
+-	 * @param pos The position to gather tracking point information from
+-	 * @return The UUID of the generated tracking point
+-	 */
+-	@Nullable
+-	public UUID addOrGetLodestoneTrackingPoint(final BlockPos pos) {
+-		if (this.checkLevel()) {
+-			return null;
+-		}
+-
+-		final ServerLevel sl = this.associatedLevel.get();
+-		final SubLevelTrackingPointSavedData savedData = SubLevelTrackingPointSavedData.getOrLoad(sl);
+-
+-		UUID lodestoneID = null;
+-
+-		//check all lodestone tracking positions to see if any match the given blockPos
+-		for (final LodestoneInformation info : this.lodestoneInformationSet) {
+-			final TrackingPoint point = savedData.getTrackingPoint(info.id());
+-			if (point != null) {
+-				if (point.point().sub(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, DUMMY).length() <= 0.1) { //we're the same position
+-					lodestoneID = info.id();
+-					break;
+-				}
+-			}
+-		}
+-
+-		//there's already a lodestone in this position!
+-		if (lodestoneID != null) {
+-			return lodestoneID;
+-		}
+-
+-		//there is not a lodestone in this position, generate a new tracking point and UUID
+-		return this.generateTrackingPoint(pos, sl, savedData);
+-	}
+-
+-	/**
+-	 * Generates a new lodestone tracking point from the given position
+-	 *
+-	 * @param pos The position of the lodestone
+-	 * @param sl  The server level
+-	 * @return The new UUID of the lodestone tracking point.
+-	 */
+-	private @NotNull UUID generateTrackingPoint(final BlockPos pos, final ServerLevel sl, final SubLevelTrackingPointSavedData savedData) {
+-		final LodestoneInformation newInfo = new LodestoneInformation(UUID.randomUUID(), new Vector3d());
+-		final ServerSubLevel containing = (ServerSubLevel) Sable.HELPER.getContaining(sl, pos);
+-
+-		final boolean sublevelExists = containing != null;
+-		final TrackingPoint trackingPoint = new TrackingPoint(
+-				sublevelExists,
+-				sublevelExists ? containing.getUniqueId() : null,
+-				sublevelExists ? containing.getLastSerializationPointer() : null,
+-				new Vector3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5),
+-				null
+-		);
+-
+-		savedData.setTrackingPoint(newInfo.id(), trackingPoint);
+-		this.lodestoneInformationSet.add(newInfo);
+-		this.setDirty();
+-
+-		return newInfo.id();
+-	}
+-
+-	private boolean checkLevel() {
+-		return this.associatedLevel.get() == null;
+-	}
+-
+-	public void sendUpdateForPlayer(final UUID trackerID, final ServerPlayer sp) {
+-		for (final LodestoneInformation info : this.lodestoneInformationSet) {
+-			if (info.id().equals(trackerID)) {
+-				VeilPacketManager.player(sp).sendPacket(new UpdateClientLodestonePositionPacket(info.id(), info.projectedPos()));
+-				break;
+-			}
+-		}
+-	}
+-
++    //Static members begin//
++    public static final String FILE_ID = "simulated_lodestone_tracker";
++    private static final Codec<List<LodestoneInformation>> INFORMATION_CODEC = LodestoneInformation.CODEC.listOf();
++    private static SavedDataType<LodestoneTrackingMap> type(final ServerLevel level) {
++        return new SavedDataType<>(
++            Identifier.fromNamespaceAndPath("simulated", "lodestone_tracker"),
++            () -> new LodestoneTrackingMap(level),
++            INFORMATION_CODEC.fieldOf("TrackerInformation").codec().xmap(
++                    information -> load(level, information),
++                    map -> List.copyOf(map.lodestones.values())),
++            null);
++    }
++
++    private static final CommonLevelAttached<LodestoneTrackingMap> LODESTONE_MAP = new CommonLevelAttached<>(level -> {
++        if (level instanceof ServerLevel sl) {
++            return sl.getDataStorage().computeIfAbsent(type(sl));
++        }
++
++        return null;
++    });
++
++    private static final Vector3dc ZERO = new Vector3d();
++    private static final Vector3d DUMMY = new Vector3d();
++    private static final BlockPos.MutableBlockPos DUMMY_POS = new BlockPos.MutableBlockPos();
++
++    public static LodestoneTrackingMap getOrLoad(final Level level) {
++        if (level.isClientSide()) {
++            return null;
++        }
++
++        return LODESTONE_MAP.get(level);
++    }
++
++    private static LodestoneTrackingMap load(final ServerLevel level, final List<LodestoneInformation> information) {
++        final LodestoneTrackingMap lodestoneMap = new LodestoneTrackingMap(level);
++        information.forEach(info -> lodestoneMap.lodestones.put(info.id(), info));
++
++        return lodestoneMap;
++    }
++    //Static members end//
++
++    private final Object2ObjectOpenHashMap<UUID, LodestoneInformation> lodestones = new Object2ObjectOpenHashMap<>();
++    private final WeakReference<ServerLevel> associatedLevel;
++
++    public LodestoneTrackingMap(final ServerLevel level) {
++        this.associatedLevel = new WeakReference<>(level);
++    }
++
++    /**
++     * Ticks the lodestone maps, removing any invalid points
++     */
++    public void tick() {
++        if (this.checkLevel()) {
++            return;
++        }
++
++        final ServerLevel serverLevel = this.associatedLevel.get();
++        final SubLevelTrackingPointSavedData data = SubLevelTrackingPointSavedData.getOrLoad(serverLevel);
++
++        this.checkLoadedLodestonePositions(data, serverLevel);
++        this.updateProjectedPositions(data, serverLevel);
++    }
++
++    private void checkLoadedLodestonePositions(final SubLevelTrackingPointSavedData data, final ServerLevel serverLevel) {
++        final ObjectIterator<LodestoneInformation> lodestoneIter = this.lodestones.values().iterator();
++        while (lodestoneIter.hasNext()) {
++            final LodestoneInformation info = lodestoneIter.next();
++            final TrackingPoint point = data.getTrackingPoint(info.id());
++
++            if (point != null) {
++                final Vector3d pos = point.point();
++                // Holding or unloaded plots cannot be checked against the world yet.
++                if ((point.inSubLevel() && Sable.HELPER.getContaining(serverLevel, pos) == null)
++                        || !serverLevel.isLoaded(DUMMY_POS.set(pos.x, pos.y, pos.z))
++                        || serverLevel.getBlockState(DUMMY_POS).is(Blocks.LODESTONE)) {
++                    continue;
++                }
++                data.removeTrackingPoint(info.id());
++            }
++
++            lodestoneIter.remove();
++            this.setDirty();
++            // A former holder or frame observer may still have the last projection cached.
++            VeilPacketManager.level(serverLevel).sendPacket(new UpdateClientLodestonePositionPacket(
++                    serverLevel.dimension(), info.id(), Optional.empty()));
++        }
++    }
++
++    private void updateProjectedPositions(final SubLevelTrackingPointSavedData data, final ServerLevel serverLevel) {
++        for (final LodestoneInformation info : this.lodestones.values()) {
++            final TrackingPoint point = data.getTrackingPoint(info.id());
++
++            if (point != null) {
++                if (point.inSubLevel()) {
++                    final SubLevel existing = Sable.HELPER.getContaining(serverLevel, point.point());
++
++                    if (existing != null) {
++                        existing.logicalPose().transformPosition(point.point(), info.projectedPos());
++                    } else {
++                        //sublevel might be in holding
++                        if (point.subLevelID() != null) {
++                            final SubLevelHoldingChunkMap holdingMap = ServerSubLevelContainer
++                                    .getContainer(serverLevel).getHoldingChunkMap();
++
++                            final HoldingSubLevel holdingSubLevel = holdingMap
++                                    .getHoldingSubLevel(point.subLevelID());
++
++                            //sublevel is in holding
++                            if (holdingSubLevel != null) {
++                                holdingSubLevel.data().pose()
++                                        .transformPosition(point.point(), info.projectedPos());
++                            } else {//sublevel is serialzied
++
++                                //we're uncached / newly loaded
++                                if (info.projectedPos().equals(ZERO)) {
++                                    final GlobalSavedSubLevelPointer lastPointer = point.lastSavedSubLevelPointer();
++                                    if (lastPointer != null) {
++                                        final SubLevelData subLevelData = holdingMap.getStorage().attemptLoadSubLevel(lastPointer.chunkPos(), lastPointer.local());
++
++                                        if (subLevelData != null) {
++                                            subLevelData.pose().transformPosition(point.point(), info.projectedPos());
++                                        }
++                                    }
++                                }
++                            }
++                        }
++                    }
++                } else {
++                    info.projectedPos().set(point.point());
++                }
++            }
++        }
++    }
++
++    @Nullable
++    public LodestoneInformation getInformation(final UUID id) {
++        return this.lodestones.get(id);
++    }
++
++    /**
++     * Adds a tracking point for a lodestone based on the given position <p><b>
++     * Should ONLY be called when a position is known to be loaded <p/><b/>
++     *
++     * @param pos The position to gather tracking point information from
++     * @return The UUID of the generated tracking point
++     */
++    @Nullable
++    public UUID addOrGetLodestoneTrackingPoint(final BlockPos pos) {
++        if (this.checkLevel()) {
++            return null;
++        }
++
++        final ServerLevel sl = this.associatedLevel.get();
++        final SubLevelTrackingPointSavedData savedData = SubLevelTrackingPointSavedData.getOrLoad(sl);
++
++        UUID lodestoneID = null;
++
++        //check all lodestone tracking positions to see if any match the given blockPos
++        for (final LodestoneInformation info : this.lodestones.values()) {
++            final TrackingPoint point = savedData.getTrackingPoint(info.id());
++            if (point != null) {
++                if (point.point().sub(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, DUMMY).length() <= 0.1) { //we're the same position
++                    lodestoneID = info.id();
++                    break;
++                }
++            }
++        }
++
++        //there's already a lodestone in this position!
++        if (lodestoneID != null) {
++            return lodestoneID;
++        }
++
++        //there is not a lodestone in this position, generate a new tracking point and UUID
++        return this.generateTrackingPoint(pos, sl, savedData);
++    }
++
++    /**
++     * Generates a new lodestone tracking point from the given position
++     *
++     * @param pos The position of the lodestone
++     * @param sl  The server level
++     * @return The new UUID of the lodestone tracking point.
++     */
++    private @NotNull UUID generateTrackingPoint(final BlockPos pos, final ServerLevel sl, final SubLevelTrackingPointSavedData savedData) {
++        final LodestoneInformation newInfo = new LodestoneInformation(UUID.randomUUID(), new Vector3d());
++        final ServerSubLevel containing = (ServerSubLevel) Sable.HELPER.getContaining(sl, pos);
++
++        final boolean sublevelExists = containing != null;
++        final TrackingPoint trackingPoint = new TrackingPoint(
++                sublevelExists,
++                sublevelExists ? containing.getUniqueId() : null,
++                sublevelExists ? containing.getLastSerializationPointer() : null,
++                new Vector3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5),
++                null
++        );
++
++        savedData.setTrackingPoint(newInfo.id(), trackingPoint);
++        this.lodestones.put(newInfo.id(), newInfo);
++        this.setDirty();
++
++        return newInfo.id();
++    }
++
++    private boolean checkLevel() {
++        return this.associatedLevel.get() == null;
++    }
++
++    public void sendUpdate(final UUID trackerID, final VeilPacketManager.PacketSink recipients) {
++        final ServerLevel level = this.associatedLevel.get();
++        final LodestoneInformation info = this.getInformation(trackerID);
++        if (level != null && info != null) {
++            final Vector3d pos = info.projectedPos();
++            recipients.sendPacket(new UpdateClientLodestonePositionPacket(level.dimension(), trackerID,
++                    Optional.of(BlockPos.containing(pos.x, pos.y, pos.z))));
++        }
++    }
+ }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonClientEvents.java b/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonClientEvents.java
+index f2a2a63..28dbdb2 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonClientEvents.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonClientEvents.java
+@@ -1,6 +1,8 @@
+ package dev.simulated_team.simulated.events;
+
++import com.zurrtum.create.AllItems;
+ import dev.ryanhcode.sable.util.SableDistUtil;
++import dev.simulated_team.simulated.index.SimBlocks;
+ import dev.simulated_team.simulated.SimulatedClient;
+ import dev.simulated_team.simulated.client.BlockPropertiesTooltip;
+ import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterInteractionHandler;
+@@ -191,6 +193,13 @@ public class SimulatedCommonClientEvents {
+             return InteractionResult.FAIL;
+         }
+
++        // Create Fly consumes linked controllers before vanilla dispatches useItemOn to the block.
++        if (!player.isSpectator() && !player.isShiftKeyDown() && player.getItemInHand(hand).is(AllItems.LINKED_CONTROLLER)) {
++            final var state = player.level().getBlockState(pos);
++            if (state.is(SimBlocks.LINKED_TYPEWRITER.get())) {
++                return state.useItemOn(player.getItemInHand(hand), player.level(), player, hand, hitResult);
++            }
++        }
+         return null;
+     }
+
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java b/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java
 index ee9b0c8..6d760cf 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java
@@ -1688,6 +2903,34 @@ index 55fc058..50e6bbd 100644
 
          FabricSimParticleTypes.register();
          FabricSimRecipeTypes.register();
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/fabric/SimulatedFabricClient.java b/simulated/src/main/java/dev/simulated_team/simulated/fabric/SimulatedFabricClient.java
+index a8aacf5..b5e635e 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/fabric/SimulatedFabricClient.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/fabric/SimulatedFabricClient.java
+@@ -10,6 +10,7 @@ import dev.simulated_team.simulated.events.SimulatedCommonClientEvents;
+ import dev.simulated_team.simulated.fabric.service.FabricSimpleResourceManagerRegistryService;
+ import dev.simulated_team.simulated.index.SimKeys;
+ import dev.simulated_team.simulated.index.SimSpriteShifts;
++import dev.simulated_team.simulated.util.hold_interaction.HoldInteractionManager;
+ import foundry.veil.api.client.render.VeilRenderSystem;
+ import foundry.veil.api.client.render.post.PostPipelineSpec;
+ import foundry.veil.api.network.VeilPacketManager;
+@@ -19,6 +20,7 @@ import net.fabricmc.api.ClientModInitializer;
+ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+ import net.fabricmc.fabric.api.client.item.v1.ItemTooltipCallback;
+ import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
++import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+ import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+ import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+ import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
+@@ -65,6 +67,7 @@ public final class SimulatedFabricClient implements ClientModInitializer {
+         registerClientPostEffects();
+
+         ClientTickEvents.START_CLIENT_TICK.register(SimulatedCommonClientEvents::preClientTick);
++        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> HoldInteractionManager.reset());
+         ClientTickEvents.END_CLIENT_TICK.register(SimulatedCommonClientEvents::postClientTick);
+         // 心跳：渲染线程每 tick 推进一次。一旦停滞超过阈值，看门狗会把线程栈落盘 ——
+         // "卡死但日志里什么都没有"的情况就不再无从下手。
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java b/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java
 index fe3290b..67cc5d8 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java
@@ -1775,6 +3018,226 @@ index 0000000..be9237e
 +            kinetic.warnOfMovement();
 +        }
 +        load.call(target, input);
++    }
++}
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java
+index f3c5cac..3246a8d 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java
+@@ -1,33 +1,27 @@
+ package dev.simulated_team.simulated.mixin.hold_interaction;
+
+-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+-import com.mojang.authlib.GameProfile;
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+ import dev.simulated_team.simulated.util.hold_interaction.HoldInteractionManager;
+-import net.minecraft.client.multiplayer.ClientLevel;
+-import net.minecraft.client.player.AbstractClientPlayer;
+-import net.minecraft.world.entity.player.Input;
+ import net.minecraft.client.player.LocalPlayer;
++import net.minecraft.world.entity.player.Input;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.Inject;
+-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+ @Mixin(LocalPlayer.class)
+-public abstract class LocalPlayerMixin extends AbstractClientPlayer {
+-    public LocalPlayerMixin(final ClientLevel clientLevel, final GameProfile gameProfile) {
+-        super(clientLevel, gameProfile);
++public abstract class LocalPlayerMixin {
++    @ModifyExpressionValue(method = {"isShiftKeyDown", "aiStep", "shouldStopSwimSprinting"},
++            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/player/Input;shift()Z"))
++    private boolean simulated$allowShift(final boolean shift) {
++        return shift && HoldInteractionManager.canCrouch();
+     }
+
+-    @Inject(method = "isShiftKeyDown", at = @At("RETURN"), cancellable = true)
+-    private void simulated$handlerShiftBlock(final CallbackInfoReturnable<Boolean> cir) {
+-        if (cir.getReturnValue() && !HoldInteractionManager.canCrouch()) {
+-            cir.setReturnValue(false);
++    // Filter the comparison, packet and last-sent cache alike. Cockpit controls still need the raw key.
++    @ModifyExpressionValue(method = "sendChanges", at = @At(value = "FIELD",
++            target = "Lnet/minecraft/client/player/ClientInput;keyPresses:Lnet/minecraft/world/entity/player/Input;"))
++    private Input simulated$filterSentInput(final Input keys) {
++        if (!keys.shift() || HoldInteractionManager.canCrouch()) {
++            return keys;
+         }
+-    }
+-
+-    @WrapOperation(method = "tick", at = @At(value = "FIELD", target = "Lnet/minecraft/client/player/Input;shiftKeyDown:Z"))
+-    private boolean simulated$shhhhDontTellTheServer(final Input instance, final Operation<Boolean> original) {
+-        return original.call(instance) && HoldInteractionManager.canCrouch();
++        return new Input(keys.forward(), keys.backward(), keys.left(), keys.right(), keys.jump(), false, keys.sprint());
+     }
+ }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemMixin.java
+index 4dfde3d..c299e3f 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemMixin.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemMixin.java
+@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+ import com.llamalad7.mixinextras.sugar.Local;
+ import dev.simulated_team.simulated.content.navigation_targets.lodestone_compass_compatability.LodestoneTrackingMap;
+ import dev.simulated_team.simulated.index.SimDataComponents;
++import foundry.veil.api.network.VeilPacketManager;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.component.DataComponentType;
+ import net.minecraft.server.level.ServerLevel;
+@@ -24,32 +25,32 @@ import java.util.UUID;
+
+ @Mixin(CompassItem.class)
+ public abstract class CompassItemMixin extends Item {
+-	public CompassItemMixin(final Properties properties) {
+-		super(properties);
+-	}
++    public CompassItemMixin(final Properties properties) {
++        super(properties);
++    }
+
+-	@Inject(method = "inventoryTick", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/item/ItemStack;get(Lnet/minecraft/core/component/DataComponentType;)Ljava/lang/Object;"))
+-	private void simulated$checkID(final ItemStack stack, final ServerLevel level, final Entity entity, final EquipmentSlot slot, final CallbackInfo ci) {
+-		if (stack.has(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER)) {
+-			final UUID trackerID = stack.get(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER);
+-			final LodestoneTrackingMap map = LodestoneTrackingMap.getOrLoad(level);
+-			if (map != null && entity instanceof final ServerPlayer sp) {
+-				map.sendUpdateForPlayer(trackerID, sp);
+-			}
+-		}
+-	}
++    @Inject(method = "inventoryTick", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/item/ItemStack;get(Lnet/minecraft/core/component/DataComponentType;)Ljava/lang/Object;"))
++    private void simulated$checkID(final ItemStack stack, final ServerLevel level, final Entity entity, final EquipmentSlot slot, final CallbackInfo ci) {
++        if (stack.has(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER)) {
++            final UUID trackerID = stack.get(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER);
++            final LodestoneTrackingMap map = LodestoneTrackingMap.getOrLoad(level);
++            if (map != null && entity instanceof final ServerPlayer sp) {
++                map.sendUpdate(trackerID, VeilPacketManager.player(sp));
++            }
++        }
++    }
+
+-	@WrapOperation(method = "useOn", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/item/ItemStack;set(Lnet/minecraft/core/component/DataComponentType;Ljava/lang/Object;)Ljava/lang/Object;"))
+-	public <T> T simulated$setLodestoneData(final ItemStack instance, final DataComponentType<? super T> component, final T value, final Operation<T> original, @Local(argsOnly = true) final UseOnContext context) {
+-		final BlockPos pos = context.getClickedPos();
+-		final LodestoneTrackingMap map = LodestoneTrackingMap.getOrLoad(context.getLevel());
+-		if (map != null) {
+-			final UUID uuid = map.addOrGetLodestoneTrackingPoint(pos);
+-			if (uuid != null) {
+-				instance.set(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER, uuid);
+-			}
+-		}
++    @WrapOperation(method = "useOn", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/item/ItemStack;set(Lnet/minecraft/core/component/DataComponentType;Ljava/lang/Object;)Ljava/lang/Object;"))
++    public <T> T simulated$setLodestoneData(final ItemStack instance, final DataComponentType<? super T> component, final T value, final Operation<T> original, @Local(argsOnly = true) final UseOnContext context) {
++        final BlockPos pos = context.getClickedPos();
++        final LodestoneTrackingMap map = LodestoneTrackingMap.getOrLoad(context.getLevel());
++        if (map != null) {
++            final UUID uuid = map.addOrGetLodestoneTrackingPoint(pos);
++            if (uuid != null) {
++                instance.set(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER, uuid);
++            }
++        }
+
+-		return original.call(instance, component, value);
+-	}
++        return original.call(instance, component, value);
++    }
+ }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemPropertyFunctionMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemPropertyFunctionMixin.java
+index 14cadf5..5effe92 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemPropertyFunctionMixin.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/CompassItemPropertyFunctionMixin.java
+@@ -1,42 +1,30 @@
+ package dev.simulated_team.simulated.mixin.lodestone_compat;
+
+-import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+ import dev.simulated_team.simulated.content.navigation_targets.lodestone_compass_compatability.ClientLodestonePositions;
+ import dev.simulated_team.simulated.index.SimDataComponents;
+ import net.minecraft.client.multiplayer.ClientLevel;
+-import net.minecraft.client.renderer.item.CompassItemPropertyFunction;
+-import net.minecraft.core.BlockPos;
+-import net.minecraft.world.entity.Entity;
++import net.minecraft.client.renderer.item.properties.numeric.CompassAngleState;
++import net.minecraft.core.GlobalPos;
+ import net.minecraft.world.item.ItemStack;
+-import org.joml.Vector3d;
++import org.jetbrains.annotations.Nullable;
+ import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.injection.At;
+
+-import java.util.UUID;
+-
+-@Mixin(CompassItemPropertyFunction.class)
++@Mixin(CompassAngleState.class)
+ public abstract class CompassItemPropertyFunctionMixin {
+-
+-    @Shadow protected abstract float getRotationTowardsCompassTarget(Entity entity, long ticks, BlockPos pos);
+-
+-	@Shadow
+-	protected abstract float getRandomlySpinningRotation(int seed, long ticks);
+-
+-	@WrapMethod(method = "getCompassRotation")
+-    private float simulated$prioritizeID(final ItemStack stack, final ClientLevel level, final int seed, final Entity entity, final Operation<Float> original) {
+-        if (stack.has(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER)) {
+-	        final UUID trackerID = stack.get(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER);
+-	        final ClientLodestonePositions positions = ClientLodestonePositions.clientPositions.get(level);
+-
+-	        final Vector3d pos = positions.CLIENT_LODESTONE_MAP.get(trackerID);
+-			if (pos != null) {
+-				return this.getRotationTowardsCompassTarget(entity, level.getGameTime(), BlockPos.containing(pos.x, pos.y, pos.z));
+-			} else {
+-				return this.getRandomlySpinningRotation(seed, level.getGameTime());
+-			}
++    @ModifyExpressionValue(method = "calculate", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/client/renderer/item/properties/numeric/CompassAngleState$CompassTarget;get("
++                    + "Lnet/minecraft/client/multiplayer/ClientLevel;Lnet/minecraft/world/item/ItemStack;"
++                    + "Lnet/minecraft/world/entity/ItemOwner;)Lnet/minecraft/core/GlobalPos;"))
++    private @Nullable GlobalPos simulated$liveTarget(@Nullable final GlobalPos vanilla, final ItemStack stack,
++                                                   final ClientLevel level) {
++        final var id = stack.get(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER);
++        if (id == null) {
++            return vanilla;
+         }
+-
+-        return original.call(stack, level, seed, entity);
++        // A missing update must spin, not point to the plot's storage coordinates.
++        final var pos = ClientLodestonePositions.clientPositions.get(level).CLIENT_LODESTONE_MAP.get(id);
++        return pos == null ? null : GlobalPos.of(level.dimension(), pos);
+     }
+ }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/ServerEntityMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/ServerEntityMixin.java
+new file mode 100644
+index 0000000..0939c4f
+--- /dev/null
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/lodestone_compat/ServerEntityMixin.java
+@@ -0,0 +1,27 @@
++package dev.simulated_team.simulated.mixin.lodestone_compat;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import dev.simulated_team.simulated.content.navigation_targets.lodestone_compass_compatability.LodestoneTrackingMap;
++import dev.simulated_team.simulated.index.SimDataComponents;
++import foundry.veil.api.network.VeilPacketManager;
++import net.minecraft.server.level.ServerEntity;
++import net.minecraft.world.entity.decoration.ItemFrame;
++import net.minecraft.world.item.ItemStack;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(ServerEntity.class)
++public abstract class ServerEntityMixin {
++    // Reuse vanilla's ten-tick framed-map check, not a separate entity scan.
++    @WrapOperation(method = "sendChanges", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/entity/decoration/ItemFrame;getItem()Lnet/minecraft/world/item/ItemStack;"))
++    private ItemStack simulated$syncCompass(final ItemFrame frame, final Operation<ItemStack> original) {
++        final ItemStack stack = original.call(frame);
++        final var id = stack.get(SimDataComponents.LODESTONE_COMPASS_SUBLEVEL_TRACKER);
++        if (id != null) {
++            LodestoneTrackingMap.getOrLoad(frame.level()).sendUpdate(id, VeilPacketManager.tracking(frame));
++        }
++        return stack;
 +    }
 +}
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/ponder/PonderUIMixin.java
@@ -2076,6 +3539,198 @@ index 04d9f71..1137e44 100644
                  SimAdvancements.I_PAID_FOR_THE_WHOLE_TYPEWRITER.awardTo(context.player());
              }
 
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/linked_typewriter/TypewriterSaveKeyToItemPacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/linked_typewriter/TypewriterSaveKeyToItemPacket.java
+index cbbe3d4..a933af1 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/linked_typewriter/TypewriterSaveKeyToItemPacket.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/linked_typewriter/TypewriterSaveKeyToItemPacket.java
+@@ -1,81 +1,64 @@
+ package dev.simulated_team.simulated.network.packets.linked_typewriter;
+
+-import com.mojang.serialization.DataResult;
+ import dev.simulated_team.simulated.Simulated;
+ import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterEntries;
+-import dev.simulated_team.simulated.index.SimBlocks;
++import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterItem;
+ import dev.simulated_team.simulated.index.SimBlockEntityTypes;
+ import foundry.veil.api.network.handler.ServerPacketContext;
++import io.netty.handler.codec.DecoderException;
++import net.minecraft.core.BlockPos;
+ import net.minecraft.core.component.DataComponents;
+ import net.minecraft.nbt.CompoundTag;
+-import net.minecraft.nbt.ListTag;
+-import net.minecraft.nbt.NbtOps;
+-import net.minecraft.nbt.Tag;
+-import net.minecraft.network.FriendlyByteBuf;
+ import net.minecraft.network.RegistryFriendlyByteBuf;
+ import net.minecraft.network.codec.ByteBufCodecs;
+ import net.minecraft.network.codec.StreamCodec;
+ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+-import net.minecraft.resources.RegistryOps;
+-import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.world.InteractionHand;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraft.world.item.component.TypedEntityData;
+-import net.minecraft.world.level.block.entity.BlockEntityType;
+-import net.minecraft.world.level.Level;
+
+ public record TypewriterSaveKeyToItemPacket(InteractionHand hand, LinkedTypewriterEntries.KeyboardEntry entry) implements CustomPacketPayload {
+
+-    public static Type<TypewriterSaveKeyToItemPacket> TYPE = new Type<>(Simulated.path("linked_typewriter_bind_item"));
++    public static final Type<TypewriterSaveKeyToItemPacket> TYPE = new Type<>(Simulated.path("linked_typewriter_bind_item"));
+
+-    public static StreamCodec<RegistryFriendlyByteBuf, TypewriterSaveKeyToItemPacket> CODEC = StreamCodec.composite(
+-            ByteBufCodecs.INT, (packet) -> packet.hand.ordinal(),
++    public static final StreamCodec<RegistryFriendlyByteBuf, TypewriterSaveKeyToItemPacket> CODEC = StreamCodec.composite(
++            ByteBufCodecs.INT.map(id -> switch (id) {
++                case 0 -> InteractionHand.MAIN_HAND;
++                case 1 -> InteractionHand.OFF_HAND;
++                default -> throw new DecoderException("Invalid typewriter hand: " + id);
++            }, InteractionHand::ordinal), TypewriterSaveKeyToItemPacket::hand,
+             LinkedTypewriterEntries.KeyboardEntry.STREAM_CODEC, TypewriterSaveKeyToItemPacket::entry,
+-            (h, e) -> new TypewriterSaveKeyToItemPacket(InteractionHand.values()[h], e));
++            TypewriterSaveKeyToItemPacket::new);
+
+     public void handle(final ServerPacketContext context) {
+-        final ServerPlayer player = context.player();
+-        final ItemStack item = player.getItemInHand(this.hand);
+-
+-        CompoundTag currentTag = new CompoundTag();
+-        if (item.has(DataComponents.BLOCK_ENTITY_DATA)) {
+-            currentTag = item.get(DataComponents.BLOCK_ENTITY_DATA).copyTagWithoutId();
++        final ItemStack item = context.player().getItemInHand(this.hand);
++        if (!(item.getItem() instanceof LinkedTypewriterItem) || !LinkedTypewriterEntries.isBindableKey(this.entry.glfwKeyCode)) {
++            return;
+         }
+-
+-        final RegistryOps<Tag> ops = context.level().registryAccess().createSerializationContext(NbtOps.INSTANCE);
+-        final DataResult<Tag> result = LinkedTypewriterEntries.KeyboardEntry.CODEC.encodeStart(ops, this.entry);
+-        if (result.isError()) {
+-            Simulated.LOGGER.warn("Unable to process entry for item saving!: {}", result.error().get().message());
++        final var data = item.get(DataComponents.BLOCK_ENTITY_DATA);
++        if (data != null && data.type() != SimBlockEntityTypes.LINKED_TYPEWRITER.get()) {
+             return;
+         }
+-
+-        final CompoundTag entryTag = (CompoundTag) result.getOrThrow();
+-        if (!currentTag.contains("Keys")) {
+-            currentTag.put("Keys", new ListTag());
++        final CompoundTag tag = data == null ? new CompoundTag() : data.copyTagWithoutId();
++        if (tag.contains("Keys") && tag.getList("Keys").isEmpty()) {
++            return;
+         }
+-
+-        final ListTag keys = currentTag.getListOrEmpty("Keys");
+-        boolean alreadyPresent = false;
+-
+-        for (int i = 0; i < keys.size(); i++) {
+-            final Tag key = keys.get(i);
+-            final int glfwKey = ((CompoundTag) key).getIntOr("GLFWKey", 0);
+-
+-            if (glfwKey == this.entry.glfwKeyCode) {
+-                alreadyPresent = true;
+-                keys.set(i, entryTag);
+-                break;
+-            }
++        final var tags = tag.getListOrEmpty("Keys");
++        if (tags.size() > LinkedTypewriterEntries.MAX_BINDINGS) {
++            return;
+         }
+-
+-        if (!alreadyPresent) {
+-            keys.add(entryTag);
++        final var registries = context.level().registryAccess();
++        final var keys = LinkedTypewriterEntries.readKeys(registries, tags, BlockPos.ZERO);
++        // Never overwrite malformed or duplicate bindings with a partial decode.
++        if (keys.getSize() != tags.size() || keys.getSize() == LinkedTypewriterEntries.MAX_BINDINGS
++                && keys.getEntry(this.entry.glfwKeyCode) == null) {
++            return;
+         }
+-
+-        currentTag.put("Keys", keys);
+-        if (item.is(SimBlocks.LINKED_TYPEWRITER.asItem())) {
+-            item.set(DataComponents.BLOCK_ENTITY_DATA,
+-                    TypedEntityData.of(SimBlockEntityTypes.LINKED_TYPEWRITER.get(), currentTag));
++        keys.setKey(this.entry.glfwKeyCode, this.entry);
++        final var saved = keys.saveKeys(registries);
++        if (saved.size() == keys.getSize()) {
++            tag.put("Keys", saved);
++            item.set(DataComponents.BLOCK_ENTITY_DATA, TypedEntityData.of(SimBlockEntityTypes.LINKED_TYPEWRITER.get(), tag));
+         }
+     }
+
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/lodestone_compass/UpdateClientLodestonePositionPacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/lodestone_compass/UpdateClientLodestonePositionPacket.java
+index 039df08..b83ea89 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/lodestone_compass/UpdateClientLodestonePositionPacket.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/lodestone_compass/UpdateClientLodestonePositionPacket.java
+@@ -4,40 +4,42 @@ import dev.simulated_team.simulated.Simulated;
+ import dev.simulated_team.simulated.content.navigation_targets.lodestone_compass_compatability.ClientLodestonePositions;
+ import foundry.veil.api.network.handler.PacketContext;
+ import io.netty.buffer.ByteBuf;
+-import net.minecraft.client.multiplayer.ClientLevel;
++import net.minecraft.core.BlockPos;
+ import net.minecraft.core.UUIDUtil;
++import net.minecraft.core.registries.Registries;
++import net.minecraft.network.codec.ByteBufCodecs;
+ import net.minecraft.network.codec.StreamCodec;
+ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
++import net.minecraft.resources.ResourceKey;
+ import net.minecraft.world.level.Level;
+-import org.joml.Vector3d;
+
++import java.util.Optional;
+ import java.util.UUID;
+
+-public record UpdateClientLodestonePositionPacket(UUID id, Vector3d sentPosition) implements CustomPacketPayload {
++public record UpdateClientLodestonePositionPacket(ResourceKey<Level> dimension, UUID id, Optional<BlockPos> position) implements CustomPacketPayload {
++    public static final Type<UpdateClientLodestonePositionPacket> TYPE = new Type<>(Simulated.path("update_client_lodestone"));
++    public static final StreamCodec<ByteBuf, UpdateClientLodestonePositionPacket> STREAM_CODEC = StreamCodec.composite(
++            ResourceKey.streamCodec(Registries.DIMENSION), UpdateClientLodestonePositionPacket::dimension,
++            UUIDUtil.STREAM_CODEC, UpdateClientLodestonePositionPacket::id,
++            ByteBufCodecs.optional(BlockPos.STREAM_CODEC), UpdateClientLodestonePositionPacket::position,
++            UpdateClientLodestonePositionPacket::new
++    );
+
+-	public static final Type<UpdateClientLodestonePositionPacket> TYPE = new Type<>(Simulated.path("update_client_lodestone"));
++    @Override
++    public Type<? extends CustomPacketPayload> type() {
++        return TYPE;
++    }
+
+-	public static final StreamCodec<ByteBuf, UpdateClientLodestonePositionPacket> STREAM_CODEC = StreamCodec.composite(
+-			UUIDUtil.STREAM_CODEC, UpdateClientLodestonePositionPacket::id,
+-			StreamCodec.of((byteBuf, p) -> {
+-				byteBuf.writeDouble(p.x);
+-				byteBuf.writeDouble(p.y);
+-				byteBuf.writeDouble(p.z);
+-			}, (byteBuf) ->
+-					new Vector3d(byteBuf.readDouble(), byteBuf.readDouble(), byteBuf.readDouble())), UpdateClientLodestonePositionPacket::sentPosition,
+-			UpdateClientLodestonePositionPacket::new
+-	);
++    public void handle(final PacketContext context) {
++        final Level level = context.level();
++        if (level != null) {
++            this.applyTo(level);
++        }
++    }
+
+-	@Override
+-	public Type<? extends CustomPacketPayload> type() {
+-		return TYPE;
+-	}
+-
+-	public void handle(final PacketContext context) {
+-		final Level level = context.level();
+-		if (level instanceof final ClientLevel cl) {
+-			final ClientLodestonePositions positions = ClientLodestonePositions.clientPositions.get(cl);
+-			positions.CLIENT_LODESTONE_MAP.put(this.id, this.sentPosition);
+-		}
+-	}
++    public void applyTo(final Level level) {
++        if (this.dimension.equals(level.dimension())) {
++            ClientLodestonePositions.clientPositions.get(level).update(this.id, this.position);
++        }
++    }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/name_plate/NameplateChangeNamePacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/name_plate/NameplateChangeNamePacket.java
 index bfc548f..225684d 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/name_plate/NameplateChangeNamePacket.java
@@ -2090,11 +3745,73 @@ index bfc548f..225684d 100644
              final NameplateBlockEntity controller = nbe.findController();
              if (controller.allowsEditing() && NameplateBlockEntity.canPlayerReach(controller, context.player())) {
                  controller.setName(this.name, true, context.player());
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/BlockHoldInteraction.java b/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/BlockHoldInteraction.java
+index 8e1bdf2..1a0b588 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/BlockHoldInteraction.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/BlockHoldInteraction.java
+@@ -38,6 +38,11 @@ public abstract class BlockHoldInteraction implements InteractCallback {
+      */
+     @ApiStatus.OverrideOnly
+     public void stop() {
++        this.reset();
++    }
++
++    /** Local teardown only: the connection may already be closed. */
++    public void reset() {
+         this.interactionPos = null;
+     }
+
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/HoldInteractionManager.java b/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/HoldInteractionManager.java
+index 08aba62..4cf1c3a 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/HoldInteractionManager.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/HoldInteractionManager.java
+@@ -45,19 +45,23 @@ public class HoldInteractionManager {
+         }
+     }
+
++    public static void reset() {
++        if (active != null) active.reset();
++        active = null;
++        crouchBlockTicks = 0;
++    }
++
+     public static void tick(final Level level, final LocalPlayer player) {
+         if (crouchBlockTicks > 0) {
+-            if (!unblockedShift()) {
+-                crouchBlockTicks = 0;
+-            }
+-            crouchBlockTicks--;
++            crouchBlockTicks = unblockedShift() ? crouchBlockTicks - 1 : 0;
+         }
+
+         if (active != null && level != null) {
+-            crouchBlockTicks = active.getCrouchBlockingTicks();
+             if (active.activeTick(level, player)) {
+-                active.stop();
+-                active = null;
++                stop();
++                crouchBlockTicks = 0;
++            } else {
++                crouchBlockTicks = active.getCrouchBlockingTicks();
+             }
+         }
+     }
 diff --git a/simulated/src/main/resources/simulated.mixins.json b/simulated/src/main/resources/simulated.mixins.json
-index f39d27a..38ad9a8 100644
+index f39d27a..74d9f4a 100644
 --- a/simulated/src/main/resources/simulated.mixins.json
 +++ b/simulated/src/main/resources/simulated.mixins.json
-@@ -67,6 +67,7 @@
+@@ -24,8 +24,10 @@
+     "hold_interaction.GoggleOverlayRendererMixin",
+     "hold_interaction.KeyboardHandlerMixin",
+     "hold_interaction.KeyMappingInvoker",
++    "hold_interaction.LocalPlayerMixin",
+     "hold_interaction.MouseHandlerMixin",
+     "linked_typewriter.PonderTooltipHandlerMixin",
++    "lodestone_compat.CompassItemPropertyFunctionMixin",
+     "new_ponder.PonderSceneRegistryMixin",
+     "new_ponder.PonderTooltipHandlerAccessor",
+     "new_ponder.PonderTooltipHandlerMixin",
+@@ -67,6 +69,7 @@
      "create_assembly.ElevatorPulleyBlockEntityMixin",
      "create_assembly.LinearActuatorBlockEntityMixin",
      "create_assembly.MechanicalBearingBlockEntityMixin",
@@ -2102,3 +3819,11 @@ index f39d27a..38ad9a8 100644
      "creative_tab_sections.CreativeModeTabMixin",
      "diving_boots.AirCurrentMixin",
      "extendo_grip.ExtendoGripItemMixin",
+@@ -82,6 +85,7 @@
+     "honey_glue.ArmorStandItemMixin",
+     "linked_controller_binding.LinkedControllerItemMixin",
+     "lodestone_compat.CompassItemMixin",
++    "lodestone_compat.ServerEntityMixin",
+     "nav_table_compat.NixieTubeBlockMixin",
+     "nav_table_compat.RedstoneLinkBlockMixin",
+     "player.PlayerMixin",
