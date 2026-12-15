@@ -19,8 +19,10 @@ import dev.eriksonn.aeronautics.index.AeroBlocks;
 import dev.eriksonn.aeronautics.index.AeroTags;
 import dev.eriksonn.aeronautics.service.AeroLevititeService;
 import dev.ryanhcode.offroad.index.OffroadBlocks;
+import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.physics.mass.MassTracker;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.ryanhcode.sable.physics.config.block_properties.PhysicsBlockPropertyHelper;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
@@ -90,6 +92,13 @@ public final class TetoGameTests {
         }
         final var eyes = edge.getPos().getBlockAt(15, level.getMaxY() - 3, 8);
         final var zombie = new Zombie(level) {
+            boolean excluded;
+
+            @Override
+            public AABB getFluidInteractionBox() {
+                return excluded ? null : super.getFluidInteractionBox();
+            }
+
             void refreshFluids() {
                 updateFluidInteraction();
             }
@@ -106,9 +115,51 @@ public final class TetoGameTests {
                 throw helper.assertionException("Expected vanilla fluid tracking to skip the chunk edge");
             }
             if (!zombie.isEyeInFluid(FluidTags.WATER)) throw helper.assertionException("Missed Levitite at chunk edge");
+            zombie.excluded = true;
+            zombie.refreshFluids();
+            if (zombie.isEyeInFluid(FluidTags.WATER)) throw helper.assertionException("Ignored null passenger box");
             if (level.hasChunkAt(eyes.east())) throw helper.assertionException("Eye query loaded neighbor");
         } finally {
             section.setBlockState(15, eyes.getY() & 15, 8, previous);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void sealedCabinKeepsLevititeOut(final GameTestHelper helper) {
+        final var level = helper.getLevel();
+        final var floor = helper.absolutePos(new BlockPos(2, 1, 2));
+        final var min = floor.offset(-1, 0, -1);
+        final var max = floor.offset(1, 3, 1);
+        final var shell = new java.util.ArrayList<BlockPos>();
+        for (var pos : BlockPos.betweenClosed(min, max)) {
+            if (pos.equals(floor.above()) || pos.equals(floor.above(2))) continue;
+            shell.add(pos.immutable());
+            level.setBlockAndUpdate(pos.immutable(), Blocks.STONE.defaultBlockState());
+        }
+        final var body = SubLevelAssemblyHelper.assembleBlocks(level, floor, shell, new BoundingBox3i(min, max));
+        try {
+            body.updateBoundingBox();
+            final var source = AeroLevititeService.INSTANCE.getFluid().defaultFluidState().createLegacyBlock();
+            for (var pos : BlockPos.betweenClosed(min, max)) level.setBlock(pos.immutable(), source, 2);
+            final var zombie = new Zombie(level) {
+                void refreshFluids() {
+                    updateFluidInteraction();
+                }
+            };
+            final var plot = body.getPlot().getCenterBlock();
+            for (boolean open : new boolean[]{false, true, false}) {
+                level.setBlockAndUpdate(plot.above(3), Blocks.OAK_TRAPDOOR.defaultBlockState()
+                        .setValue(BlockStateProperties.OPEN, open));
+                zombie.setPos(body.logicalPose().transformPosition(Vec3.atBottomCenterOf(plot.above())));
+                zombie.refreshFluids();
+                if (zombie.isEyeInFluid(AeroTags.FluidTags.LEVITITE_BLEND) != open
+                        || zombie.isEyeInFluid(FluidTags.WATER) != open) {
+                    throw helper.assertionException("Wrong Levitite eye sample with cabin hatch open=" + open);
+                }
+            }
+        } finally {
+            body.markRemoved();
         }
         helper.succeed();
     }

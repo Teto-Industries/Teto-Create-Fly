@@ -1728,11 +1728,96 @@ index e9571b3..0225c62 100644
      public static RenderType levitite() {
          return RenderTypes.translucentMovingBlock();
      }
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/mixin/levitite/EntityFluidInteractionMixin.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/mixin/levitite/EntityFluidInteractionMixin.java
+new file mode 100644
+index 0000000..dbcbaff
+--- /dev/null
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/mixin/levitite/EntityFluidInteractionMixin.java
+@@ -0,0 +1,73 @@
++package dev.eriksonn.aeronautics.mixin.levitite;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.injector.ModifyReturnValue;
++import com.llamalad7.mixinextras.sugar.Local;
++import dev.eriksonn.aeronautics.index.AeroTags;
++import dev.ryanhcode.sable.sublevel.water_occlusion.WaterOcclusionContainer;
++import net.minecraft.core.BlockPos;
++import net.minecraft.tags.FluidTags;
++import net.minecraft.tags.TagKey;
++import net.minecraft.util.Mth;
++import net.minecraft.world.entity.Entity;
++import net.minecraft.world.entity.EntityFluidInteraction;
++import net.minecraft.world.level.material.Fluid;
++import net.minecraft.world.phys.AABB;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
++
++@Mixin(EntityFluidInteraction.class)
++public abstract class EntityFluidInteractionMixin {
++    @Unique
++    private boolean aeronautics$edgeLevitite;
++
++    @Inject(method = "update", at = @At("HEAD"))
++    private void aeronautics$resetEyeSample(Entity entity, boolean ignoreCurrent, CallbackInfoReturnable<Boolean> cir) {
++        // A vehicle can suppress this update entirely by returning a null interaction box.
++        aeronautics$edgeLevitite = false;
++    }
++
++    @ModifyExpressionValue(method = "update", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/entity/EntityFluidInteraction;hasFluidAndLoaded(Lnet/minecraft/world/level/Level;IIIIII)Z"))
++    private boolean aeronautics$checkSkippedScan(boolean scan, Entity entity, boolean ignoreCurrent, @Local AABB box) {
++        if (!scan) {
++            aeronautics$edgeLevitite = aeronautics$sampleEdge(entity, box);
++        }
++        return scan;
++    }
++
++    @Unique
++    private static boolean aeronautics$sampleEdge(Entity entity, AABB box) {
++        // Vanilla pads the scanned cells by one block horizontally. A false gate can
++        // also mean no fluid or Sable occlusion; only recover a missing neighbor.
++        int minX = Mth.floor(box.minX) - 1;
++        int minZ = Mth.floor(box.minZ) - 1;
++        int maxX = Mth.ceil(box.maxX);
++        int maxZ = Mth.ceil(box.maxZ);
++        if ((minX >> 4) == (maxX >> 4) && (minZ >> 4) == (maxZ >> 4)) return false;
++
++        double eyeY = entity.getEyeY();
++        if (!box.contains(entity.getX(), eyeY, entity.getZ())) return false;
++        var level = entity.level();
++        if (level.hasChunksAt(minX, minZ, maxX, maxZ)) return false;
++        var chunk = level.getChunkSource().getChunkNow(entity.getBlockX() >> 4, entity.getBlockZ() >> 4);
++        if (chunk == null) return false;
++        var eye = BlockPos.containing(entity.getX(), eyeY, entity.getZ());
++        var fluid = chunk.getFluidState(eye);
++        if (!fluid.is(AeroTags.FluidTags.LEVITITE_BLEND)) return false;
++
++        // Sable skips its occlusion check when vanilla already rejected a missing chunk.
++        var regions = WaterOcclusionContainer.getContainer(level);
++        if (regions != null && (regions.isOccluded(entity.getBoundingBox().getCenter())
++                || regions.isOccluded(entity.position()))) return false;
++        return eyeY <= eye.getY() + fluid.getHeightForCamera(chunk, eye);
++    }
++
++    @ModifyReturnValue(method = "isEyeInFluid", at = @At("RETURN"))
++    private boolean aeronautics$bridgeEdgeSample(boolean original, TagKey<Fluid> tag) {
++        return original || (aeronautics$edgeLevitite && FluidTags.WATER.equals(tag));
++    }
++}
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/mixin/levitite/EntityMixin.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/mixin/levitite/EntityMixin.java
-index ca06625..15845c5 100644
+index ca06625..36f6615 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/mixin/levitite/EntityMixin.java
 +++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/mixin/levitite/EntityMixin.java
-@@ -7,7 +7,6 @@ import net.minecraft.tags.TagKey;
+@@ -1,13 +1,11 @@
+ package dev.eriksonn.aeronautics.mixin.levitite;
+
+ import dev.eriksonn.aeronautics.index.AeroTags;
+-import net.minecraft.core.BlockPos;
+ import net.minecraft.tags.FluidTags;
+ import net.minecraft.tags.TagKey;
  import net.minecraft.world.entity.Entity;
  import net.minecraft.world.entity.EntityFluidInteraction;
  import net.minecraft.world.level.material.Fluid;
@@ -1740,31 +1825,19 @@ index ca06625..15845c5 100644
  import net.minecraft.world.phys.Vec3;
  import org.spongepowered.asm.mixin.Final;
  import org.spongepowered.asm.mixin.Mixin;
-@@ -54,14 +53,23 @@ public abstract class EntityMixin {
+@@ -54,14 +52,7 @@ public abstract class EntityMixin {
          if (cir.getReturnValue() || !FluidTags.WATER.equals(fluidTag)) {
              return;
          }
-+        if (fluidInteraction.isEyeInFluid(AeroTags.FluidTags.LEVITITE_BLEND)) {
-+            cir.setReturnValue(true);
-+            return;
-+        }
-
-+        // Vanilla skips tracking if a neighboring chunk is missing. Never wait for an
-+        // unfinished chunk here: structure generation also checks eyes while saving mobs.
-         final Entity entity = (Entity) (Object) this;
-+        final var chunk = entity.level().getChunkSource().getChunkNow(entity.getBlockX() >> 4, entity.getBlockZ() >> 4);
-+        if (chunk == null) {
-+            return;
-+        }
-         final double eyeY = entity.getEyeY();
-         final BlockPos eyePos = BlockPos.containing(entity.getX(), eyeY, entity.getZ());
+-
+-        final Entity entity = (Entity) (Object) this;
+-        final double eyeY = entity.getEyeY();
+-        final BlockPos eyePos = BlockPos.containing(entity.getX(), eyeY, entity.getZ());
 -        final FluidState fluidState = entity.level().getFluidState(eyePos);
 -        if (fluidState.is(AeroTags.FluidTags.LEVITITE_BLEND)
 -                && eyeY < eyePos.getY() + fluidState.getHeight(entity.level(), eyePos)) {
 -            // Vanilla uses this query both for drowning and for the HUD air meter.
-+        final var fluid = chunk.getFluidState(eyePos);
-+        if (fluid.is(AeroTags.FluidTags.LEVITITE_BLEND)
-+                && eyeY <= eyePos.getY() + fluid.getHeightForCamera(chunk, eyePos)) {
++        if (fluidInteraction.isEyeInFluid(AeroTags.FluidTags.LEVITITE_BLEND)) {
              cir.setReturnValue(true);
          }
      }
@@ -1862,7 +1935,7 @@ index 66d88c7..05841cd 100644
      "levitite.FogRendererMixin",
      "levitite.WaterFogEnvironmentMixin"
 diff --git a/aeronautics/src/main/resources/aeronautics.mixins.json b/aeronautics/src/main/resources/aeronautics.mixins.json
-index e2126cd..9e58754 100644
+index e2126cd..8da7bf6 100644
 --- a/aeronautics/src/main/resources/aeronautics.mixins.json
 +++ b/aeronautics/src/main/resources/aeronautics.mixins.json
 @@ -8,7 +8,6 @@
@@ -1873,6 +1946,14 @@ index e2126cd..9e58754 100644
      "create_sublevel.BeltBlockEntityMixin",
      "create_sublevel.BeltMovementHandlerMixin",
      "create_sublevel.ChuteBlockEntityMixin",
+@@ -25,6 +24,7 @@
+     "item_converter.ItemEntityMixin",
+     "levitite.BlockMixin",
+     "levitite.EntityMixin",
++    "levitite.EntityFluidInteractionMixin",
+     "levitite.ItemEntityMixin",
+     "levitite.LivingEntityMixin",
+     "levitite.WaterWheelBlockEntityMixin",
 diff --git a/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh b/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh
 index 2749ab4..736fece 100644
 --- a/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh
