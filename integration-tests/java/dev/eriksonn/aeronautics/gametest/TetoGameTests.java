@@ -128,7 +128,7 @@ public final class TetoGameTests {
     }
 
     @GameTest
-    public void pausedRemovalReleasesBuoyancyState(final GameTestHelper helper) throws Exception {
+    public void pausedRemovalReleasesPlot(final GameTestHelper helper) throws AssemblyException {
         final var level = helper.getLevel();
         final var physics = SubLevelPhysicsSystem.get(level);
         final var container = SubLevelContainer.getContainer(level);
@@ -138,18 +138,20 @@ public final class TetoGameTests {
         if (assembly == null || !(assembly.subLevel() instanceof ServerSubLevel body)) {
             throw helper.assertionException("Expected a moving shaft");
         }
-        // Observe retention without adding a test-only API to the shipping physics mod.
-        final var field = SubLevelPhysicsSystem.class.getDeclaredField("buoyancyGuards");
-        field.setAccessible(true);
-        final var guards = (java.util.Map<?, ?>) field.get(physics);
+        final var chunk = net.minecraft.world.level.ChunkPos.containing(source.offset(assembly.offset()));
         helper.runAfterDelay(5, () -> {
             final boolean paused = physics.getPaused();
             try {
-                if (!guards.containsKey(body)) throw helper.assertionException("Buoyancy guard never ran");
+                if (container.getSubLevel(body.getUniqueId()) != body || container.getChunkHolder(chunk) == null) {
+                    throw helper.assertionException("Shaft or plot disappeared before removal");
+                }
                 physics.setPaused(true);
                 body.markRemoved();
                 container.processSubLevelRemovals();
-                if (guards.containsKey(body)) throw helper.assertionException("Removed body retained by buoyancy guard");
+                if (container.getSubLevel(body.getUniqueId()) != null || container.getChunkHolder(chunk) != null
+                        || container.getAllSubLevels().contains(body)) {
+                    throw helper.assertionException("Paused physics retained the shaft or its plot");
+                }
             } finally {
                 physics.setPaused(paused);
                 body.markRemoved();
