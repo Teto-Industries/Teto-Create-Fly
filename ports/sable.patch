@@ -725,6 +725,70 @@ index 0d98116..eb9c8fc 100644
          this.sable$frozenToSubLevel = subLevelID;
          this.sable$frozenToSubLevelAnchor = localPosition;
 
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/plot/ChunkMapMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/plot/ChunkMapMixin.java
+index f3879e3..729f0ed 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/plot/ChunkMapMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/plot/ChunkMapMixin.java
+@@ -1,5 +1,7 @@
+ package dev.ryanhcode.sable.mixin.plot;
+
++import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+ import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
+@@ -10,6 +12,7 @@ import net.minecraft.server.level.ChunkMap;
+ import net.minecraft.server.level.ServerLevel;
+ import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.world.level.ChunkPos;
++import net.minecraft.world.level.chunk.LevelChunk;
+ import org.spongepowered.asm.mixin.Final;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.Shadow;
+@@ -18,7 +21,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
+ import org.spongepowered.asm.mixin.injection.Redirect;
+ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
++import java.util.ArrayList;
+ import java.util.List;
++import java.util.function.Consumer;
+
+ /**
+  * Hooks into getPlayers so that packets sent regarding plot chunks are also sent to players tracking the sub-level containing the plot.
+@@ -30,6 +35,33 @@ public class ChunkMapMixin {
+     @Final
+     private ServerLevel level;
+
++    // 26.3 enumerates terrain simulation tickets, not ENTITY_TICKING holders.
++    // Let plots own their whole address range even if a terrain ticket overlaps.
++    @WrapMethod(method = "forEachBlockTickingChunk")
++    private void sable$tickPlots(final Consumer<LevelChunk> tick, final Operation<Void> original) {
++        final var container = SubLevelContainer.getContainer(this.level);
++        if (container == null || container.getAllSubLevels().isEmpty()) {
++            original.call(tick);
++            return;
++        }
++        original.call((Consumer<LevelChunk>) chunk -> {
++            if (!container.inBounds(chunk.getPos())) tick.accept(chunk);
++        });
++
++        // Random ticks can grow a plot or remove it. Only visit the original
++        // holders, never a replacement that reused an address during this pass.
++        final var holders = new ArrayList<PlotChunkHolder>();
++        for (final var body : container.getAllSubLevels()) {
++            if (!body.isRemoved()) holders.addAll(body.getPlot().getLoadedChunks());
++        }
++        for (final var holder : holders) {
++            final var plot = container.getPlot(holder.getPos());
++            if (plot != null && !plot.getSubLevel().isRemoved() && plot.getChunkHolder(plot.toLocal(holder.getPos())) == holder) {
++                tick.accept(holder.getTickingChunk());
++            }
++        }
++    }
++
+     @Inject(method = "getPlayers", at = @At("HEAD"), cancellable = true)
+     private void sable$getPlayers(final ChunkPos chunkPos, final boolean bl, final CallbackInfoReturnable<List<ServerPlayer>> cir) {
+         final SubLevelContainer container = SubLevelContainer.getContainer(this.level);
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/plot/ClientChunkCacheMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/plot/ClientChunkCacheMixin.java
 index 4dcf923..b5da152 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/plot/ClientChunkCacheMixin.java

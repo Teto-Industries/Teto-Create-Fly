@@ -37,6 +37,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
@@ -100,6 +101,44 @@ public final class ServerScalingTests {
             container.removeSubLevel(replacement, SubLevelRemovalReason.REMOVED);
         }
         helper.succeed();
+    }
+
+    @GameTest
+    public void plotLeavesReceiveRandomTicks(GameTestHelper helper) throws AssemblyException {
+        var level = helper.getLevel();
+        var source = helper.absolutePos(new BlockPos(2, 2, 2));
+        level.setBlockAndUpdate(source, Blocks.STONE.defaultBlockState());
+        var assembly = SimAssemblyHelper.assembleFromSingleBlock(level, source, source, true, true);
+        if (assembly == null || !(assembly.subLevel() instanceof ServerSubLevel body)) {
+            throw helper.assertionException("Expected plot");
+        }
+        PhysicsStaffServerHandler.get(level).toggleLock(body.getUniqueId());
+        var first = source.offset(assembly.offset()).above().offset(-4, 0, -4);
+        var last = first.offset(7, 0, 7);
+        for (var pos : BlockPos.betweenClosed(first, last)) {
+            level.setBlockAndUpdate(pos, Blocks.OAK_LEAVES.defaultBlockState());
+        }
+        // Only a random tick decays unsupported leaves. Expect ~36 hits in 12 ticks.
+        var rules = level.getGameRules();
+        int speed = rules.get(GameRules.RANDOM_TICK_SPEED);
+        rules.set(GameRules.RANDOM_TICK_SPEED, 192, level.getServer());
+        helper.runAfterDelay(12, () -> {
+            rules.set(GameRules.RANDOM_TICK_SPEED, speed, level.getServer());
+            try {
+                if (body.isRemoved() || BlockPos.betweenClosedStream(first, last).noneMatch(level::isEmptyBlock)) {
+                    throw helper.assertionException("No random leaf decay on plot");
+                }
+                var chunk = level.getChunkAt(first);
+                int[] visits = {0};
+                level.getChunkSource().chunkMap.forEachBlockTickingChunk(candidate -> {
+                    if (candidate == chunk) visits[0]++;
+                });
+                if (visits[0] != 1) throw helper.assertionException("Plot chunk visits: " + visits[0]);
+                helper.succeed();
+            } finally {
+                body.markRemoved();
+            }
+        });
     }
 
     @GameTest(maxTicks = 280)
