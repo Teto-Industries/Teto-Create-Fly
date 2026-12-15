@@ -336,10 +336,10 @@ index 63f9019..be2ffab 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..5c8debb 100644
+index d94a701..04294a7 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,20 @@
+@@ -6,16 +6,21 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -358,6 +358,7 @@ index d94a701..5c8debb 100644
 -      "dev.eriksonn.aeronautics.gametest.Issue6ClientGameTest",
 +      "com.zurrtum.create.gametest.ModifierClientGameTest",
 +      "com.zurrtum.create.gametest.ClipboardClientGameTest",
++      "dev.eriksonn.aeronautics.gametest.PlungerClientGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientSkullRenderGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientPhysicsCollisionGameTest",
 +      "dev.eriksonn.aeronautics.gametest.LateJoinClientGameTest",
@@ -1210,6 +1211,217 @@ index 7b5b331..b2798be 100644
      @Override
      public ItemRequirement getRequiredItems() {
          return new ItemRequirement(ItemRequirement.ItemUseType.DAMAGE, SimItems.HONEY_GLUE.get());
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/entities/launched_plunger/LaunchedPlungerEntityRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/entities/launched_plunger/LaunchedPlungerEntityRenderer.java
+index c9c8477..b7e9ec8 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/entities/launched_plunger/LaunchedPlungerEntityRenderer.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/entities/launched_plunger/LaunchedPlungerEntityRenderer.java
+@@ -48,13 +48,9 @@ import java.util.List;
+
+ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlungerEntity> {
+
+-    private static final Quaternionf POSITIVE_Y = new Quaternionf().setAngleAxis(Math.PI / 2, 1, 0, 0);
+-    private static final Quaternionf NEGATIVE_Y = new Quaternionf().setAngleAxis(-Math.PI / 2, 1, 0, 0);
+     private static final Matrix4f FRUSTUM = new Matrix4f();
+     private static final Matrix4f PROJECTION = new Matrix4f();
+
+-    private static final Quaternionf ORIENTATION = new Quaternionf();
+-    private static final Quaternionf NEXT_ORIENTATION = new Quaternionf();
+     private static final Vector3f POS = new Vector3f();
+     private static final Vector3f NORMAL = new Vector3f();
+     private static final Vector3f NEXT_NORMAL = new Vector3f();
+@@ -78,8 +74,8 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+     }
+
+     @Override
+-    public void render(final LaunchedPlungerEntity entity, final float f, final float pt, final PoseStack poseStack, final SubmitNodeCollector multiBufferSource, final int light) {
+-        super.render(entity, f, pt, poseStack, multiBufferSource, light);
++    public void render(final LaunchedPlungerEntity entity, final float yaw, final float pt, final PoseStack poseStack, final SubmitNodeCollector multiBufferSource, final int light) {
++        super.render(entity, yaw, pt, poseStack, multiBufferSource, light);
+
+         // render to sublevel and invert rotate rope to be accurate
+         final LaunchedPlungerEntity other = entity.getOther();
+@@ -95,8 +91,9 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+                 perpendicularNormal = Vec3.atLowerCornerOf(Direction.NORTH.getUnitVec3i());
+             }
+         } else {
+-            selfNormal = entity.calculateViewVector(-Mth.lerp(pt, entity.xRotO, entity.getXRot()),-Mth.lerp(pt, entity.yRotO, entity.getYRot())).reverse();
+-            perpendicularNormal = entity.calculateViewVector(-Mth.lerp(pt, entity.xRotO, entity.getXRot()),-Mth.lerp(pt, entity.yRotO, entity.getYRot())-90).reverse();
++            final float pitch = Mth.lerp(pt, entity.xRotO, entity.getXRot());
++            selfNormal = entity.calculateViewVector(-pitch, -yaw).reverse();
++            perpendicularNormal = entity.calculateViewVector(-pitch, -yaw - 90).reverse();
+         }
+
+         poseStack.pushPose();
+@@ -133,7 +130,8 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+                 final Direction otherDir = other.getData(LaunchedPlungerEntity.PLUNGED_DIRECTION);
+                 otherNormal = Vec3.atLowerCornerOf(otherDir.getUnitVec3i());
+             } else {
+-                otherNormal = other.calculateViewVector(-Mth.lerp(pt, other.xRotO, other.getXRot()),-Mth.lerp(pt, other.yRotO, other.getYRot())).reverse();
++                otherNormal = other.calculateViewVector(-Mth.lerp(pt, other.xRotO, other.getXRot()),
++                        -Mth.rotLerp(pt, other.yRotO, other.getYRot())).reverse();
+             }
+
+             Vec3 targetOldPos = new Vec3(other.xo, other.yo, other.zo);
+@@ -147,7 +145,7 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+                 targetNewPos = ((ClientSubLevel) targetSublevel).renderPose(pt).transformPosition(targetNewPos);
+                 otherNormal = ((ClientSubLevel) targetSublevel).renderPose(pt).transformNormal(otherNormal);
+             }
+-            final SubLevel targetOldSublevel = Sable.HELPER.getContainingClient(other.getPosition(pt));
++            final SubLevel targetOldSublevel = Sable.HELPER.getContainingClient(targetOldPos);
+             if (targetOldSublevel != null) {
+                 targetOldPos = ((ClientSubLevel) targetOldSublevel).renderPose(pt).transformPosition(targetOldPos);
+             }
+@@ -210,7 +208,7 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+         if (entity.isPlunged()) {
+             stack.rotate(dir.getRotation());
+         } else {
+-            poseStack.rotateDegrees(Axis.YP, Mth.lerp(pt, entity.yRotO, entity.getYRot() - 90.0F));
++            poseStack.rotateDegrees(Axis.YP, yaw - 90.0F);
+             poseStack.rotateDegrees(Axis.ZP, Mth.lerp(pt, entity.xRotO, entity.getXRot()));
+             stack.rotateZDegrees(90f);
+         }
+@@ -275,7 +273,6 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+     }
+
+     public static void renderRope(final List<Vec3> positions, final SubmitNodeCollector multiBufferSource, final BlockAndTintGetter level, final PoseStack poseStack) {
+-        final Vec3 first = positions.getFirst();
+         final Vector3d origin = new Vector3d();
+         final Vec3 cameraPosition = Minecraft.getInstance().gameRenderer.mainCamera().position();
+
+@@ -289,6 +286,13 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+
+         final List<Vec3> splinePoints = CatmulRomSpline.generateSpline(CABLE_POINTS, 4);
+
++        if (splinePoints.size() < 2) return;
++
++        final Quaternionf orientation = new Quaternionf();
++        final Quaternionf nextOrientation = new Quaternionf();
++        final Vec3 start = splinePoints.getFirst();
++        calculateOrientation(orientation, start.x, start.y, start.z, splinePoints.get(1));
++
+         final int color = 0xFFFFFFFF;
+         final float constantRadius = (2f / 16.0f) / 2.0f;
+         final float u = 2f / 16F;
+@@ -311,9 +315,9 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+             final double nextZ = nextPoint.z;
+
+             if (i < splinePoints.size() - 2) {
+-                calculateOrientation(NEXT_ORIENTATION, nextX, nextY, nextZ, splinePoints.get(i + 2));
++                calculateOrientation(nextOrientation, nextX, nextY, nextZ, splinePoints.get(i + 2));
+             } else {
+-                NEXT_ORIENTATION.set(ORIENTATION);
++                nextOrientation.set(orientation);
+             }
+
+             final int lightStart = LightCoordsUtil.getLightCoords(level, LIGHT_POS.set(x + cameraPosition.x, y + cameraPosition.y, z + cameraPosition.z));
+@@ -323,70 +327,70 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+             nextV = v + (float) (length * (17 / 16f));
+
+             // Down
+-            ORIENTATION.transform(NORMAL.set(0, -1, 0));
+-            NEXT_ORIENTATION.transform(NEXT_NORMAL.set(0, -1, 0));
++            orientation.transform(NORMAL.set(0, -1, 0));
++            nextOrientation.transform(NEXT_NORMAL.set(0, -1, 0));
+
+-            NEXT_ORIENTATION.transform(POS.set(-nextCableRadius, -nextCableRadius, 0));
++            nextOrientation.transform(POS.set(-nextCableRadius, -nextCableRadius, 0));
+             builder.addVertex((float) (nextX - origin.x() + POS.x), (float) (nextY - origin.y() + POS.y), (float) (nextZ - origin.z() + POS.z)).setColor(color).setUv(0, nextV).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightEnd).setNormal(NEXT_NORMAL.x, NEXT_NORMAL.y, NEXT_NORMAL.z);
+
+-            ORIENTATION.transform(POS.set(-cableRadius, -cableRadius, 0));
++            orientation.transform(POS.set(-cableRadius, -cableRadius, 0));
+             builder.addVertex((float) (x - origin.x() + POS.x), (float) (y - origin.y() + POS.y), (float) (z - origin.z() + POS.z)).setColor(color).setUv(0, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightStart).setNormal(NORMAL.x, NORMAL.y, NORMAL.z);
+
+-            ORIENTATION.transform(POS.set(cableRadius, -cableRadius, 0));
++            orientation.transform(POS.set(cableRadius, -cableRadius, 0));
+             builder.addVertex((float) (x - origin.x() + POS.x), (float) (y - origin.y() + POS.y), (float) (z - origin.z() + POS.z)).setColor(color).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightStart).setNormal(NORMAL.x, NORMAL.y, NORMAL.z);
+
+-            NEXT_ORIENTATION.transform(POS.set(nextCableRadius, -nextCableRadius, 0));
++            nextOrientation.transform(POS.set(nextCableRadius, -nextCableRadius, 0));
+             builder.addVertex((float) (nextX - origin.x() + POS.x), (float) (nextY - origin.y() + POS.y), (float) (nextZ - origin.z() + POS.z)).setColor(color).setUv(u, nextV).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightEnd).setNormal(NEXT_NORMAL.x, NEXT_NORMAL.y, NEXT_NORMAL.z);
+
+             // Up
+-            ORIENTATION.transform(NORMAL.set(0, 1, 0));
+-            NEXT_ORIENTATION.transform(NEXT_NORMAL.set(0, 1, 0));
++            orientation.transform(NORMAL.set(0, 1, 0));
++            nextOrientation.transform(NEXT_NORMAL.set(0, 1, 0));
+
+-            ORIENTATION.transform(POS.set(-cableRadius, cableRadius, 0));
++            orientation.transform(POS.set(-cableRadius, cableRadius, 0));
+             builder.addVertex((float) (x - origin.x() + POS.x), (float) (y - origin.y() + POS.y), (float) (z - origin.z() + POS.z)).setColor(color).setUv(0, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightStart).setNormal(NORMAL.x, NORMAL.y, NORMAL.z);
+
+-            NEXT_ORIENTATION.transform(POS.set(-nextCableRadius, nextCableRadius, 0));
++            nextOrientation.transform(POS.set(-nextCableRadius, nextCableRadius, 0));
+             builder.addVertex((float) (nextX - origin.x() + POS.x), (float) (nextY - origin.y() + POS.y), (float) (nextZ - origin.z() + POS.z)).setColor(color).setUv(0, nextV).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightEnd).setNormal(NEXT_NORMAL.x, NEXT_NORMAL.y, NEXT_NORMAL.z);
+
+-            NEXT_ORIENTATION.transform(POS.set(nextCableRadius, nextCableRadius, 0));
++            nextOrientation.transform(POS.set(nextCableRadius, nextCableRadius, 0));
+             builder.addVertex((float) (nextX - origin.x() + POS.x), (float) (nextY - origin.y() + POS.y), (float) (nextZ - origin.z() + POS.z)).setColor(color).setUv(u, nextV).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightEnd).setNormal(NEXT_NORMAL.x, NEXT_NORMAL.y, NEXT_NORMAL.z);
+
+-            ORIENTATION.transform(POS.set(cableRadius, cableRadius, 0));
++            orientation.transform(POS.set(cableRadius, cableRadius, 0));
+             builder.addVertex((float) (x - origin.x() + POS.x), (float) (y - origin.y() + POS.y), (float) (z - origin.z() + POS.z)).setColor(color).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightStart).setNormal(NORMAL.x, NORMAL.y, NORMAL.z);
+
+             // West
+-            ORIENTATION.transform(NORMAL.set(-1, 0, 0));
+-            NEXT_ORIENTATION.transform(NEXT_NORMAL.set(-1, 0, 0));
++            orientation.transform(NORMAL.set(-1, 0, 0));
++            nextOrientation.transform(NEXT_NORMAL.set(-1, 0, 0));
+
+-            NEXT_ORIENTATION.transform(POS.set(-nextCableRadius, -nextCableRadius, 0));
++            nextOrientation.transform(POS.set(-nextCableRadius, -nextCableRadius, 0));
+             builder.addVertex((float) (nextX - origin.x() + POS.x), (float) (nextY - origin.y() + POS.y), (float) (nextZ - origin.z() + POS.z)).setColor(color).setUv(u, nextV).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightEnd).setNormal(NEXT_NORMAL.x, NEXT_NORMAL.y, NEXT_NORMAL.z);
+
+-            NEXT_ORIENTATION.transform(POS.set(-nextCableRadius, nextCableRadius, 0));
++            nextOrientation.transform(POS.set(-nextCableRadius, nextCableRadius, 0));
+             builder.addVertex((float) (nextX - origin.x() + POS.x), (float) (nextY - origin.y() + POS.y), (float) (nextZ - origin.z() + POS.z)).setColor(color).setUv(0, nextV).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightEnd).setNormal(NEXT_NORMAL.x, NEXT_NORMAL.y, NEXT_NORMAL.z);
+
+-            ORIENTATION.transform(POS.set(-cableRadius, cableRadius, 0));
++            orientation.transform(POS.set(-cableRadius, cableRadius, 0));
+             builder.addVertex((float) (x - origin.x() + POS.x), (float) (y - origin.y() + POS.y), (float) (z - origin.z() + POS.z)).setColor(color).setUv(0, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightStart).setNormal(NORMAL.x, NORMAL.y, NORMAL.z);
+
+-            ORIENTATION.transform(POS.set(-cableRadius, -cableRadius, 0));
++            orientation.transform(POS.set(-cableRadius, -cableRadius, 0));
+             builder.addVertex((float) (x - origin.x() + POS.x), (float) (y - origin.y() + POS.y), (float) (z - origin.z() + POS.z)).setColor(color).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightStart).setNormal(NORMAL.x, NORMAL.y, NORMAL.z);
+
+             // East
+-            ORIENTATION.transform(NORMAL.set(1, 0, 0));
+-            NEXT_ORIENTATION.transform(NEXT_NORMAL.set(1, 0, 0));
++            orientation.transform(NORMAL.set(1, 0, 0));
++            nextOrientation.transform(NEXT_NORMAL.set(1, 0, 0));
+
+-            ORIENTATION.transform(POS.set(cableRadius, -cableRadius, 0));
++            orientation.transform(POS.set(cableRadius, -cableRadius, 0));
+             builder.addVertex((float) (x - origin.x() + POS.x), (float) (y - origin.y() + POS.y), (float) (z - origin.z() + POS.z)).setColor(color).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightStart).setNormal(NORMAL.x, NORMAL.y, NORMAL.z);
+
+-            ORIENTATION.transform(POS.set(cableRadius, cableRadius, 0));
++            orientation.transform(POS.set(cableRadius, cableRadius, 0));
+             builder.addVertex((float) (x - origin.x() + POS.x), (float) (y - origin.y() + POS.y), (float) (z - origin.z() + POS.z)).setColor(color).setUv(0, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightStart).setNormal(NORMAL.x, NORMAL.y, NORMAL.z);
+
+-            NEXT_ORIENTATION.transform(POS.set(nextCableRadius, nextCableRadius, 0));
++            nextOrientation.transform(POS.set(nextCableRadius, nextCableRadius, 0));
+             builder.addVertex((float) (nextX - origin.x() + POS.x), (float) (nextY - origin.y() + POS.y), (float) (nextZ - origin.z() + POS.z)).setColor(color).setUv(0, nextV).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightEnd).setNormal(NEXT_NORMAL.x, NEXT_NORMAL.y, NEXT_NORMAL.z);
+
+-            NEXT_ORIENTATION.transform(POS.set(nextCableRadius, -nextCableRadius, 0));
++            nextOrientation.transform(POS.set(nextCableRadius, -nextCableRadius, 0));
+             builder.addVertex((float) (nextX - origin.x() + POS.x), (float) (nextY - origin.y() + POS.y), (float) (nextZ - origin.z() + POS.z)).setColor(color).setUv(u, nextV).setOverlay(OverlayTexture.NO_OVERLAY).setLight(lightEnd).setNormal(NEXT_NORMAL.x, NEXT_NORMAL.y, NEXT_NORMAL.z);
+
+-            ORIENTATION.set(NEXT_ORIENTATION);
++            orientation.set(nextOrientation);
+             v = nextV;
+         }
+         });
+@@ -396,8 +400,9 @@ public class LaunchedPlungerEntityRenderer extends EntityRenderer<LaunchedPlunge
+         final double dx = nextPoint.x - x;
+         final double dy = nextPoint.y - y;
+         final double dz = nextPoint.z - z;
+-        final float factor = 0;//(float) Mth.smoothstep(1.0-Mth.clamp(8*Math.sqrt(dx * dx + dz * dz), 0.0, 1.0));
+-        store.identity().rotateAxis((float) Math.atan2(dx, dz), 0, 1, 0).rotateAxis((float) (Math.acos(dy / Math.sqrt(dx * dx + dy * dy + dz * dz)) - Math.PI / 2.0), 1, 0, 0).slerp(dy < 0 ? POSITIVE_Y : NEGATIVE_Y, factor);
++        // A collapsed span has no direction. atan2 keeps its rotation finite even at (0, 0).
++        store.identity().rotateY((float) Math.atan2(dx, dz))
++                .rotateX((float) Math.atan2(-dy, Math.hypot(dx, dz)));
+     }
+
+     @Override
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java b/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java
 index ee9b0c8..6d760cf 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonEvents.java
