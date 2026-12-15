@@ -20,8 +20,11 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class PairSoak {
     private static ChunkPos firstChunk, secondChunk;
     private static int snapshots;
+    private static ChunkPos clockChunk;
+    private static int clockSnapshots;
 
     public static void onSnapshot(ChunkPos pos) {
+        if (pos.equals(clockChunk)) clockSnapshots++;
         if (pos.equals(firstChunk) || pos.equals(secondChunk)) snapshots++;
     }
 
@@ -29,6 +32,7 @@ public final class PairSoak {
     static final int SAMPLES = Pair.SOAK ? 6000 : 100;
     private final long[] work = new long[SAMPLES];
     private final PairFleet fleet = Pair.FLEET ? new PairFleet() : null;
+    private final PairAirship airship = Boolean.getBoolean("teto.airship") ? new PairAirship() : null;
     private final AtomicLong bytes = new AtomicLong();
     private long initialBytes;
     private int tick = -WARMUP;
@@ -36,7 +40,9 @@ public final class PairSoak {
 
     boolean finished(MinecraftServer server, Pair pair, long tickStart) throws Exception {
         var level = server.overworld();
+        if (tick == -WARMUP && airship != null && !airship.ready(level)) return false;
         if (tick == -WARMUP) {
+            if (airship != null) clockChunk = airship.clockChunk();
             for (Connection connection : server.getConnection().getConnections()) countBytes(connection);
             firstChunk = ChunkPos.containing(pair.plot().east());
             secondChunk = ChunkPos.containing(pair.plot().east(Pair.SPAN - 1));
@@ -47,6 +53,11 @@ public final class PairSoak {
             start = tickStart;
         }
         if (tick == work.length) {
+            if (airship != null) {
+                System.out.println("TETO_PAIR_CLOCK_SNAPSHOTS " + clockSnapshots);
+                if (clockSnapshots != 0) throw new AssertionError("Airship clock resent its chunk");
+                airship.remove(level);
+            }
             System.out.println("TETO_PAIR_SNAPSHOTS " + snapshots);
             if (snapshots != 0) throw new AssertionError("Expected no plot resends, got " + snapshots);
             if (fleet != null) {
@@ -64,6 +75,7 @@ public final class PairSoak {
             if (Pair.SOAK && ms(95) > 50) throw new AssertionError("p95 exceeded one tick");
             return true;
         }
+        if (airship != null) airship.fly(level);
         if (fleet != null) fleet.tick(level, tick + WARMUP);
         var body = (ServerSubLevel) Sable.HELPER.getContaining(level, pair.plot());
         if (body.getTrackingPlayers().size() != 2) throw new AssertionError("Lost observer at " + tick);

@@ -2,7 +2,9 @@ package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.content.contraptions.AssemblyException;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.render.SubLevelDynamicLights;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -12,6 +14,39 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 public final class ServerPerfSyncTests {
+    @GameTest
+    public void stationaryPlotLightFollowsEdits(final GameTestHelper helper) throws AssemblyException {
+        final var level = helper.getLevel();
+        final var source = helper.absolutePos(new BlockPos(2, 2, 2));
+        level.setBlockAndUpdate(source, Blocks.STONE.defaultBlockState());
+        final var assembly = SimAssemblyHelper.assembleFromSingleBlock(level, source, source, true, true);
+        if (assembly == null || !(assembly.subLevel() instanceof ServerSubLevel body)) {
+            throw helper.assertionException("Expected a moving block");
+        }
+        PhysicsStaffServerHandler.get(level).toggleLock(body.getUniqueId());
+        final var plot = source.offset(assembly.offset());
+        // Warm the empty cache first; neither edit needs to change the bounds.
+        helper.runAfterDelay(3, () -> level.setBlockAndUpdate(plot, Blocks.GLOWSTONE.defaultBlockState()));
+        helper.runAfterDelay(6, () -> {
+            final var world = BlockPos.containing(body.logicalPose().transformPosition(Vec3.atCenterOf(plot)));
+            if (SubLevelDynamicLights.getOwnLightMask(level.getLightEngine(), body).upperBound(world.asLong()) != 15) {
+                body.markRemoved();
+                throw helper.assertionException("Stationary plot missed the new light");
+            }
+            level.setBlockAndUpdate(plot, Blocks.STONE.defaultBlockState());
+            helper.runAfterDelay(3, () -> {
+                try {
+                    if (SubLevelDynamicLights.getOwnLightMask(level.getLightEngine(), body).upperBound(world.asLong()) != 0) {
+                        throw helper.assertionException("Stationary plot kept the old light");
+                    }
+                    helper.succeed();
+                } finally {
+                    body.markRemoved();
+                }
+            });
+        });
+    }
+
     @GameTest
     public void directPlotWriteQueuesVanillaBroadcast(final GameTestHelper helper) throws AssemblyException {
         final var level = helper.getLevel();
