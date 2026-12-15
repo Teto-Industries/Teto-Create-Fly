@@ -4167,10 +4167,10 @@ index 8aceee3..de8267a 100644
  }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/PlotKinetics.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/PlotKinetics.java
 new file mode 100644
-index 0000000..d039f29
+index 0000000..fab72fb
 --- /dev/null
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/PlotKinetics.java
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,265 @@
 +// Keep the runtime helper outside the reserved mixin package.
 +package dev.simulated_team.simulated.compat.create;
 +
@@ -4180,16 +4180,22 @@ index 0000000..d039f29
 +import com.zurrtum.create.client.flywheel.api.visual.BlockEntityVisual;
 +import com.zurrtum.create.client.flywheel.api.visual.Effect;
 +import com.zurrtum.create.client.flywheel.api.visual.EffectVisual;
++import com.zurrtum.create.client.flywheel.api.visual.ShaderLightVisual;
++import com.zurrtum.create.client.flywheel.api.visual.TickableVisual;
++import com.zurrtum.create.client.flywheel.api.visual.DynamicVisual;
 +import com.zurrtum.create.client.flywheel.api.visualization.VisualEmbedding;
 +import com.zurrtum.create.client.flywheel.api.visualization.VisualizationContext;
 +import com.zurrtum.create.client.flywheel.impl.visualization.VisualManagerImpl;
 +import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
 +import com.zurrtum.create.client.flywheel.lib.visual.SimpleDynamicVisual;
++import com.zurrtum.create.client.flywheel.lib.visual.SimpleTickableVisual;
 +import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
 +import com.zurrtum.create.content.kinetics.gearbox.GearboxBlockEntity;
 +import com.zurrtum.create.content.kinetics.simpleRelays.BracketedKineticBlockEntity;
 +import dev.ryanhcode.sable.sublevel.ClientSubLevel;
++import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 +import net.minecraft.core.BlockPos;
++import net.minecraft.core.SectionPos;
 +import net.minecraft.util.LightCoordsUtil;
 +import net.minecraft.world.level.Level;
 +import net.minecraft.world.level.block.state.BlockState;
@@ -4260,6 +4266,8 @@ index 0000000..d039f29
 +        final Map<KineticBlockEntity, Integer> lights = new IdentityHashMap<>();
 +        final Vector3d position = new Vector3d();
 +        final Matrix4f transform = new Matrix4f();
++        final BlockPos.MutableBlockPos min = new BlockPos.MutableBlockPos();
++        final BlockPos.MutableBlockPos max = new BlockPos.MutableBlockPos();
 +        boolean queued;
 +        volatile int instances;
 +
@@ -4284,11 +4292,19 @@ index 0000000..d039f29
 +                    .translate((float) (origin.getX() - pivot.x()), (float) (origin.getY() - pivot.y()),
 +                            (float) (origin.getZ() - pivot.z()));
 +            lights.clear();
++            min.set(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE);
++            max.set(Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE);
 +            var center = new Vector3d();
 +            for (var entity : visible.keySet()) {
 +                var pos = entity.getBlockPos();
 +                pose.transformPosition(center.set(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5));
-+                lights.put(entity, LightCoordsUtil.getLightCoords(level(), BlockPos.containing(center.x, center.y, center.z)));
++                var world = BlockPos.containing(center.x, center.y, center.z);
++                lights.put(entity, LightCoordsUtil.getLightCoords(level(), world));
++                // Include the rotating geometry and one block for smooth light sampling.
++                min.set(Math.min(min.getX(), (world.getX() - 2) >> 4), Math.min(min.getY(), (world.getY() - 2) >> 4),
++                        Math.min(min.getZ(), (world.getZ() - 2) >> 4));
++                max.set(Math.max(max.getX(), (world.getX() + 2) >> 4), Math.max(max.getY(), (world.getY() + 2) >> 4),
++                        Math.max(max.getZ(), (world.getZ() + 2) >> 4));
 +            }
 +            visible.clear();
 +        }
@@ -4299,7 +4315,10 @@ index 0000000..d039f29
 +        }
 +    }
 +
-+    private static final class Machinery implements EffectVisual<Plot>, SimpleDynamicVisual {
++    private static final class Machinery implements EffectVisual<Plot>, SimpleDynamicVisual,
++            SimpleTickableVisual, ShaderLightVisual {
++        SectionCollector collector;
++        long minSection, maxSection;
 +        final Plot plot;
 +        final VisualizationContext context;
 +        final VisualEmbedding embedding;
@@ -4320,7 +4339,37 @@ index 0000000..d039f29
 +        }
 +
 +        @Override
-+        public void beginFrame(Context ctx) {
++        public void tick(TickableVisual.Context context) {
++            for (Part part : parts.values()) {
++                if (part.visual instanceof SimpleTickableVisual child) child.tick(context);
++            }
++        }
++
++        @Override
++        public void setSectionCollector(SectionCollector collector) {
++            this.collector = collector;
++            trackSections();
++        }
++
++        private void trackSections() {
++            var min = plot.min;
++            var max = plot.max;
++            minSection = min.asLong();
++            maxSection = max.asLong();
++            var sections = new LongOpenHashSet();
++            for (int x = min.getX(); x <= max.getX(); x++) {
++                for (int y = min.getY(); y <= max.getY(); y++) {
++                    for (int z = min.getZ(); z <= max.getZ(); z++) {
++                        sections.add(SectionPos.asLong(x, y, z));
++                    }
++                }
++            }
++            collector.sections(sections);
++        }
++
++        @Override
++        public void beginFrame(DynamicVisual.Context ctx) {
++            if (minSection != plot.min.asLong() || maxSection != plot.max.asLong()) trackSections();
 +            update(ctx.partialTick());
 +        }
 +
