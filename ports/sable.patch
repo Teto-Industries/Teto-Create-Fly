@@ -372,19 +372,45 @@ index 71c284f..71b1a4c 100644
 
          poseStack.pushPose();
 
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/plot/ClientChunkCacheMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/plot/ClientChunkCacheMixin.java
+index 4dcf923..b5da152 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/plot/ClientChunkCacheMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/plot/ClientChunkCacheMixin.java
+@@ -3,6 +3,7 @@ package dev.ryanhcode.sable.mixin.plot;
+ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+ import dev.ryanhcode.sable.mixinterface.loaded_chunk_debug.DebugChunkProviderAttachments;
+ import dev.ryanhcode.sable.platform.SableChunkEventPlatform;
++import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+ import net.minecraft.client.multiplayer.ClientChunkCache;
+ import net.minecraft.client.multiplayer.ClientLevel;
+ import net.minecraft.network.FriendlyByteBuf;
+@@ -116,6 +117,10 @@ public abstract class ClientChunkCacheMixin implements DebugChunkProviderAttachm
+                 levelChunk.replaceWithPacketData(chunkX, chunkZ, chunkData);
+             }
+
++            final var plot = container.getPlot(chunkPos);
++            if (plot != null && plot.getSubLevel() instanceof final ClientSubLevel owner) {
++                owner.invalidateChunk(chunkX, chunkZ);
++            }
+             this.level.onChunkLoaded(chunkPos);
+             this.level.getLightEngine().setLightEnabled(chunkPos, true);
+
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
-index b42abe2..6d4f5a3 100644
+index b42abe2..9a20a01 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
-@@ -12,6 +12,7 @@ import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+@@ -10,8 +10,10 @@ import dev.ryanhcode.sable.mixinterface.sublevel_render.BlockEntityTransformsHol
+ import dev.ryanhcode.sable.mixinterface.sublevel_render.SubLevelBlockEntityRenderExtension;
+ import dev.ryanhcode.sable.sublevel.ClientSubLevel;
  import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
++import dev.ryanhcode.sable.sublevel.render.SubLevelBatchedTerrainRenderer;
  import dev.ryanhcode.sable.sublevel.render.SubLevelRenderData;
  import net.minecraft.client.Camera;
 +import net.minecraft.client.DeltaTracker;
  import net.minecraft.client.Minecraft;
  import net.minecraft.client.multiplayer.ClientLevel;
  import net.minecraft.client.renderer.LevelRenderer;
-@@ -50,11 +51,13 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+@@ -50,11 +52,13 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
      @Final
      private LevelRenderState levelRenderState;
 
@@ -400,6 +426,42 @@ index b42abe2..6d4f5a3 100644
              final CallbackInfo ci
      ) {
          this.sable$extractSubLevelBlockEntities(camera, partialTick, levelRenderState);
+@@ -83,12 +87,16 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+
+         try (final EntityCullingCompat.Scope ignored = EntityCullingCompat.suspendBlockEntityCulling()) {
+             for (final ClientSubLevel subLevel : container.getAllSubLevels()) {
++                final var pose = subLevel.renderPose(partialTick);
++                if (!SubLevelBatchedTerrainRenderer.visible(subLevel, pose, cameraPosition, camera.getCullFrustum())) {
++                    continue;
++                }
+                 final SubLevelRenderData renderData = subLevel.getRenderData();
+                 if (renderData == null) {
+                     continue;
+                 }
+
+-                final Vector3dc rotationPoint = subLevel.renderPose(partialTick).rotationPoint();
++                final Vector3dc rotationPoint = pose.rotationPoint();
+                 final Matrix4f transformation = renderData.getTransformation(cameraPosition.x, cameraPosition.y, cameraPosition.z);
+                 final Vector3f localCamera = transformation.invert(new Matrix4f()).transformPosition(new Vector3f());
+
+@@ -122,7 +130,7 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+                                 continue;
+                             }
+
+-                            final Vector3d physicalCenter = subLevel.renderPose(partialTick).transformPosition(
++                            final Vector3d physicalCenter = pose.transformPosition(
+                                     new Vector3d(blockPos.getX() + 0.5, blockPos.getY() + 0.5, blockPos.getZ() + 0.5)
+                             );
+                             renderState.lightCoords = LightCoordsUtil.getLightCoords(
+@@ -130,7 +138,7 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+                                     BlockPos.containing(physicalCenter.x, physicalCenter.y, physicalCenter.z)
+                             );
+                             levelRenderState.blockEntityRenderStates.add(renderState);
+-                            ((BlockEntityTransformsHolder) this.levelRenderer).sable$getBlockEntityTransforms().put(renderState, new BlockEntityTransformsHolder.SableBlockEntityTransform(transformation, (Vector3d) rotationPoint, new Quaternionf(subLevel.renderPose(partialTick).orientation())));
++                            ((BlockEntityTransformsHolder) this.levelRenderer).sable$getBlockEntityTransforms().put(renderState, new BlockEntityTransformsHolder.SableBlockEntityTransform(transformation, (Vector3d) rotationPoint, new Quaternionf(pose.orientation())));
+                         }
+                     }
+                 } finally {
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
 index 3143252..4b65f1b 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
@@ -418,8 +480,72 @@ index 3143252..4b65f1b 100644
      void sable$setSubLevelOrientation(Quaternionf orientation);
 
      void sable$setSubLevelScale(Vector3f scale);
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/ClientSubLevel.java b/src/main/java/dev/ryanhcode/sable/sublevel/ClientSubLevel.java
+index ed22a72..cbfde8a 100644
+--- a/src/main/java/dev/ryanhcode/sable/sublevel/ClientSubLevel.java
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/ClientSubLevel.java
+@@ -225,9 +225,20 @@ public class ClientSubLevel extends SubLevel implements ClientSubLevelAccess {
+         return this.sweptBounds;
+     }
+
+-    /**
+-     * Called when the bounds of the inner plot have changed.
+-     */
++    public void invalidateChunk(final int x, final int z) {
++        if (this.renderData == null) {
++            return;
++        }
++        // Face culling, AO and fluid heights also sample across chunk borders.
++        for (int dx = -1; dx <= 1; dx++) {
++            for (int dz = -1; dz <= 1; dz++) {
++                for (int y = this.getLevel().getMinSectionY(); y <= this.getLevel().getMaxSectionY(); y++) {
++                    this.renderData.setDirty(x + dx, y, z + dz, false);
++                }
++            }
++        }
++    }
++
+     @Override
+     public void onPlotBoundsChanged() {
+         this.renderData = SubLevelRenderDispatcher.get().resize(this, this.renderData);
+@@ -314,11 +325,6 @@ public class ClientSubLevel extends SubLevel implements ClientSubLevelAccess {
+     public Pose3dc renderPose() {
+         final float pt = Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(true);
+
+-        if (this.lastRenderPosePartialTick == pt) {
+-            this.lastRenderPosePartialTick = pt;
+-            return this.renderPose;
+-        }
+-
+         return this.renderPose(pt);
+     }
+
+@@ -328,7 +334,6 @@ public class ClientSubLevel extends SubLevel implements ClientSubLevelAccess {
+     @Override
+     public Pose3dc renderPose(final float pt) {
+         if (this.lastRenderPosePartialTick == pt) {
+-            this.lastRenderPosePartialTick = pt;
+             return this.renderPose;
+         }
+
+@@ -340,6 +345,7 @@ public class ClientSubLevel extends SubLevel implements ClientSubLevelAccess {
+         renderPose.rotationPoint().lerp(target.rotationPoint(), pt);
+         renderPose.scale().lerp(target.scale(), pt);
+
++        this.lastRenderPosePartialTick = pt;
+         return renderPose;
+     }
+
+@@ -361,6 +367,7 @@ public class ClientSubLevel extends SubLevel implements ClientSubLevelAccess {
+     @ApiStatus.Internal
+     public void setInitialPosesFrom(final ClientSableInterpolationState state) {
+         if (!state.isStopped()) {
++            this.lastRenderPosePartialTick = -1.0f;
+             this.interpolator.getSampleAt(state.mostRecentInterpolationTick, this.logicalPose());
+             this.interpolator.getSampleAt(state.lastInterpolationTick, this.lastPose);
+         }
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java b/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java
-index bbb0332..1047a61 100644
+index bbb0332..69207bf 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java
 @@ -387,8 +387,10 @@ public abstract class LevelPlot {
@@ -434,8 +560,27 @@ index bbb0332..1047a61 100644
 
              this.onRemoveChunkHolder(levelChunk);
          }
+@@ -479,8 +481,16 @@ public abstract class LevelPlot {
+                 serverSubLevel.getReactionWheelManager().wheelChanged(pos, reactionWheel, false);
+         }
+
+-        final long sectionNode = SectionPos.of(pos).asLong();
+-        this.sable$renderRevisions.put(sectionNode, this.sable$renderRevisions.getOrDefault(sectionNode, 0) + 1);
++        // Include diagonal neighbours: AO and fluid corners sample a one-block halo.
++        if (level.isClientSide()) {
++            for (int x = (pos.getX() - 1) >> 4; x <= (pos.getX() + 1) >> 4; x++) {
++                for (int y = (pos.getY() - 1) >> 4; y <= (pos.getY() + 1) >> 4; y++) {
++                    for (int z = (pos.getZ() - 1) >> 4; z <= (pos.getZ() + 1) >> 4; z++) {
++                        this.sable$renderRevisions.mergeInt(SectionPos.asLong(x, y, z), 1, Integer::sum);
++                    }
++                }
++            }
++        }
+     }
+
+     /**
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java
-index 8396bf6..1b0aea1 100644
+index 8396bf6..af2b1e8 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java
 @@ -155,7 +155,7 @@ public final class SubLevelBatchedTerrainRenderer {
@@ -447,8 +592,40 @@ index 8396bf6..1b0aea1 100644
      }
 
      /**
+@@ -478,10 +478,28 @@ public final class SubLevelBatchedTerrainRenderer {
+     /**
+      * @return section 中心到相机的距离平方，两个点都在 plot 坐标系里
+      */
++    public static boolean visible(final ClientSubLevel body, final Pose3dc pose, final Vec3 camera, final Frustum frustum) {
++        final BoundingBox3ic bounds = body.getPlot().getBoundingBox();
++        if (bounds == null || bounds.volume() <= 0) {
++            return false;
++        }
++        final double distance = SableClientConfig.SUB_LEVEL_RENDER_DISTANCE.get();
++        final Vec3 center = pose.transformPosition(new Vec3(
++                (bounds.minX() + bounds.maxX() + 1) * 0.5,
++                (bounds.minY() + bounds.maxY() + 1) * 0.5,
++                (bounds.minZ() + bounds.maxZ() + 1) * 0.5));
++        if (distance > 0 && center.distanceToSqr(camera) > distance * distance) {
++            return false;
++        }
++        final var box = body.boundingBox();
++        return frustum == null || frustum.isVisible(new AABB(box.minX(), box.minY(), box.minZ(),
++                box.maxX(), box.maxY(), box.maxZ()));
++    }
++
+     private static double sable$sectionDistanceSq(final long sectionNode, final Vec3 cameraPlot) {
+-        final double dx = (SectionPos.x(sectionNode) + 8.0) - cameraPlot.x;
+-        final double dy = (SectionPos.y(sectionNode) + 8.0) - cameraPlot.y;
+-        final double dz = (SectionPos.z(sectionNode) + 8.0) - cameraPlot.z;
++        final double dx = ((SectionPos.x(sectionNode) << 4) + 8.0) - cameraPlot.x;
++        final double dy = ((SectionPos.y(sectionNode) << 4) + 8.0) - cameraPlot.y;
++        final double dz = ((SectionPos.z(sectionNode) << 4) + 8.0) - cameraPlot.z;
+         return dx * dx + dy * dy + dz * dz;
+     }
+
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
-index e5fb954..2dfbc5d 100644
+index e5fb954..9bdc758 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
 @@ -4,6 +4,7 @@ import dev.ryanhcode.sable.companion.math.BoundingBox3i;
@@ -481,7 +658,15 @@ index e5fb954..2dfbc5d 100644
          final SectionRenderDispatcher.RenderSection[] oldRenderSections = this.renderSections;
          final Collection<SectionRenderDispatcher.RenderSection> oldRenderSectionsList = new ObjectArrayList<>(this.allRenderSections);
 
-@@ -304,6 +313,9 @@ public class VanillaChunkedSubLevelRenderData implements SubLevelRenderData {
+@@ -223,6 +232,7 @@ public class VanillaChunkedSubLevelRenderData implements SubLevelRenderData {
+
+     @Override
+     public void rebuild() {
++        this.sable$visibleBlocks.clear();
+         for (final SectionRenderDispatcher.RenderSection renderSection : this.allRenderSections) {
+             this.sable$markDirty(renderSection, true);
+         }
+@@ -304,6 +314,9 @@ public class VanillaChunkedSubLevelRenderData implements SubLevelRenderData {
 
      @Override
      public boolean isSectionCompiled(final int x, final int y, final int z) {
@@ -490,6 +675,14 @@ index e5fb954..2dfbc5d 100644
 +        }
          if (this.renderSections == null) {
              return false;
+         }
+@@ -318,6 +331,7 @@ public class VanillaChunkedSubLevelRenderData implements SubLevelRenderData {
+
+     @Override
+     public void setDirty(final int x, final int y, final int z, final boolean playerChanged) {
++        this.sable$visibleBlocks.remove(SectionPos.asLong(x, y, z));
+         if (this.renderSections == null) {
+             return;
          }
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/storage/holding/SubLevelHoldingChunkMap.java b/src/main/java/dev/ryanhcode/sable/sublevel/storage/holding/SubLevelHoldingChunkMap.java
 index ba81f64..8362900 100644
