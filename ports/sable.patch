@@ -1962,7 +1962,7 @@ index 0000000..b85b236
 +    void sable$cancelBroadcast(PlotChunkHolder holder);
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java b/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java
-index a13e2a3..e86a9a1 100644
+index a13e2a3..619e7de 100644
 --- a/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java
 +++ b/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java
 @@ -1,22 +1,29 @@
@@ -2009,9 +2009,12 @@ index a13e2a3..e86a9a1 100644
      private static final ThreadLocal<ArrayDeque<DynamicLightState>> ACTIVE_STATES =
              ThreadLocal.withInitial(ArrayDeque::new);
 
-@@ -43,7 +45,12 @@ public final class SubLevelDynamicLights {
+@@ -42,8 +44,15 @@ public final class SubLevelDynamicLights {
+     }
 
      public static void tick(final Level level) {
++        // A loopback client can unload the synced spec before the server stops ticking.
++        if (!SableConfig.SERVER_SPEC.isLoaded()) return;
          final LevelLightEngine lightEngine = level.getLightEngine();
 -        final DynamicLightState nextState = collectState(level);
 +        final EngineCache cache;
@@ -2023,7 +2026,7 @@ index a13e2a3..e86a9a1 100644
          final DynamicLightState previousState;
 
          synchronized (LIGHTS_BY_ENGINE) {
-@@ -53,7 +60,10 @@ public final class SubLevelDynamicLights {
+@@ -53,7 +62,10 @@ public final class SubLevelDynamicLights {
          // A source can occupy an otherwise empty parent-world section. Keep
          // those sections active so the vanilla light engine will process it.
          for (final long packedSection : nextState.sections) {
@@ -2035,7 +2038,7 @@ index a13e2a3..e86a9a1 100644
          }
 
          if (previousState != null) {
-@@ -64,13 +74,22 @@ public final class SubLevelDynamicLights {
+@@ -64,13 +76,22 @@ public final class SubLevelDynamicLights {
              }
          }
 
@@ -2061,7 +2064,7 @@ index a13e2a3..e86a9a1 100644
                  positionsToCheck.add(entry.getLongKey());
              }
          }
-@@ -82,6 +101,7 @@ public final class SubLevelDynamicLights {
+@@ -82,6 +103,7 @@ public final class SubLevelDynamicLights {
              }
          }
 
@@ -2069,7 +2072,7 @@ index a13e2a3..e86a9a1 100644
          if (positionsToCheck.isEmpty()) {
              return;
          }
-@@ -98,8 +118,47 @@ public final class SubLevelDynamicLights {
+@@ -98,8 +120,47 @@ public final class SubLevelDynamicLights {
          }
      }
 
@@ -2117,7 +2120,7 @@ index a13e2a3..e86a9a1 100644
              LIGHTS_BY_ENGINE.remove(level.getLightEngine());
          }
      }
-@@ -154,127 +213,242 @@ public final class SubLevelDynamicLights {
+@@ -154,127 +215,242 @@ public final class SubLevelDynamicLights {
          }
      }
 
@@ -2462,7 +2465,7 @@ index a13e2a3..e86a9a1 100644
      }
 
      private static void restoreSectionStatus(
-@@ -283,7 +457,7 @@ public final class SubLevelDynamicLights {
+@@ -283,7 +459,7 @@ public final class SubLevelDynamicLights {
              final long packedSection
      ) {
          final SectionPos sectionPos = SectionPos.of(packedSection);
@@ -2471,7 +2474,7 @@ index a13e2a3..e86a9a1 100644
              return;
          }
 
-@@ -297,12 +471,11 @@ public final class SubLevelDynamicLights {
+@@ -297,12 +473,11 @@ public final class SubLevelDynamicLights {
          lightEngine.updateSectionStatus(sectionPos, chunk.getSection(sectionIndex).hasOnlyAir());
      }
 

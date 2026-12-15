@@ -5,6 +5,7 @@ import com.zurrtum.create.content.contraptions.AssemblyException;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.render.SubLevelDynamicLights;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
 import dev.ryanhcode.sable.sublevel.system.SubLevelTrackingSystem;
@@ -79,6 +80,8 @@ public final class LateJoinClientGameTest implements FabricClientGameTest {
                 checkPreview(context, CARGO.above());
                 System.out.println("AERONAUTICS_LATE_JOIN client tracked disassembly: " + cargo);
             }
+            // Client disconnect unloads the synced server config in this shared JVM.
+            dedicated.runOnServer(server -> SubLevelDynamicLights.tick(server.overworld()));
         }
     }
 
