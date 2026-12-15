@@ -2862,24 +2862,30 @@ index 0000000..889d68e
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotPipeline.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotPipeline.java
 new file mode 100644
-index 0000000..ad91989
+index 0000000..f6d1281
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotPipeline.java
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,102 @@
 +package dev.ryanhcode.sable.sublevel.render;
 +
 +import com.mojang.blaze3d.systems.RenderSystem;
 +import com.mojang.blaze3d.vertex.DefaultVertexFormat;
++import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 +import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 +import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 +import com.mojang.renderpearl.api.pipeline.ShaderType;
 +import com.mojang.renderpearl.api.vertex.VertexFormat;
++import dev.ryanhcode.sable.SableClientConfig;
++import net.minecraft.client.Minecraft;
 +import net.minecraft.client.renderer.RenderPipelines;
 +import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 +import net.minecraft.client.renderer.oit.OitPipelineSet;
 +import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 +import net.minecraft.resources.Identifier;
++import net.minecraft.world.level.CardinalLighting;
 +import org.joml.Matrix4f;
++import org.joml.Vector3f;
++import org.joml.Vector4f;
 +
 +import java.util.EnumMap;
 +import java.util.Map;
@@ -2925,18 +2931,49 @@ index 0000000..ad91989
 +        // Iris pack shaders consume the combined model-view. Vanilla block UVs never
 +        // use TextureMat, so plot.vsh can use it for the camera-relative world pose.
 +        var view = RenderSystem.getModelViewMatrixCopy().mul(transform);
-+        var texture = PlotMaterials.generation() < 0 ? transform : new Matrix4f();
-+        var uniforms = RenderSystem.getDynamicUniforms().writeTransform(view, texture);
++        var uniforms = PlotMaterials.generation() < 0
++                ? plotTransform(view, transform)
++                : RenderSystem.getDynamicUniforms().writeTransform(view, new Matrix4f());
 +        return new PreparedRenderType(base.name(), pipeline, layer.translucent() ? OIT : null,
 +                uniforms, base.scissorState(), base.textures());
++    }
++
++    private static GpuBufferSlice plotTransform(Matrix4f view, Matrix4f transform) {
++        // Precompute six world/local brightness ratios per body/layer, not per
++        // vertex. ModelOffset and the unused w row of TextureMat hold +XYZ and
++        // -XYZ respectively. The xyz rows still produce the exact fog position.
++        var positive = new Vector3f(1);
++        var texture = new Matrix4f(transform).m03(1).m13(1).m23(1);
++        if (SableClientConfig.SUB_LEVEL_DYNAMIC_SHADING.get()) {
++            var light = Minecraft.getInstance().level.cardinalLighting();
++            positive.set(
++                    ratio(light, light.east(), transform.m00(), transform.m01(), transform.m02()),
++                    ratio(light, light.up(), transform.m10(), transform.m11(), transform.m12()),
++                    ratio(light, light.south(), transform.m20(), transform.m21(), transform.m22()));
++            texture.m03(ratio(light, light.west(), -transform.m00(), -transform.m01(), -transform.m02()))
++                    .m13(ratio(light, light.down(), -transform.m10(), -transform.m11(), -transform.m12()))
++                    .m23(ratio(light, light.north(), -transform.m20(), -transform.m21(), -transform.m22()));
++        }
++        return RenderSystem.getDynamicUniforms().writeTransform(view, new Vector4f(1), positive, texture);
++    }
++
++    private static float ratio(CardinalLighting light, float baked, float x, float y, float z) {
++        // Squared components of a rotated unit axis sum to one. Correct only
++        // the cardinal factor, leaving the renderer's tint and AO in the color.
++        float world = x * x * (x < 0 ? light.west() : light.east())
++                + y * y * (y < 0 ? light.down() : light.up())
++                + z * z * (z < 0 ? light.north() : light.south());
++        // The pose includes plot scale. Only orientation should affect shading.
++        float lengthSquared = x * x + y * y + z * z;
++        return baked == 0 || lengthSquared == 0 ? 1 : world / (lengthSquared * baked);
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java
 new file mode 100644
-index 0000000..322c5bc
+index 0000000..742eb43
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java
-@@ -0,0 +1,247 @@
+@@ -0,0 +1,268 @@
 +package dev.ryanhcode.sable.sublevel.render;
 +
 +import com.mojang.blaze3d.systems.RenderSystem;
@@ -2952,6 +2989,7 @@ index 0000000..322c5bc
 +import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 +import it.unimi.dsi.fastutil.objects.Object2IntMap;
 +import net.fabricmc.fabric.api.client.renderer.v1.Renderer;
++import net.fabricmc.fabric.api.client.renderer.v1.mesh.MutableQuadView;
 +import net.minecraft.client.Minecraft;
 +import net.minecraft.client.renderer.texture.OverlayTexture;
 +import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -3012,8 +3050,10 @@ index 0000000..322c5bc
 +        var blocks = renderer.altModelBlockRenderer(client.options.ambientOcclusion().get(), true, client.getBlockColors());
 +        var fluids = new FluidRenderer(client.getModelManager().getFluidStateModelSet());
 +        try (var output = new Builders(mesh.shaderGeneration >= 0 ? PlotMaterials.ids() : null)) {
-+            var emitter = renderer.quadEmitter(quad -> quad.buffer(OverlayTexture.NO_OVERLAY,
-+                    output.get(quad.chunkLayer())));
++            var emitter = renderer.quadEmitter(quad -> {
++                if (mesh.shaderGeneration < 0) tagShadeFace(quad);
++                quad.buffer(OverlayTexture.NO_OVERLAY, output.get(quad.chunkLayer()));
++            });
 +            var pos = new BlockPos.MutableBlockPos();
 +            for (int i = 0; i < 4096; i++) {
 +                int x = i & 15, z = (i >> 4) & 15, y = i >> 8;
@@ -3044,6 +3084,24 @@ index 0000000..322c5bc
 +        } catch (Throwable failure) {
 +            mesh.close();
 +            throw failure;
++        }
++    }
++
++    // BLOCK has no normals. Keep the low byte of each light coordinate intact and
++    // tag the unused high byte of block light only after Fabric has finished AO.
++    // Zero retains baked lighting (including fluids, emissive and shade:false).
++    private static void tagShadeFace(MutableQuadView quad) {
++        if (quad.emissive() || quad.shadeDirectionOverride() != null) return;
++        int face = switch (quad.lightFace()) {
++            case EAST -> 1;
++            case UP -> 2;
++            case SOUTH -> 3;
++            case WEST -> 4;
++            case DOWN -> 5;
++            case NORTH -> 6;
++        };
++        for (int i = 0; i < 4; i++) {
++            quad.lightmap(i, (quad.lightmap(i) & ~0xff00) | (face << 8));
 +        }
 +    }
 +
@@ -5221,10 +5279,10 @@ index 3112b8d..1fff43e 100644
 
 diff --git a/src/main/resources/assets/sable/shaders/core/plot.vsh b/src/main/resources/assets/sable/shaders/core/plot.vsh
 new file mode 100644
-index 0000000..68998ad
+index 0000000..64b8631
 --- /dev/null
 +++ b/src/main/resources/assets/sable/shaders/core/plot.vsh
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,40 @@
 +#version 330
 +#extension GL_ARB_separate_shader_objects : require
 +
@@ -5254,7 +5312,15 @@ index 0000000..68998ad
 +    texCoord0 = UV0;
 +    vertexColor = Color;
 +#ifndef OIT_ALPHA_ONLY
-+    vertexColor *= sample_lightmap(Sampler2, UV2);
++    // PlotSectionMesh tags +XYZ as 1..3 and -XYZ as 4..6. Untagged
++    // geometry keeps its baked color; the lightmap never sees the tag.
++    int face = UV2.x >> 8;
++    if (face >= 1 && face <= 3) {
++        vertexColor.rgb *= ModelOffset[face - 1];
++    } else if (face >= 4 && face <= 6) {
++        vertexColor.rgb *= TextureMat[face - 4].w;
++    }
++    vertexColor *= sample_lightmap(Sampler2, ivec2(UV2.x & 255, UV2.y));
 +#endif
 +}
 diff --git a/src/main/resources/data/sable/physics_block_properties/cardboard.json b/src/main/resources/data/sable/physics_block_properties/cardboard.json

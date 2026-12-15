@@ -4,6 +4,7 @@ import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import dev.ryanhcode.sable.SableClientConfig;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
@@ -83,6 +84,7 @@ public final class VisualParityClientTest implements FabricClientGameTest {
             checkInstances(context, 170);
             screenshot(context, "shafts");
             flight(context, server, ship);
+            tilt(context, server, ship);
             disassemble(context, server, ship);
             checkInstances(context, 0);
             for (int i = 0; i < Integer.getInteger("teto.visualCycles", 0); i++) {
@@ -128,6 +130,47 @@ public final class VisualParityClientTest implements FabricClientGameTest {
             }
             if (count != expected) throw new AssertionError("Expected " + expected + " embedded shafts, saw " + count);
         });
+    }
+
+    private static void tilt(ClientGameTestContext context, TestServerContext server, Ship ship) {
+        server.runOnServer(mc -> {
+            var level = mc.overworld();
+            var body = (ServerSubLevel) SubLevelContainer.getContainer(level).getSubLevel(ship.id);
+            var pipeline = SubLevelPhysicsSystem.get(level).getPipeline();
+            var pose = body.logicalPose();
+            PhysicsStaffServerHandler.get(level).toggleLock(ship.id);
+            pose.orientation().rotationZ(Math.PI);
+            pipeline.resetVelocity(body);
+            pipeline.teleport(body, pose.position(), pose.orientation());
+            body.updateBoundingBox();
+            PhysicsStaffServerHandler.get(level).toggleLock(ship.id);
+        });
+        context.waitFor(c -> Math.abs(SubLevelContainer.getContainer(c.level).getSubLevel(ship.id)
+                .logicalPose().orientation().z()) > 0.99);
+        context.waitTicks(15);
+        var rolled = screenshot(context, "rolled");
+        int center = rolled.getRGB(rolled.getWidth() / 2 - 40, rolled.getHeight() / 2);
+        System.out.printf("VISUAL rolled=%08x%n", center);
+        if ((center >> 16 & 255) <= (center & 255)) throw new AssertionError("Missing inverted spruce deck");
+        // Iris applies pack lighting instead of the vanilla plot shader.
+        if (context.computeOnClient(c -> VisualizationManagerImpl.get(c.level) == null)) return;
+        context.runOnClient(c -> SableClientConfig.SUB_LEVEL_DYNAMIC_SHADING.set(false));
+        try {
+            var baked = screenshot(context, "rolled-baked");
+            int brighter = 0;
+            int h = rolled.getHeight();
+            for (int x = rolled.getWidth() / 3; x < rolled.getWidth() * 2 / 3; x++) {
+                for (int y = h * 42 / 100; y < h * 52 / 100; y++) {
+                    int now = rolled.getRGB(x, y) >> 16 & 255;
+                    int old = baked.getRGB(x, y) >> 16 & 255;
+                    if (now > old + 15) brighter++;
+                }
+            }
+            System.out.println("VISUAL relit=" + brighter);
+            if (brighter < h * h / 100) throw new AssertionError("Bottom face stayed dark after roll");
+        } finally {
+            context.runOnClient(c -> SableClientConfig.SUB_LEVEL_DYNAMIC_SHADING.set(true));
+        }
     }
 
     private static int spinning(Level level, BlockPos center) {
