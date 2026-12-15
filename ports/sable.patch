@@ -621,6 +621,52 @@ index 1816c77..d75f0c5 100644
      @WrapOperation(method = "handleLevelChunkWithLight", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/multiplayer/ClientLevel;queueLightUpdate(Ljava/lang/Runnable;)V"))
      private void sable$queueLightData(final ClientLevel instance, final Runnable task, final Operation<Void> original, @Local(argsOnly = true) final ClientboundLevelChunkWithLightPacket packet) {
          final ClientSubLevelContainer container = SubLevelContainer.getContainer(instance);
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/plot/serialization/SerializableChunkDataMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/plot/serialization/SerializableChunkDataMixin.java
+new file mode 100644
+index 0000000..2ea1e54
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/plot/serialization/SerializableChunkDataMixin.java
+@@ -0,0 +1,40 @@
++package dev.ryanhcode.sable.mixin.plot.serialization;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.llamalad7.mixinextras.sugar.Share;
++import com.llamalad7.mixinextras.sugar.ref.LocalBooleanRef;
++import dev.ryanhcode.sable.render.SubLevelDynamicLights;
++import net.minecraft.core.SectionPos;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.level.chunk.ChunkAccess;
++import net.minecraft.world.level.chunk.DataLayer;
++import net.minecraft.world.level.chunk.storage.SerializableChunkData;
++import net.minecraft.world.level.lighting.LayerLightEventListener;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
++
++@Mixin(SerializableChunkData.class)
++abstract class SerializableChunkDataMixin {
++    @Inject(method = "copyOf", at = @At("HEAD"))
++    private static void sable$checkProjection(final ServerLevel level, final ChunkAccess chunk,
++            final CallbackInfoReturnable<SerializableChunkData> cir, @Share("relight") final LocalBooleanRef relight) {
++        relight.set(SubLevelDynamicLights.affectsChunk(level.getLightEngine(), chunk.getPos()));
++    }
++
++    // Vanilla queues stored layers on load even if isLightOn is false. Omit
++    // them from the snapshot without disturbing the live engine or packets.
++    @WrapOperation(method = "copyOf", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/lighting/LayerLightEventListener;getDataLayerData(Lnet/minecraft/core/SectionPos;)Lnet/minecraft/world/level/chunk/DataLayer;"))
++    private static DataLayer sable$skipTransientLight(final LayerLightEventListener layer, final SectionPos pos,
++            final Operation<DataLayer> original, @Share("relight") final LocalBooleanRef relight) {
++        return relight.get() ? null : original.call(layer, pos);
++    }
++
++    @ModifyExpressionValue(method = "copyOf", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/chunk/ChunkAccess;isLightCorrect()Z"))
++    private static boolean sable$relightOnLoad(final boolean correct, @Share("relight") final LocalBooleanRef relight) {
++        return correct && !relight.get();
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
 index b42abe2..6d4f5a3 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
@@ -681,7 +727,7 @@ index 0000000..b85b236
 +    void sable$cancelBroadcast(PlotChunkHolder holder);
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java b/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java
-index a13e2a3..12de6bf 100644
+index a13e2a3..e86a9a1 100644
 --- a/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java
 +++ b/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java
 @@ -1,22 +1,29 @@
@@ -788,7 +834,7 @@ index a13e2a3..12de6bf 100644
          if (positionsToCheck.isEmpty()) {
              return;
          }
-@@ -98,8 +118,32 @@ public final class SubLevelDynamicLights {
+@@ -98,8 +118,47 @@ public final class SubLevelDynamicLights {
          }
      }
 
@@ -808,6 +854,21 @@ index a13e2a3..12de6bf 100644
 +        }
 +    }
 +
++    // Save-time only. Block light travels at most 14 blocks, including across
++    // chunk borders. Never trust a saved light array within that footprint.
++    public static boolean affectsChunk(final LevelLightEngine engine, final ChunkPos chunk) {
++        final DynamicLightState state;
++        synchronized (LIGHTS_BY_ENGINE) {
++            state = LIGHTS_BY_ENGINE.get(engine);
++        }
++        if (state == null) return false;
++        for (final long section : state.sections) {
++            if (Math.abs(SectionPos.x(section) - chunk.x()) <= 1
++                    && Math.abs(SectionPos.z(section) - chunk.z()) <= 1) return true;
++        }
++        return false;
++    }
++
 +    public static boolean occupiesSection(final LevelLightEngine engine, final BlockPos pos) {
 +        synchronized (LIGHTS_BY_ENGINE) {
 +            final DynamicLightState state = LIGHTS_BY_ENGINE.get(engine);
@@ -821,7 +882,7 @@ index a13e2a3..12de6bf 100644
              LIGHTS_BY_ENGINE.remove(level.getLightEngine());
          }
      }
-@@ -154,127 +198,242 @@ public final class SubLevelDynamicLights {
+@@ -154,127 +213,242 @@ public final class SubLevelDynamicLights {
          }
      }
 
@@ -1166,7 +1227,7 @@ index a13e2a3..12de6bf 100644
      }
 
      private static void restoreSectionStatus(
-@@ -283,7 +442,7 @@ public final class SubLevelDynamicLights {
+@@ -283,7 +457,7 @@ public final class SubLevelDynamicLights {
              final long packedSection
      ) {
          final SectionPos sectionPos = SectionPos.of(packedSection);
@@ -1175,7 +1236,7 @@ index a13e2a3..12de6bf 100644
              return;
          }
 
-@@ -297,12 +456,11 @@ public final class SubLevelDynamicLights {
+@@ -297,12 +471,11 @@ public final class SubLevelDynamicLights {
          lightEngine.updateSectionStatus(sectionPos, chunk.getSection(sectionIndex).hasOnlyAir());
      }
 
@@ -1864,3 +1925,15 @@ index be4563d..c5533d5 100644
      "lithium:options": {
        "mixin.entity.collisions.unpushable_cramming": false,
        "mixin.world.chunk_access": false,
+diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
+index 039132e..07d72c8 100644
+--- a/src/main/resources/sable.mixins.json
++++ b/src/main/resources/sable.mixins.json
+@@ -189,6 +189,7 @@
+     "plot.lighting.LevelChunkMixin",
+     "plot.serialization.ChunkMapMixin",
+     "plot.serialization.LevelChunkTicksMixin",
++    "plot.serialization.SerializableChunkDataMixin",
+     "portal.EntityMixin",
+     "portal.NetherPortalBlockMixin",
+     "prevent_freezing.BiomeMixin",

@@ -4,6 +4,7 @@ import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.AllItems;
 import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
 import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.SableConfig;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlock;
@@ -18,6 +19,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
@@ -53,7 +55,10 @@ public final class RestartProbe implements ModInitializer {
         }
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             ServerLevel level = server.overworld();
-            if (++ticks == 1) level.setChunkForced(0, 0, true);
+            if (++ticks == 1) {
+                if (phase.equals("disassemble")) SableConfig.SUB_LEVEL_DYNAMIC_LIGHTS.set(false);
+                level.setChunkForced(0, 0, true);
+            }
             // A forced chunk can still lack a queryable entity section on the first launch.
             if (readyTicks == 0 && !level.areEntitiesActuallyLoadedAndTicking(ChunkPos.containing(SOURCE))) {
                 if (ticks >= 400) throw new AssertionError("Source chunk never started ticking entities");
@@ -62,13 +67,19 @@ public final class RestartProbe implements ModInitializer {
             try {
                 if (++readyTicks == 20 && phase.equals("assemble")) assemble(level);
                 if (readyTicks != 100) return;
+                // The lamp stays on the swivel across restart. Only its projection disappears.
+                int light = level.getBrightness(LightLayer.BLOCK, SWIVEL.above(2));
+                System.out.println("TETO_RESTART_LIGHT " + phase + " " + light);
+                if (light != (phase.equals("disassemble") ? 0 : 14)) {
+                    throw new AssertionError("Unexpected swivel light after " + phase + ": " + light);
+                }
                 switch (phase) {
                     case "assemble" -> saveIdentity(level);
                     case "disassemble" -> disassemble(level);
                     case "verify" -> {
                         checkCargo(level, GOAL);
                         for (var base : new BlockPos[]{SWIVEL, MOVING}) {
-                            if (bearing(level, base).isAssembled() || !level.getBlockState(base.above()).is(Blocks.OAK_PLANKS)) {
+                            if (bearing(level, base).isAssembled() || !level.getBlockState(base.above()).is(swivelBlock(base))) {
                                 throw new AssertionError("Swivel did not stay disassembled at " + base);
                             }
                         }
@@ -111,7 +122,7 @@ public final class RestartProbe implements ModInitializer {
 
         level.setBlockAndUpdate(SWIVEL, SimBlocks.SWIVEL_BEARING.getDefaultState()
                 .setValue(BlockStateProperties.FACING, Direction.UP));
-        level.setBlockAndUpdate(SWIVEL.above(), Blocks.OAK_PLANKS.defaultBlockState());
+        level.setBlockAndUpdate(SWIVEL.above(), swivelBlock(SWIVEL).defaultBlockState());
         bearing(level, SWIVEL).assembleNextTick = true;
 
         level.setBlockAndUpdate(MOVING.below(), Blocks.STONE.defaultBlockState());
@@ -120,7 +131,7 @@ public final class RestartProbe implements ModInitializer {
         var parent = SimAssemblyHelper.assembleFromSingleBlock(level, MOVING, MOVING, true, true);
         if (parent == null) throw new AssertionError("Moving parent assembly failed");
         movingBase = MOVING.offset(parent.offset());
-        level.setBlockAndUpdate(movingBase.above(), Blocks.OAK_PLANKS.defaultBlockState());
+        level.setBlockAndUpdate(movingBase.above(), swivelBlock(MOVING).defaultBlockState());
         bearing(level, movingBase).assembleNextTick = true;
 
         // The inverse of SWIVEL: only the base is a body. The stationary plate has no UUID.
@@ -199,13 +210,17 @@ public final class RestartProbe implements ModInitializer {
         return parent.getUniqueId().toString();
     }
 
+    private static net.minecraft.world.level.block.Block swivelBlock(BlockPos pivot) {
+        return pivot.equals(SWIVEL) ? Blocks.GLOWSTONE : Blocks.OAK_PLANKS;
+    }
+
     private static String checkSwivel(ServerLevel level, BlockPos base, BlockPos expected) {
         var bearing = bearing(level, base);
         var pos = bearing.getPlatePos();
         if (!bearing.isAssembled() || pos == null || bearing.getSubLevelID() == null
                 || !(level.getBlockEntity(pos) instanceof SwivelBearingPlateBlockEntity plate)
                 || !plate.isCustomConnection(bearing, plate.getBlockState(), bearing.getBlockState())
-                || !level.getBlockState(pos.above()).is(Blocks.OAK_PLANKS)) {
+                || !level.getBlockState(pos.above()).is(swivelBlock(expected))) {
             throw new AssertionError("Incomplete swivel assembly at " + pos);
         }
         var attached = SubLevelContainer.getContainer(level).getSubLevel(bearing.getSubLevelID());
