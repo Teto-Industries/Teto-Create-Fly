@@ -1711,6 +1711,48 @@ index 5f83112..9c68078 100644
          if (this.level.isClientSide()) {
              this.tickAudio();
              this.oldClientAngle = this.clientAngle;
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelHandler.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelHandler.java
+index 238facb..300f972 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelHandler.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelHandler.java
+@@ -139,13 +139,23 @@ public class SteeringWheelHandler extends BlockHoldInteraction {
+
+     @Override
+     public void stop() {
+-        if (blockEntity != null && !blockEntity.isRemoved()) {
+-            blockEntity.held = false;
+-            blockEntity = null;
+-        }
++        final BlockPos pos = this.getInteractionPos();
++        final boolean release = this.hasWheel(Minecraft.getInstance().level);
++        this.reset();
++        if (release) VeilPacketManager.server().sendPacket(new SteeringWheelPacket(true, effectiveAngle, pos));
++    }
+
+-        VeilPacketManager.server().sendPacket(new SteeringWheelPacket(true, effectiveAngle, this.getInteractionPos()));
+-        super.stop();
++    private boolean hasWheel(final Level level) {
++        return level != null && blockEntity != null && !blockEntity.isRemoved() && blockEntity.getLevel() == level
++                && level.hasChunkAt(this.getInteractionPos()) && level.getBlockEntity(this.getInteractionPos()) == blockEntity;
++    }
++
++    @Override
++    public void reset() {
++        if (blockEntity != null) blockEntity.held = false;
++        blockEntity = null;
++        wasShiftKeyDown = false;
++        super.reset();
+     }
+
+     @Override
+@@ -162,6 +172,7 @@ public class SteeringWheelHandler extends BlockHoldInteraction {
+
+     @Override
+     public boolean activeTick(final Level level, final LocalPlayer player) {
++        if (!this.hasWheel(level)) return true;
+         effectiveAngle = rawAngle;
+         if (HoldInteractionManager.unblockedShift()) {
+             effectiveAngle = Mth.clamp(Math.round(effectiveAngle / 45) * 45, -blockEntity.angleInput.getValue(), blockEntity.angleInput.getValue());
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java
 index d885651..870bcfc 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java
@@ -2099,6 +2141,34 @@ index 55fc058..50e6bbd 100644
 
          FabricSimParticleTypes.register();
          FabricSimRecipeTypes.register();
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/fabric/SimulatedFabricClient.java b/simulated/src/main/java/dev/simulated_team/simulated/fabric/SimulatedFabricClient.java
+index a8aacf5..b5e635e 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/fabric/SimulatedFabricClient.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/fabric/SimulatedFabricClient.java
+@@ -10,6 +10,7 @@ import dev.simulated_team.simulated.events.SimulatedCommonClientEvents;
+ import dev.simulated_team.simulated.fabric.service.FabricSimpleResourceManagerRegistryService;
+ import dev.simulated_team.simulated.index.SimKeys;
+ import dev.simulated_team.simulated.index.SimSpriteShifts;
++import dev.simulated_team.simulated.util.hold_interaction.HoldInteractionManager;
+ import foundry.veil.api.client.render.VeilRenderSystem;
+ import foundry.veil.api.client.render.post.PostPipelineSpec;
+ import foundry.veil.api.network.VeilPacketManager;
+@@ -19,6 +20,7 @@ import net.fabricmc.api.ClientModInitializer;
+ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+ import net.fabricmc.fabric.api.client.item.v1.ItemTooltipCallback;
+ import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
++import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+ import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+ import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+ import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
+@@ -65,6 +67,7 @@ public final class SimulatedFabricClient implements ClientModInitializer {
+         registerClientPostEffects();
+
+         ClientTickEvents.START_CLIENT_TICK.register(SimulatedCommonClientEvents::preClientTick);
++        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> HoldInteractionManager.reset());
+         ClientTickEvents.END_CLIENT_TICK.register(SimulatedCommonClientEvents::postClientTick);
+         // 心跳：渲染线程每 tick 推进一次。一旦停滞超过阈值，看门狗会把线程栈落盘 ——
+         // "卡死但日志里什么都没有"的情况就不再无从下手。
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java b/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java
 index fe3290b..67cc5d8 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java
@@ -2618,6 +2688,57 @@ index bfc548f..225684d 100644
              final NameplateBlockEntity controller = nbe.findController();
              if (controller.allowsEditing() && NameplateBlockEntity.canPlayerReach(controller, context.player())) {
                  controller.setName(this.name, true, context.player());
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/BlockHoldInteraction.java b/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/BlockHoldInteraction.java
+index 8e1bdf2..1a0b588 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/BlockHoldInteraction.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/BlockHoldInteraction.java
+@@ -38,6 +38,11 @@ public abstract class BlockHoldInteraction implements InteractCallback {
+      */
+     @ApiStatus.OverrideOnly
+     public void stop() {
++        this.reset();
++    }
++
++    /** Local teardown only: the connection may already be closed. */
++    public void reset() {
+         this.interactionPos = null;
+     }
+
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/HoldInteractionManager.java b/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/HoldInteractionManager.java
+index 08aba62..4cf1c3a 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/HoldInteractionManager.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/HoldInteractionManager.java
+@@ -45,19 +45,23 @@ public class HoldInteractionManager {
+         }
+     }
+
++    public static void reset() {
++        if (active != null) active.reset();
++        active = null;
++        crouchBlockTicks = 0;
++    }
++
+     public static void tick(final Level level, final LocalPlayer player) {
+         if (crouchBlockTicks > 0) {
+-            if (!unblockedShift()) {
+-                crouchBlockTicks = 0;
+-            }
+-            crouchBlockTicks--;
++            crouchBlockTicks = unblockedShift() ? crouchBlockTicks - 1 : 0;
+         }
+
+         if (active != null && level != null) {
+-            crouchBlockTicks = active.getCrouchBlockingTicks();
+             if (active.activeTick(level, player)) {
+-                active.stop();
+-                active = null;
++                stop();
++                crouchBlockTicks = 0;
++            } else {
++                crouchBlockTicks = active.getCrouchBlockingTicks();
+             }
+         }
+     }
 diff --git a/simulated/src/main/resources/simulated.mixins.json b/simulated/src/main/resources/simulated.mixins.json
 index f39d27a..8d2e75d 100644
 --- a/simulated/src/main/resources/simulated.mixins.json

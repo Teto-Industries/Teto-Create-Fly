@@ -184,8 +184,31 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
             if (!player.isShiftKeyDown() || !player.getLastSentInput().shift()) {
                 throw new AssertionError("Shift did not resume after release");
             }
+            var pos = player.blockPosition().east().above();
+            var before = mc.level.getBlockState(pos);
+            var wheel = dev.simulated_team.simulated.index.SimClickInteractions.STEERING_WHEEL_MANAGER;
+            try {
+                mc.level.setBlockAndUpdate(pos, SimBlocks.STEERING_WHEEL.getDefaultState());
+                wheel.startHold(mc.level, player, pos);
+                mc.level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+                HoldInteractionManager.tick(mc.level, player);
+                if (wheel.isActive() || wheel.getInteractionPos() != null || !player.isShiftKeyDown()) {
+                    throw new AssertionError("Broken steering wheel retained Shift");
+                }
+                HoldInteractionManager.start(new BlockHoldInteraction() {
+                    @Override public int getCrouchBlockingTicks() { return 6; }
+                    @Override public void stop() { throw new AssertionError("Disconnect sent release"); }
+                });
+                HoldInteractionManager.tick(mc.level, player);
+                HoldInteractionManager.reset();
+                if (HoldInteractionManager.isActive() || !player.isShiftKeyDown()) {
+                    throw new AssertionError("Disconnect retained cockpit input");
+                }
+            } finally {
+                mc.level.setBlockAndUpdate(pos, before);
+            }
         } finally {
-            HoldInteractionManager.stop();
+            HoldInteractionManager.reset();
             player.input.keyPresses = original;
             HoldInteractionManager.tick(mc.level, player);
             player.sendChanges();
