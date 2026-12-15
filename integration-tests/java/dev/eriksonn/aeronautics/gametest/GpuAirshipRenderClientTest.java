@@ -1,0 +1,470 @@
+package dev.eriksonn.aeronautics.gametest;
+
+import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.content.decoration.copycat.CopycatBlockEntity;
+import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
+import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import dev.eriksonn.aeronautics.index.AeroBlocks;
+import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
+import dev.simulated_team.simulated.util.SimAssemblyHelper;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Options;
+import net.minecraft.commands.arguments.EntityAnchorArgument;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3d;
+
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+
+/** JAVA_TOOL_OPTIONS='-Dteto.gpu=true -Dteto.gpuCycles=100' scripts/dev client */
+public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
+    private static final BlockPos SITE = new BlockPos(8, 96, 8);
+    private static final BlockPos VIEW = SITE.offset(5, 14, 19);
+    private static final BlockPos MIN = SITE.offset(-12, 0, -5);
+    private static final BlockPos MAX = SITE.offset(12, 6, 5);
+    private static volatile Frames recording;
+
+    @Override
+    public void runTest(ClientGameTestContext context) {
+        if (!Boolean.getBoolean("teto.gpu")) return;
+        context.runOnClient(client -> {
+            client.options.renderDistance().set(8);
+            client.options.enableVsync().set(false);
+            client.options.framerateLimit().set(Options.UNLIMITED_FRAMERATE_CUTOFF);
+            client.getWindow().setWindowed(1280, 720);
+            // Only time completed main passes, not extractions or Iris shadow passes.
+            LevelRenderEvents.END_MAIN.register(ignored -> {
+                Frames frames = recording;
+                if (frames != null) frames.sample();
+            });
+        });
+        try (var world = context.worldBuilder().create()) {
+            var server = world.getServer();
+            context.waitFor(client -> client.player != null && client.gui.screen() == null);
+            Vec3 eyeBase = Vec3.atBottomCenterOf(VIEW);
+            var blocks = server.computeOnServer(mc -> {
+                mc.overworld().setBlockAndUpdate(VIEW.below(), Blocks.STONE.defaultBlockState());
+                mc.getPlayerList().getPlayers().getFirst().teleportTo(eyeBase.x, eyeBase.y, eyeBase.z);
+                return build(mc.overworld());
+            });
+            context.waitFor(client -> client.player.position().distanceToSqr(eyeBase) < 0.01);
+            context.waitTicks(40);
+            context.runOnClient(client -> {
+                client.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(SITE.above(3)));
+                System.out.println("TETO_GPU blocks=" + blocks.size() + " framebuffer=" + client.getWindow().getWidth()
+                        + "x" + client.getWindow().getHeight() + " distance=" + client.options.getEffectiveRenderDistance()
+                        + " limit=" + client.options.framerateLimit().get() + " vsync=" + client.options.enableVsync().get());
+            });
+            var ship = assemble(context, server, blocks);
+            context.waitTicks(120);
+            screenshot(context, "deck");
+            flight(context, server, ship);
+            edit(context, server, ship);
+            if (context.computeOnClient(client -> liveBuffers()) != -1) {
+                redraw(context, server, ship);
+                reload(context);
+                fog(context, server);
+            }
+            disassemble(context, server, ship);
+            int cycles = Integer.getInteger("teto.gpuCycles", 0);
+            for (int i = 1; i <= cycles; i++) {
+                disassemble(context, server, assemble(context, server, blocks));
+                if (i % 20 == 0 || i == cycles) {
+                    context.waitTicks(10);
+                    System.gc();
+                    var runtime = Runtime.getRuntime();
+                    System.out.println("TETO_GPU cycles=" + i + " usedBytes=" + (runtime.totalMemory() - runtime.freeMemory()));
+                }
+            }
+            System.out.println("TETO_GPU_OK");
+        } finally {
+            context.restoreDefaultGameOptions();
+        }
+    }
+
+    private static List<BlockPos> build(ServerLevel level) {
+        for (int x = -12; x <= 12; x++) {
+            int width = Math.min(5, 15 - Math.abs(x));
+            for (int z = -width; z <= width; z++) {
+                for (int y = 0; y < 3; y++) {
+                    var material = y == 2 ? Blocks.OAK_PLANKS : y == 1 && x % 4 == 0 ? Blocks.GLOWSTONE : Blocks.SPRUCE_PLANKS;
+                    level.setBlockAndUpdate(SITE.offset(x, y, z), material.defaultBlockState());
+                }
+            }
+        }
+        for (int x = -10; x <= -1; x++) {
+            for (int z = -4; z <= 0; z++) {
+                level.setBlockAndUpdate(SITE.offset(x, 6, z), Blocks.SPRUCE_PLANKS.defaultBlockState());
+                if (x != -10 && x != -1 && z != -4 && z != 0) continue;
+                for (int y = 3; y <= 5; y++) {
+                    var wall = y == 3 || x % 3 == 0 ? Blocks.OAK_LOG : Blocks.STAINED_GLASS.cyan();
+                    level.setBlockAndUpdate(SITE.offset(x, y, z), wall.defaultBlockState());
+                }
+            }
+        }
+        for (int x = 1; x <= 9; x++) {
+            for (int z = -4; z <= 2; z++) {
+                var pool = x == 1 || x == 9 || z == -4 || z == 2 ? Blocks.GLASS : Blocks.WATER;
+                level.setBlockAndUpdate(SITE.offset(x, 3, z), pool.defaultBlockState());
+            }
+        }
+        for (int x = -7; x <= 7; x++) {
+            var cargo = x % 2 == 0 ? Blocks.CHEST : Blocks.BARREL;
+            level.setBlockAndUpdate(SITE.offset(x, 3, 4), cargo.defaultBlockState());
+        }
+        for (int x : new int[]{-10, 10}) {
+            var motor = SITE.offset(x, 3, 3);
+            level.setBlockAndUpdate(motor, AllBlocks.CREATIVE_MOTOR.defaultBlockState()
+                    .setValue(BlockStateProperties.FACING, Direction.UP));
+            ((CreativeMotorBlockEntity) level.getBlockEntity(motor)).generatedSpeed.setValue(128);
+            level.setBlockAndUpdate(motor.above(), AllBlocks.SHAFT.defaultBlockState()
+                    .setValue(BlockStateProperties.AXIS, Direction.Axis.Y));
+            level.setBlockAndUpdate(motor.above(2), AeroBlocks.ANDESITE_PROPELLER.getDefaultState()
+                    .setValue(BlockStateProperties.FACING, Direction.UP));
+        }
+        List<BlockPos> blocks = new ArrayList<>();
+        for (BlockPos pos : BlockPos.betweenClosed(MIN, MAX)) {
+            if (!level.isEmptyBlock(pos)) blocks.add(pos.immutable());
+        }
+        if (blocks.size() < 1000) throw new AssertionError("Undersized airship: " + blocks.size());
+        return blocks;
+    }
+
+    private record Ship(UUID id, BlockPos plot, Vector3d origin) {}
+
+    private static Ship assemble(ClientGameTestContext context, TestServerContext server, List<BlockPos> blocks) {
+        var ship = server.computeOnServer(mc -> {
+            var level = mc.overworld();
+            var body = SubLevelAssemblyHelper.assembleBlocks(level, SITE, blocks, new BoundingBox3i(MIN, MAX));
+            PhysicsStaffServerHandler.get(level).toggleLock(body.getUniqueId());
+            return new Ship(body.getUniqueId(), body.getPlot().getCenterBlock(), new Vector3d(body.logicalPose().position()));
+        });
+        context.waitFor(client -> SubLevelContainer.getContainer(client.level).getSubLevel(ship.id) instanceof ClientSubLevel body
+                && body.getRenderData() != null && client.level.isEmptyBlock(SITE)
+                && client.level.getBlockState(ship.plot.offset(5, 3, 0)).is(Blocks.WATER)
+                && client.level.getBlockEntity(ship.plot.offset(10, 5, 3)) instanceof KineticBlockEntity rotor
+                && rotor.getSpeed() != 0);
+        context.waitTicks(5);
+        checkBuffers(context, true);
+        return ship;
+    }
+
+    private static void disassemble(ClientGameTestContext context, TestServerContext server, Ship ship) {
+        server.runOnServer(mc -> {
+            var level = mc.overworld();
+            var body = SubLevelContainer.getContainer(level).getSubLevel(ship.id);
+            PhysicsStaffServerHandler.get(level).toggleLock(ship.id);
+            SimAssemblyHelper.disassembleSubLevel(level, body, ship.plot, SITE, Rotation.NONE, false);
+        });
+        context.waitFor(client -> SubLevelContainer.getContainer(client.level).getSubLevel(ship.id) == null
+                && client.level.getBlockState(SITE).is(Blocks.SPRUCE_PLANKS));
+        context.waitTicks(4);
+        checkBuffers(context, false);
+    }
+
+    private static void checkBuffers(ClientGameTestContext context, boolean assembled) {
+        // The same fixture also runs against the pre-cache Sable jar for the baseline.
+        int live = context.computeOnClient(client -> liveBuffers());
+        if (live != -1 && assembled != (live > 0)) {
+            throw new AssertionError("Unexpected live plot buffers: " + live + " assembled=" + assembled);
+        }
+        System.out.println("TETO_GPU assembled=" + assembled + " liveBuffers=" + live);
+    }
+
+    private static int liveBuffers() {
+        try {
+            var mesh = Class.forName("dev.ryanhcode.sable.sublevel.render.PlotSectionMesh");
+            return (int) mesh.getMethod("liveBufferCount").invoke(null);
+        } catch (ClassNotFoundException baseline) {
+            return -1;
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void flight(ClientGameTestContext context, TestServerContext server, Ship ship) {
+        // Replay the same flight path independently of propulsion, drag and client FPS.
+        server.runOnServer(mc -> PhysicsStaffServerHandler.get(mc.overworld()).toggleLock(ship.id));
+        var frames = new Frames();
+        recording = frames;
+        try {
+            for (int tick = 0; tick <= 240; tick++) {
+                double phase = tick * Math.PI / 60;
+                server.runOnServer(mc -> flyTo(mc.overworld(), ship, phase));
+                context.waitTick();
+            }
+        } finally {
+            recording = null;
+        }
+        // Hold the ship at a turn for the border-edit screenshots, outside the measured interval.
+        server.runOnServer(mc -> {
+            var level = mc.overworld();
+            flyTo(level, ship, Math.PI / 2);
+            PhysicsStaffServerHandler.get(level).toggleLock(ship.id);
+        });
+        frames.report();
+        context.waitFor(client -> SubLevelContainer.getContainer(client.level).getSubLevel(ship.id) instanceof ClientSubLevel body
+                && Math.abs(body.logicalPose().orientation().y()) > 0.15 && body.logicalPose().position().x() > ship.origin.x() + 1.5);
+        context.waitTicks(20);
+    }
+
+    private static void flyTo(ServerLevel level, Ship ship, double phase) {
+        var body = (ServerSubLevel) SubLevelContainer.getContainer(level).getSubLevel(ship.id);
+        var pipeline = SubLevelPhysicsSystem.get(level).getPipeline();
+        var pose = body.logicalPose();
+        pose.position().set(ship.origin).add(2 * Math.sin(phase), 1 - Math.cos(phase), 0);
+        pose.orientation().rotationY(0.35 * Math.sin(phase));
+        pipeline.resetVelocity(body);
+        pipeline.teleport(body, pose.position(), pose.orientation());
+        body.updateBoundingBox();
+    }
+
+    private static void redraw(ClientGameTestContext context, TestServerContext server, Ship ship) {
+        var pos = ship.plot.offset(-4, 3, 5);
+        var panel = AllBlocks.COPYCAT_PANEL.defaultBlockState();
+        server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(pos, panel));
+        context.waitFor(client -> client.level.getBlockEntity(pos) instanceof CopycatBlockEntity);
+        context.waitTicks(10);
+        context.runOnClient(client -> {
+            var plot = SubLevelContainer.getContainer(client.level).getSubLevel(ship.id).getPlot();
+            var node = SectionPos.asLong(pos);
+            int revision = plot.sable$getRenderRevision(node);
+            client.levelExtractor.setBlockDirty(pos, panel, panel);
+            if (revision == plot.sable$getRenderRevision(node)) throw new AssertionError("Same-state redraw missed");
+            revision = plot.sable$getRenderRevision(node);
+            client.level.setSectionDirtyWithNeighbors(SectionPos.x(node), SectionPos.y(node), SectionPos.z(node));
+            if (revision == plot.sable$getRenderRevision(node)) throw new AssertionError("Light-only redraw missed");
+            ((CopycatBlockEntity) client.level.getBlockEntity(pos)).setMaterial(Blocks.WOOL.red().defaultBlockState());
+        });
+        var red = read(screenshot(context, "copycat-red"));
+        // Client-only material change: no replacement snapshot can mask a missed dirty hook.
+        context.runOnClient(client -> {
+            ((CopycatBlockEntity) client.level.getBlockEntity(pos)).setMaterial(Blocks.WOOL.lime().defaultBlockState());
+            if (client.level.getBlockState(pos) != panel) throw new AssertionError("Copycat wrapper changed");
+        });
+        var lime = read(screenshot(context, "copycat-lime"));
+        int changed = 0;
+        for (int y = red.getHeight() / 3; y < red.getHeight() * 3 / 4; y++) {
+            for (int x = red.getWidth() / 4; x < red.getWidth() * 3 / 4; x++) {
+                int a = red.getRGB(x, y), b = lime.getRGB(x, y);
+                if (red(a) > green(a) + 35 && green(b) > red(b) + 20) changed++;
+            }
+        }
+        System.out.println("TETO_GPU copycatPixels=" + changed);
+        if (changed < 40) throw new AssertionError("Copycat material not redrawn");
+        server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState()));
+        context.waitFor(client -> client.level.isEmptyBlock(pos));
+        context.waitTicks(5);
+    }
+
+    private static void reload(ClientGameTestContext context) {
+        int expected = context.computeOnClient(client -> liveBuffers());
+        context.runOnClient(client -> {
+            client.levelExtractor.allChanged();
+            if (liveBuffers() != 0) throw new AssertionError("F3+A retained plot buffers");
+        });
+        context.waitTicks(10);
+        if (expected <= 0 || context.computeOnClient(client -> liveBuffers()) != expected) {
+            throw new AssertionError("F3+A did not restore " + expected + " buffers");
+        }
+        System.out.println("TETO_GPU reloadBuffers=" + expected + " -> 0 -> " + expected);
+        if (!FabricLoader.getInstance().isModLoaded("iris")) return;
+        try {
+            var iris = Class.forName("net.irisshaders.iris.Iris");
+            var active = iris.getMethod("isPackInUseQuick");
+            var toggle = iris.getMethod("toggleShaders", Minecraft.class, boolean.class);
+            if (!(boolean) active.invoke(null)) return;
+            for (boolean enabled : new boolean[]{false, true}) {
+                context.runOnClient(client -> {
+                    try {
+                        toggle.invoke(null, client, enabled);
+                    } catch (ReflectiveOperationException e) {
+                        throw new AssertionError(e);
+                    }
+                });
+                context.waitTicks(20);
+                if ((boolean) active.invoke(null) != enabled || context.computeOnClient(client -> liveBuffers()) != expected) {
+                    throw new AssertionError("Shader transition failed: enabled=" + enabled);
+                }
+                checkReloadedPool(read(screenshot(context, enabled ? "pack-on" : "pack-off")));
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void checkReloadedPool(BufferedImage image) {
+        // A stale vertex stride can draw garbage even with the correct number of buffers.
+        int h = image.getHeight(), center = image.getWidth() / 2, water = 0;
+        for (int y = h * 43 / 100; y < h * 48 / 100; y++) {
+            for (int x = center + h / 8; x < center + h / 4; x++) {
+                int pixel = image.getRGB(x, y);
+                if (blue(pixel) > red(pixel) + 10 && blue(pixel) > green(pixel) - 12 && blue(pixel) > 80) water++;
+            }
+        }
+        System.out.println("TETO_GPU reloadedWaterPixels=" + water);
+        if (water < h * h / 500) throw new AssertionError("Corrupt pool after shader switch");
+    }
+
+    private static void fog(ClientGameTestContext context, TestServerContext server) {
+        // Move into the render-distance fog band without moving the plot or changing its geometry.
+        context.runOnClient(client -> client.options.renderDistance().set(3));
+        context.waitTicks(10);
+        screenshot(context, "fog-near");
+        var far = VIEW.offset(0, 0, 26);
+        server.runOnServer(mc -> {
+            mc.overworld().setBlockAndUpdate(far.below(), Blocks.STONE.defaultBlockState());
+            mc.getPlayerList().getPlayers().getFirst().teleportTo(far.getX() + 0.5, far.getY(), far.getZ() + 0.5);
+        });
+        context.waitFor(client -> client.player.blockPosition().equals(far));
+        context.runOnClient(client -> client.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(SITE.above(3))));
+        context.waitTicks(10);
+        checkBuffers(context, true);
+        screenshot(context, "fog-far");
+        server.runOnServer(mc -> mc.getPlayerList().getPlayers().getFirst().teleportTo(VIEW.getX() + 0.5, VIEW.getY(), VIEW.getZ() + 0.5));
+        context.waitFor(client -> client.player.blockPosition().equals(VIEW));
+        context.runOnClient(client -> {
+            client.options.renderDistance().set(8);
+            client.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(SITE.above(3)));
+        });
+        context.waitTicks(10);
+    }
+
+    private static void edit(ClientGameTestContext context, TestServerContext server, Ship ship) {
+        // Use neutral daylight for color assertions, not the benchmark's orange sunrise.
+        server.runOnServer(mc -> {
+            var level = mc.overworld();
+            level.clockManager().setTotalTicks(level.dimensionType().defaultClock().orElseThrow(), 6000L);
+        });
+        context.waitFor(client -> client.level.getOverworldClockTime() >= 6000L);
+        context.waitTicks(20);
+        // Plot center X is 8. Removing the x=15 deck exposes the x=0 section's west face.
+        var edge = ship.plot.offset(7, 2, 5);
+        if ((edge.getX() & 15) != 15) throw new AssertionError("Expected section border at " + edge);
+        var before = read(screenshot(context, "before"));
+        server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(edge, Blocks.AIR.defaultBlockState()));
+        context.waitFor(client -> client.level.isEmptyBlock(edge));
+        var open = read(screenshot(context, "open"));
+        server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(edge, Blocks.GOLD_BLOCK.defaultBlockState()));
+        context.waitFor(client -> client.level.getBlockState(edge).is(Blocks.GOLD_BLOCK));
+        var gold = read(screenshot(context, "gold"));
+        server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(edge, Blocks.OAK_PLANKS.defaultBlockState()));
+        context.waitFor(client -> client.level.getBlockState(edge).is(Blocks.OAK_PLANKS));
+
+        // Drain only the interior, leaving the glass, deck and camera unchanged.
+        List<BlockPos> pool = new ArrayList<>();
+        for (var pos : BlockPos.betweenClosed(ship.plot.offset(2, 3, -3), ship.plot.offset(8, 3, 1))) {
+            pool.add(pos.immutable());
+        }
+        server.runOnServer(mc -> pool.forEach(pos -> mc.overworld().setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState())));
+        context.waitFor(client -> pool.stream().allMatch(client.level::isEmptyBlock));
+        var drained = read(screenshot(context, "drained"));
+        server.runOnServer(mc -> pool.forEach(pos -> mc.overworld().setBlockAndUpdate(pos, Blocks.WATER.defaultBlockState())));
+        context.waitFor(client -> pool.stream().allMatch(pos -> client.level.getBlockState(pos).is(Blocks.WATER)));
+        checkPixels(before, open, gold, drained);
+    }
+
+    private static Path screenshot(ClientGameTestContext context, String name) {
+        context.waitTicks(2);
+        var path = context.takeScreenshot("gpu-airship-" + name);
+        System.out.println("TETO_GPU screenshot=" + path);
+        return path;
+    }
+
+    private static BufferedImage read(Path path) {
+        try {
+            return ImageIO.read(path.toFile());
+        } catch (IOException e) {
+            throw new AssertionError("Could not read " + path, e);
+        }
+    }
+
+    private static void checkPixels(BufferedImage before, BufferedImage open, BufferedImage gold, BufferedImage drained) {
+        int h = before.getHeight(), center = before.getWidth() / 2;
+        int deck = 0, water = 0;
+        // Both edits are right of the crosshair. Projection scales with framebuffer height.
+        for (int y = 3 * h / 8; y < 5 * h / 8; y++) {
+            for (int x = center; x < Math.min(before.getWidth(), center + h / 2); x++) {
+                int original = before.getRGB(x, y);
+                int hole = open.getRGB(x, y);
+                int replacement = gold.getRGB(x, y);
+                int dry = drained.getRGB(x, y);
+                // The same oak pixels must darken when removed and turn yellow when replaced.
+                if (red(original) > blue(original) + 30 && red(original) > red(hole) + 30
+                        && red(replacement) > 150 && green(replacement) > 100
+                        && green(replacement) > blue(replacement) + 65 && green(replacement) > green(hole) + 40
+                        && green(replacement) - blue(replacement) > green(original) - blue(original) + 20) {
+                    deck++;
+                }
+                // Complementary renders shallow water cyan. Require a blue shift relative to the
+                // dry deck at the same pixels, not just a blue sky or tinted glass.
+                if (blue(original) > red(original) + 10 && blue(original) > green(original) - 12
+                        && blue(original) > blue(dry) + 20
+                        && red(dry) > blue(dry) + 30 && red(dry) > green(dry) && green(dry) > blue(dry)) {
+                    water++;
+                }
+            }
+        }
+        System.out.println("TETO_GPU deckPixels=" + deck + " waterPixels=" + water);
+        if (deck < h * h * 0.0006) throw new AssertionError("Missing oak → hole → gold transition: " + deck);
+        if (water < h * h * 0.003) throw new AssertionError("Missing blue pool → oak transition: " + water);
+    }
+
+    private static int red(int rgb) { return rgb >> 16 & 255; }
+    private static int green(int rgb) { return rgb >> 8 & 255; }
+    private static int blue(int rgb) { return rgb & 255; }
+
+    private static final class Frames {
+        private final long[] nanos = new long[100000];
+        private int count;
+        private long previous;
+
+        void sample() {
+            long now = System.nanoTime();
+            if (previous != 0) nanos[count++] = now - previous;
+            previous = now;
+        }
+
+        void report() {
+            if (count < 100) throw new AssertionError("Too few world frames: " + count);
+            try {
+                Files.write(Path.of("gpu-airship-frame-ns.txt"), Arrays.stream(nanos, 0, count).mapToObj(Long::toString).toList());
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+            Arrays.sort(nanos, 0, count);
+            double median = (nanos[(count - 1) / 2] + nanos[count / 2]) / 2e6;
+            double p95 = nanos[(int) Math.ceil(count * 0.95) - 1] / 1e6;
+            double p99 = nanos[(int) Math.ceil(count * 0.99) - 1] / 1e6;
+            double worst = Arrays.stream(nanos, count - (int) Math.ceil(count * 0.01), count).average().orElseThrow() / 1e6;
+            System.out.printf(Locale.ROOT, "TETO_GPU frames=%d medianMs=%.3f p95Ms=%.3f p99Ms=%.3f medianFps=%.2f p95Fps=%.2f onePercentLowFps=%.2f%n",
+                    count, median, p95, p99, 1000 / median, 1e9 / nanos[count - (int) Math.ceil(count * 0.95)], 1000 / worst);
+        }
+    }
+}
