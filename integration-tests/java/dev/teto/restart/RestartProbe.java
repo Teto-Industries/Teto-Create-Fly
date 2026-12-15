@@ -17,6 +17,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
@@ -36,6 +37,7 @@ public final class RestartProbe implements ModInitializer {
     private static final BlockPos ANCHORED = new BlockPos(2, 300, 13);
     private static final Path RECORD = Path.of("assembly.txt");
     private int ticks;
+    private int readyTicks;
     private ServerSubLevel body;
     private BlockPos plot;
     private BlockPos movingBase;
@@ -52,9 +54,14 @@ public final class RestartProbe implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             ServerLevel level = server.overworld();
             if (++ticks == 1) level.setChunkForced(0, 0, true);
+            // A forced chunk can still lack a queryable entity section on the first launch.
+            if (readyTicks == 0 && !level.areEntitiesActuallyLoadedAndTicking(ChunkPos.containing(SOURCE))) {
+                if (ticks >= 400) throw new AssertionError("Source chunk never started ticking entities");
+                return;
+            }
             try {
-                if (ticks == 20 && phase.equals("assemble")) assemble(level);
-                if (ticks != 100) return;
+                if (++readyTicks == 20 && phase.equals("assemble")) assemble(level);
+                if (readyTicks != 100) return;
                 switch (phase) {
                     case "assemble" -> saveIdentity(level);
                     case "disassemble" -> disassemble(level);
@@ -93,7 +100,10 @@ public final class RestartProbe implements ModInitializer {
         level.setBlockAndUpdate(SOURCE.above(), AllBlocks.SHAFT.defaultBlockState()
                 .setValue(BlockStateProperties.AXIS, Direction.Axis.X));
         ((BarrelBlockEntity) level.getBlockEntity(SOURCE)).setItem(7, new ItemStack(AllItems.ANDESITE_ALLOY, 17));
-        level.addFreshEntity(new SuperGlueEntity(level, SuperGlueEntity.span(SOURCE, SOURCE.above())));
+        boolean added = level.addFreshEntity(new SuperGlueEntity(level, SuperGlueEntity.span(SOURCE, SOURCE.above())));
+        if (!added || !SuperGlueEntity.isGlued(level, SOURCE, Direction.UP, null)) {
+            throw new AssertionError("Source glue unavailable before assembly: added=" + added);
+        }
         var result = SimAssemblyHelper.assembleFromSingleBlock(level, SOURCE, SOURCE, true, true);
         if (result == null) throw new AssertionError("Assembly failed");
         body = (ServerSubLevel) result.subLevel();
