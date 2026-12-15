@@ -27,6 +27,7 @@ public final class PairClient implements ClientModInitializer {
     private int stable;
     private int waiting;
     private Phase input;
+    private boolean sawPropeller;
     private Pair aircraft;
     private int flightStage;
     private final PairFlights flights = new PairFlights();
@@ -87,6 +88,10 @@ public final class PairClient implements ClientModInitializer {
             return;
         }
         if (FLEET && phase == Phase.SAMPLED) {
+            if (!sawPropeller) {
+                sawPropeller = client.level.getGloballyRenderedBlockEntities().stream().anyMatch(entity ->
+                        !entity.isRemoved() && entity instanceof dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBlockEntity);
+            }
             for (var body : SubLevelContainer.getContainer(client.level).getAllSubLevels()) {
                 if (!body.getUniqueId().equals(pair.id())) flights.sample(body);
             }
@@ -136,6 +141,13 @@ public final class PairClient implements ClientModInitializer {
             if (changes[0] != expected || changes[1] != expected) {
                 throw new AssertionError("Expected " + expected + " transitions per chunk for " + name);
             }
+        }
+        if (phase == Phase.RESTORED && FLEET) {
+            if (!sawPropeller) throw new AssertionError("No live global propeller");
+            var global = client.level.getGloballyRenderedBlockEntities();
+            long stale = global.stream().filter(entity -> entity.isRemoved()).count();
+            System.out.println("TETO_PAIR_REMOVED_GLOBALS " + stale);
+            if (stale != 0) throw new AssertionError("Still rendering " + stale + " removed block entities");
         }
         if (phase == Phase.RESTORED || (away && phase == Phase.AWAY)) checkUnloaded(client.level);
         System.out.println("TETO_PAIR_SEEN " + name + " " + phase + " " + pair);

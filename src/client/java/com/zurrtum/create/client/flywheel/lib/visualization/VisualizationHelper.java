@@ -241,7 +241,8 @@ public final class VisualizationHelper {
 
         @Override
         protected boolean skipVanillaRender(BlockEntity value) {
-            return VisualizationHelper.skipVanillaRender(value);
+            // LevelExtractor removes stale entries through this iterator, even for Flywheel visuals.
+            return !value.isRemoved() && VisualizationHelper.skipVanillaRender(value);
         }
     }
 }
