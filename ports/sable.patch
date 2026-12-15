@@ -431,7 +431,7 @@ index 3f32940..b60d968 100644
 -    // removed with the ShaderInstance pipeline — see VanillaSubLevelRenderDispatcher.
  }
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
-index b42abe2..9b925f6 100644
+index b42abe2..06bc6b9 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
 @@ -10,8 +10,10 @@ import dev.ryanhcode.sable.mixinterface.sublevel_render.BlockEntityTransformsHol
@@ -469,14 +469,13 @@ index b42abe2..9b925f6 100644
              final CallbackInfo ci
      ) {
          this.sable$extractSubLevelBlockEntities(camera, partialTick, levelRenderState);
-@@ -83,12 +95,16 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+@@ -83,12 +95,15 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
 
          try (final EntityCullingCompat.Scope ignored = EntityCullingCompat.suspendBlockEntityCulling()) {
              for (final ClientSubLevel subLevel : container.getAllSubLevels()) {
 +                final var pose = subLevel.renderPose(partialTick);
-+                if (!SubLevelBatchedTerrainRenderer.visible(subLevel, pose, cameraPosition, camera.getCullFrustum())) {
-+                    continue;
-+                }
++                if (!SubLevelBatchedTerrainRenderer.visible(subLevel, pose, cameraPosition, null)) continue;
++                boolean inView = SubLevelBatchedTerrainRenderer.visible(subLevel, pose, cameraPosition, camera.getCullFrustum());
                  final SubLevelRenderData renderData = subLevel.getRenderData();
                  if (renderData == null) {
                      continue;
@@ -487,7 +486,24 @@ index b42abe2..9b925f6 100644
                  final Matrix4f transformation = renderData.getTransformation(cameraPosition.x, cameraPosition.y, cameraPosition.z);
                  final Vector3f localCamera = transformation.invert(new Matrix4f()).transformPosition(new Vector3f());
 
-@@ -122,7 +138,7 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+@@ -105,8 +120,6 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+                                 continue;
+                             }
+
+-                            final BlockPos blockPos = blockEntity.getBlockPos();
+-                            final ModelFeatureRenderer.CrumblingOverlay crumblingOverlay = this.sable$createCrumblingOverlay(blockPos, transformation, rotationPoint);
+                             final BlockEntityRenderDispatcher dispatcher = this.levelRenderer.blockEntityRenderDispatcher();
+                             final BlockEntityRenderer<?, ?> renderer = dispatcher.getRenderer(blockEntity);
+                             // 第 4 个参数不是「force」而是「本次只提取哪一类方块实体」：tryExtractRenderState 要求它与
+@@ -117,12 +130,15 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+                             // 之前固定传 false 会一律返回 null —— 而原版路径提取出来的那份又被上面的 removeIf 删掉，
+                             // 结果就是储罐液体、加农炮炮体等完全不渲染。
+                             final boolean offScreen = renderer != null && renderer.shouldRenderOffScreen();
++                            if (!inView && !offScreen) continue;
++                            final BlockPos blockPos = blockEntity.getBlockPos();
++                            var crumblingOverlay = this.sable$createCrumblingOverlay(blockPos, transformation, rotationPoint);
+                             final BlockEntityRenderState renderState = dispatcher.tryExtractRenderState(blockEntity, partialTick, crumblingOverlay, offScreen);
+                             if (renderState == null) {
                                  continue;
                              }
 
@@ -1245,7 +1261,7 @@ index 0000000..ecc8654
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java
-index 8396bf6..c205d8e 100644
+index 8396bf6..878e095 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java
 @@ -1,14 +1,7 @@
@@ -1263,7 +1279,7 @@ index 8396bf6..c205d8e 100644
  import dev.ryanhcode.sable.SableClientConfig;
  import dev.ryanhcode.sable.api.sublevel.ClientSubLevelContainer;
  import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
-@@ -18,470 +11,134 @@ import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+@@ -18,470 +11,140 @@ import dev.ryanhcode.sable.sublevel.ClientSubLevel;
  import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
  import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
  import dev.ryanhcode.sable.sublevel.render.vanilla.VanillaChunkedSubLevelRenderData;
@@ -1806,9 +1822,15 @@ index 8396bf6..c205d8e 100644
 -
 -        nodes.sort((a, b) -> sable$compareSectionDistance(a, b, cameraPlot));
 -        return nodes;
-+        final var box = body.boundingBox();
-+        return frustum == null || frustum.isVisible(new AABB(box.minX(), box.minY(), box.minZ(),
-+                box.maxX(), box.maxY(), box.maxZ()));
++        if (frustum == null) return true;
++        // Tick-end AABBs miss the corners partway through a rotation. Bound the
++        // actual interpolated pose without inflating the physics or lighting bounds.
++        var scale = pose.scale();
++        double x = (bounds.maxX() + 1 - bounds.minX()) * scale.x();
++        double y = (bounds.maxY() + 1 - bounds.minY()) * scale.y();
++        double z = (bounds.maxZ() + 1 - bounds.minZ()) * scale.z();
++        double radius = Math.sqrt(x * x + y * y + z * z) * 0.5;
++        return frustum.isVisible(new AABB(center, center).inflate(radius));
      }
 
 -    /**
@@ -1824,7 +1846,7 @@ index 8396bf6..c205d8e 100644
          return dx * dx + dy * dy + dz * dz;
      }
 
-@@ -489,189 +146,6 @@ public final class SubLevelBatchedTerrainRenderer {
+@@ -489,189 +152,6 @@ public final class SubLevelBatchedTerrainRenderer {
          return Double.compare(sable$sectionDistanceSq(a, cameraPlot), sable$sectionDistanceSq(b, cameraPlot));
      }
 
