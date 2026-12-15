@@ -16,6 +16,7 @@ import com.zurrtum.create.content.kinetics.belt.transport.TransportedItemStack;
 import com.zurrtum.create.content.kinetics.mechanicalArm.ArmBlockEntity;
 import com.zurrtum.create.content.kinetics.mechanicalArm.ArmInteractionPoint;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import com.zurrtum.create.content.kinetics.press.MechanicalPressBlockEntity;
 import com.zurrtum.create.content.logistics.chute.SmartChuteBlockEntity;
 import com.zurrtum.create.content.logistics.packagePort.postbox.PostboxBlock;
 import com.zurrtum.create.content.redstone.thresholdSwitch.ThresholdSwitchBlockEntity;
@@ -356,6 +357,22 @@ public final class CreateParityGameTests {
         var phase = ArmBlockEntity.Phase.CODEC.parse(NbtOps.INSTANCE, StringTag.valueOf("MOVE_TO_OUTPUT"));
         if (phase.getOrThrow() != ArmBlockEntity.Phase.MOVE_TO_OUTPUT) {
             throw helper.assertionException("Lost arm phase");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void pressMakesPathsFromForestSoils(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 2, 1));
+        level.setBlockAndUpdate(pos, AllBlocks.MECHANICAL_PRESS.defaultBlockState());
+        var press = (MechanicalPressBlockEntity) level.getBlockEntity(pos);
+        for (var item : List.of(Items.GRASS_BLOCK, Items.DIRT, Items.MYCELIUM, Items.PODZOL)) {
+            var outputs = new java.util.ArrayList<ItemStack>();
+            if (!press.tryProcessOnBelt(new TransportedItemStack(new ItemStack(item)), outputs)
+                    || outputs.size() != 1 || !ItemStack.matches(outputs.getFirst(), new ItemStack(Items.DIRT_PATH))) {
+                throw helper.assertionException("Expected one dirt path from " + item + ", got " + outputs);
+            }
         }
         helper.succeed();
     }
