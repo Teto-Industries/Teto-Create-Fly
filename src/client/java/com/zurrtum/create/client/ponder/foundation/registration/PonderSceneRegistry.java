@@ -16,6 +16,7 @@ import net.minecraft.client.particle.ParticleResources;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtUtils;
@@ -25,6 +26,7 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.StateHolder;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import org.jspecify.annotations.Nullable;
@@ -162,8 +164,8 @@ public class PonderSceneRegistry implements SceneRegistryAccess {
         Resource resource = optionalResource.get();
         try (InputStream inputStream = resource.open()) {
             return loadSchematic(inputStream);
-        } catch (IOException e) {
-            Ponder.LOGGER.error("Failed to read ponder schematic: " + location1, e);
+        } catch (IOException | RuntimeException e) {
+            Ponder.LOGGER.error("Failed to read or migrate Ponder schematic: " + location1, e);
         }
 
         return new StructureTemplate();
@@ -178,7 +180,36 @@ public class PonderSceneRegistry implements SceneRegistryAccess {
         if (version < currentVersion) {
             nbt = DataFixTypes.STRUCTURE.update(DataFixers.getDataFixer(), nbt, version, currentVersion);
         }
+        // Unversioned structures can use either palette format. Don't invent a DFU source version.
+        nbt.getList("palette").ifPresent(PonderSceneRegistry::upgradePalette);
+        for (var palette : nbt.getListOrEmpty("palettes")) {
+            if (palette instanceof ListTag states) {
+                upgradePalette(states);
+            }
+        }
+        // Structure DFU doesn't know about modded block entity payloads. Limit renames to
+        // known block states: Name and Properties also occur in unrelated NBT (e.g. profiles).
+        nbt.getListOrEmpty("blocks").compoundStream().forEach(block -> block.getCompound("nbt").ifPresent(data -> {
+            data.getCompound("Material").ifPresent(PonderSceneRegistry::upgradeBlockState);
+            data.getCompound("simulated_legacy_data").flatMap(legacy -> legacy.getCompound("Material"))
+                .ifPresent(PonderSceneRegistry::upgradeBlockState);
+        }));
         t.load(BuiltInRegistries.BLOCK, nbt);
         return t;
+    }
+
+    private static void upgradePalette(ListTag palette) {
+        palette.compoundStream().forEach(PonderSceneRegistry::upgradeBlockState);
+    }
+
+    private static void upgradeBlockState(CompoundTag state) {
+        if (state.contains(StateHolder.ID_TAG) || state.getString(NbtUtils.LEGACY_BLOCK_STATE_ID_TAG).isEmpty()) {
+            return;
+        }
+        state.put(StateHolder.ID_TAG, state.remove(NbtUtils.LEGACY_BLOCK_STATE_ID_TAG));
+        state.getCompound(NbtUtils.LEGACY_BLOCKSTATE_PROPERTY_TAG).ifPresent(properties -> {
+            state.remove(NbtUtils.LEGACY_BLOCKSTATE_PROPERTY_TAG);
+            state.put(StateHolder.PROPERTIES_TAG, properties);
+        });
     }
 }
