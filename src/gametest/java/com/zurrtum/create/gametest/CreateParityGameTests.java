@@ -13,6 +13,8 @@ import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.transport.BeltInventory;
 import com.zurrtum.create.content.kinetics.belt.transport.TransportedItemStack;
+import com.zurrtum.create.content.kinetics.mechanicalArm.ArmBlockEntity;
+import com.zurrtum.create.content.kinetics.mechanicalArm.ArmInteractionPoint;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import com.zurrtum.create.content.logistics.chute.SmartChuteBlockEntity;
 import com.zurrtum.create.content.logistics.packagePort.postbox.PostboxBlock;
@@ -31,6 +33,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.DyeColor;
@@ -323,6 +328,34 @@ public final class CreateParityGameTests {
             }
         } finally {
             level.getServer().getPlayerList().remove(player);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void armReadsCreateSchematicPoints(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var anchor = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlockAndUpdate(anchor.east(), AllBlocks.BASIN.defaultBlockState());
+        var codec = ArmInteractionPoint.getCodec(level, anchor);
+        var tag = new CompoundTag();
+        tag.putString("Type", "create:basin");
+        tag.putIntArray("Pos", new int[]{1, 0, 0});
+        for (var mode : ArmInteractionPoint.Mode.values()) {
+            tag.putString("Mode", mode.name());
+            var point = codec.parse(NbtOps.INSTANCE, tag).getOrThrow();
+            if (point.getMode() != mode || !point.getPos().equals(anchor.east())) {
+                throw helper.assertionException("Wrong schematic arm target for " + mode);
+            }
+            var saved = (CompoundTag) codec.encodeStart(NbtOps.INSTANCE, point).getOrThrow();
+            if (!saved.getStringOr("Mode", "").equals(mode.getSerializedName())
+                    || codec.parse(NbtOps.INSTANCE, saved).getOrThrow().getMode() != mode) {
+                throw helper.assertionException("Fly arm mode did not round trip");
+            }
+        }
+        var phase = ArmBlockEntity.Phase.CODEC.parse(NbtOps.INSTANCE, StringTag.valueOf("MOVE_TO_OUTPUT"));
+        if (phase.getOrThrow() != ArmBlockEntity.Phase.MOVE_TO_OUTPUT) {
+            throw helper.assertionException("Lost arm phase");
         }
         helper.succeed();
     }

@@ -78,7 +78,10 @@ public class ArmBlockEntity extends KineticBlockEntity implements TransformableB
     public enum Phase implements StringRepresentable {
         SEARCH_INPUTS, MOVE_TO_INPUT, SEARCH_OUTPUTS, MOVE_TO_OUTPUT, DANCING;
 
-        public static final Codec<Phase> CODEC = StringRepresentable.fromEnum(Phase::values);
+        public static final Codec<Phase> CODEC = Codec.withAlternative(
+            StringRepresentable.fromEnum(Phase::values),
+            StringRepresentable.fromEnumWithMapping(Phase::values, name -> name.toUpperCase(Locale.ROOT))
+        );
 
         @Override
         public String getSerializedName() {

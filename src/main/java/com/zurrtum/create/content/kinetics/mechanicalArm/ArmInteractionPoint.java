@@ -267,7 +267,10 @@ public class ArmInteractionPoint {
     public enum Mode implements StringRepresentable {
         DEPOSIT("create.mechanical_arm.deposit_to", 0xDDC166), TAKE("create.mechanical_arm.extract_from", 0x7FCDE0);
 
-        public static final Codec<Mode> CODEC = StringRepresentable.fromEnum(Mode::values);
+        public static final Codec<Mode> CODEC = Codec.withAlternative(
+            StringRepresentable.fromEnum(Mode::values),
+            StringRepresentable.fromEnumWithMapping(Mode::values, name -> name.toUpperCase(Locale.ROOT))
+        );
         public static final StreamCodec<ByteBuf, Mode> PACKET_CODEC = CatnipStreamCodecBuilders.ofEnum(Mode.class);
         private final String translationKey;
         private final int color;
