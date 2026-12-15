@@ -967,6 +967,33 @@ index 033a501..7741707 100644
          }
 
          if (this.movedContraption == null && !this.isVirtual()) {
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/particle/HotAirEmberParticle.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/particle/HotAirEmberParticle.java
+index 03c21eb..d74a675 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/particle/HotAirEmberParticle.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/particle/HotAirEmberParticle.java
+@@ -4,9 +4,7 @@ package dev.eriksonn.aeronautics.content.particle;
+ import dev.ryanhcode.sable.api.particle.ParticleSubLevelKickable;
+ import net.minecraft.client.multiplayer.ClientLevel;
+ import net.minecraft.client.particle.*;
+-import net.minecraft.client.renderer.LevelRenderer;
+ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+-import net.minecraft.core.BlockPos;
+ import net.minecraft.util.Mth;
+ import net.minecraft.util.RandomSource;
+ import net.minecraft.util.LightCoordsUtil;
+@@ -48,9 +46,9 @@ public class HotAirEmberParticle extends SingleQuadParticle implements ParticleS
+
+     }
+
+-    public int getLightColor(final float partialTick) {
+-        final BlockPos blockpos = new BlockPos((int) this.x, (int) this.y, (int) this.z);
+-        return this.level.isLoaded(blockpos) ? (LightCoordsUtil.getLightCoords(this.level, blockpos) | (15 << 4)) : 0;
++    @Override
++    public int getLightCoords(final float partialTick) {
++        return LightCoordsUtil.withBlock(super.getLightCoords(partialTick), 15);
+     }
+
+
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java
 index 63ec73d..04b2246 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/ponder/scenes/HotAirScenes.java
