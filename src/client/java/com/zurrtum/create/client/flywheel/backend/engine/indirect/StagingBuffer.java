@@ -49,6 +49,7 @@ public class StagingBuffer {
      * decremented as transfers are enqueued.
      */
     private long usedCapacity;
+    private long unfencedCapacity;
 
     /**
      * The number of bytes available in the buffer.
@@ -185,7 +186,14 @@ public class StagingBuffer {
         dispatchComputeCopies();
 
         transfers.reset();
-        fencedRegions.enqueue(new FencedRegion(new GlFence(), usedCapacity));
+        // A fence covers every preceding copy on this GL queue. Keep small
+        // uploads reserved until they form a batch instead of polling the
+        // driver for each transform. Never defer under ring pressure.
+        unfencedCapacity += usedCapacity;
+        if (unfencedCapacity >= capacity / 16 || totalAvailable < capacity / 2) {
+            fencedRegions.enqueue(new FencedRegion(new GlFence(), unfencedCapacity));
+            unfencedCapacity = 0;
+        }
 
         usedCapacity = 0;
         start = pos;
@@ -207,6 +215,9 @@ public class StagingBuffer {
     }
 
     public void delete() {
+        while (!fencedRegions.isEmpty()) {
+            fencedRegions.dequeue().fence.delete();
+        }
         GL45C.glUnmapNamedBuffer(vbo);
         GL45C.glDeleteBuffers(vbo);
         overflow.delete();
@@ -280,12 +291,11 @@ public class StagingBuffer {
         long alignedPos = pos + SSBO_ALIGNMENT - 1 - (pos + SSBO_ALIGNMENT - 1) % SSBO_ALIGNMENT;
 
         long remaining = capacity - alignedPos;
-        if (scatterSize <= remaining && scatterSize <= totalAvailable) {
+        long alignmentCost = alignedPos - pos;
+        if (scatterSize <= remaining && scatterSize + alignmentCost <= totalAvailable) {
             MemoryUtil.memCopy(scatterList.ptr(), map + alignedPos, scatterSize);
             GL45.glFlushMappedNamedBufferRange(vbo, alignedPos, scatterSize);
             GL45.glBindBufferRange(GL45C.GL_SHADER_STORAGE_BUFFER, 0, vbo, alignedPos, scatterSize);
-
-            long alignmentCost = alignedPos - pos;
 
             usedCapacity += scatterSize + alignmentCost;
             totalAvailable -= scatterSize + alignmentCost;
