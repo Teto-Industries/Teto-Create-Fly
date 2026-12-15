@@ -7,6 +7,7 @@ import dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBloc
 import dev.eriksonn.aeronautics.index.AeroBlocks;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
 import dev.simulated_team.simulated.index.SimBlocks;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import net.minecraft.core.BlockPos;
@@ -61,7 +62,14 @@ final class PairFleet {
                     }
                 }
             }
-            case 55 -> {
+            case 55, 59 -> {
+                // Compare an abrupt removal with the same trajectory held through the interpolation delay.
+                boolean hold = Boolean.getBoolean("teto.holdPeak");
+                if (tick % PERIOD == 55 && hold) {
+                    var staff = PhysicsStaffServerHandler.get(level);
+                    for (var plane : planes) staff.toggleLock(plane.body.getUniqueId());
+                    return;
+                }
                 for (var plane : planes) {
                     SimAssemblyHelper.disassembleSubLevel(level, plane.body, plane.plot, plane.source, Rotation.NONE, false);
                     if (!level.getBlockState(plane.source).is(SimBlocks.WHITE_SYMMETRIC_SAIL.get())
