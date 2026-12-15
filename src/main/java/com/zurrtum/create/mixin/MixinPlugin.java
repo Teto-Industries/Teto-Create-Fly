@@ -7,8 +7,10 @@ import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 public class MixinPlugin implements IMixinConfigPlugin {
+    private static final Set<String> REI_BREWING_BUG = Set.of("26.3.824", "26.3.825");
     private List<String> mixins;
 
     @Override
@@ -20,7 +22,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
         //            mixins.add("ArchitecturyMixin");
         //        }
         if (loader.getEnvironmentType() == EnvType.SERVER && loader.getModContainer("roughlyenoughitems")
-            .filter(mod -> mod.getMetadata().getVersion().getFriendlyString().equals("26.3.824")).isPresent()) {
+            .filter(mod -> REI_BREWING_BUG.contains(mod.getMetadata().getVersion().getFriendlyString())).isPresent()) {
             mixins.add("ReiBrewingDisplayMixin");
             if (loader.getModContainer("farmersdelight").filter(mod -> mod.getMetadata().getVersion()
                 .getFriendlyString().equals("26.3-3.6.30+refabricated")).isPresent()) {

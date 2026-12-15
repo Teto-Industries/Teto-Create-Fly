@@ -23,6 +23,13 @@ for phase in fresh restart; do
         -Dfabric.gameJarPath="$launcher/26.3-server.jar" \
         -jar "$launcher/fabric-loader-server-0.20.1-minecraft-26.3.jar" nogui 2>&1 | tee "../$phase.log"
     grep -Fq AERONAUTICS_PRODUCTION_SERVER_SMOKE_OK "../$phase.log"
+    # A missing display provider would also produce zero recipe errors.
+    if compgen -G 'mods/RoughlyEnoughItems-*.jar' > /dev/null; then
+        grep -Fq 'Registered plugin provider DefaultPlugin [roughlyenoughitems]' "../$phase.log"
+        if compgen -G 'mods/FarmersDelight-*.jar' > /dev/null; then
+            grep -Fq 'Registered plugin provider CommonREIPlugin [farmersdelight]' "../$phase.log"
+        fi
+    fi
     if compgen -G 'mods/vmp-fabric-*.jar' > /dev/null; then
         grep -Fq 'Forcing use_optimized_entity_tracking in vmp.properties to be disabled (defined in sable@' "../$phase.log"
         grep -Fxq 'use_optimized_entity_tracking=true' config/vmp.properties
