@@ -2658,6 +2658,86 @@ index b4171cd..5579e9b 100644
              this.getLevel().destroyBlock(this.parent, false);
          }
      }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/end_sea/EndSeaRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/end_sea/EndSeaRenderer.java
+index 1242778..dca8f67 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/end_sea/EndSeaRenderer.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/end_sea/EndSeaRenderer.java
+@@ -1,16 +1,71 @@
+ package dev.simulated_team.simulated.content.end_sea;
+
+-import net.minecraft.client.Camera;
+-import net.minecraft.client.renderer.GameRenderer;
++import com.mojang.blaze3d.vertex.PoseStack;
++import com.mojang.blaze3d.vertex.VertexConsumer;
++import net.minecraft.client.Minecraft;
++import net.minecraft.util.LightCoordsUtil;
++import net.minecraft.client.renderer.SubmitNodeCollector;
++import net.minecraft.client.renderer.rendertype.RenderTypes;
++import net.minecraft.client.renderer.state.level.LevelRenderState;
++import net.minecraft.client.renderer.texture.OverlayTexture;
++import net.minecraft.resources.Identifier;
++import net.minecraft.util.Mth;
++import net.minecraft.world.phys.Vec3;
+
+-/** End-sea rendering is disabled on Fabric until a compatible shader pipeline is available. */
++/** Camera-relative planes, world-anchored UVs. Leave blending, depth and fog to the active world pipeline. */
+ public final class EndSeaRenderer {
++    private static final Identifier MIST = Identifier.withDefaultNamespace("textures/environment/end_sky.png");
++    private static final Identifier STARS = Identifier.withDefaultNamespace("textures/entity/end_portal/end_portal.png");
++
+     private EndSeaRenderer() {
+     }
+
+     public static void tick() {
++        // Animation uses the render state's interpolated game time.
++    }
++
++    public static void submit(PoseStack stack, SubmitNodeCollector collector, LevelRenderState state) {
++        var level = Minecraft.getInstance().level;
++        if (level == null) return;
++        var sea = EndSeaPhysicsData.of(level);
++        if (sea == null) return;
++
++        Vec3 camera = state.cameraRenderState.pos;
++        float y = (float) (sea.startY() - camera.y);
++        float direction = sea.depthGradient() < 0 ? -1 : 1;
++        double drift = (state.gameTime % 2000 + state.worldPartialTicks) / 2000.0;
++        // Two half-block parallax layers rather than Veil's 48-pass shadow volume.
++        layer(stack, collector, camera, y - direction, MIST, 0xc049adc9, 64, -drift);
++        layer(stack, collector, camera, y - direction * 0.5f, STARS, 0x3f79faff, 25, drift);
++        layer(stack, collector, camera, y, MIST, 0x713bdae6, 32, drift);
++    }
++
++    private static void layer(PoseStack stack, SubmitNodeCollector collector, Vec3 camera, float y,
++                              Identifier texture, int color, int period, double drift) {
++        float u = (float) Mth.frac(camera.x / period);
++        float v = (float) Mth.frac(camera.z / period + drift);
++        // Entity fog is calculated at vertices. A single horizon-sized quad
++        // interpolates full distance fog over even the pixel under the camera.
++        int radius = Minecraft.getInstance().options.getEffectiveRenderDistance() * 16 + 16;
++        collector.submitCustomGeometry(stack, RenderTypes.entityTranslucentEmissive(texture), (pose, vertices) -> {
++            for (int x = -radius; x < radius; x += 16) {
++                float left = u + (float) x / period;
++                float right = u + (float) (x + 16) / period;
++                for (int z = -radius; z < radius; z += 16) {
++                    float near = v + (float) z / period;
++                    float far = v + (float) (z + 16) / period;
++                    vertex(pose, vertices, x, y, z, left, near, color);
++                    vertex(pose, vertices, x, y, z + 16, left, far, color);
++                    vertex(pose, vertices, x + 16, y, z + 16, right, far, color);
++                    vertex(pose, vertices, x + 16, y, z, right, near, color);
++                }
++            }
++        });
+     }
+
+-    public static void render(Camera camera, GameRenderer gameRenderer) {
++    private static void vertex(PoseStack.Pose pose, VertexConsumer vertices, float x, float y, float z,
++                               float u, float v, int color) {
++        vertices.addVertex(pose, x, y, z).setColor(color).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY)
++                .setLight(LightCoordsUtil.FULL_BRIGHT).setNormal(pose, 0, y > 0 ? -1 : 1, 0);
+     }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/entities/honey_glue/HoneyGlueEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/entities/honey_glue/HoneyGlueEntity.java
 index 7b5b331..b2798be 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/entities/honey_glue/HoneyGlueEntity.java
@@ -3614,6 +3694,47 @@ index 0000000..be9237e
 +        load.call(target, input);
 +    }
 +}
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/end_sea/LevelRendererMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/end_sea/LevelRendererMixin.java
+index 056550b..cd43984 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/end_sea/LevelRendererMixin.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/end_sea/LevelRendererMixin.java
+@@ -1,12 +1,10 @@
+ package dev.simulated_team.simulated.mixin.end_sea;
+
+-import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
+-import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
++import com.mojang.blaze3d.vertex.PoseStack;
+ import dev.simulated_team.simulated.content.end_sea.EndSeaRenderer;
+-import net.minecraft.client.Minecraft;
+ import net.minecraft.client.renderer.LevelRenderer;
+-import net.minecraft.client.renderer.state.level.CameraRenderState;
+-import org.joml.Vector4f;
++import net.minecraft.client.renderer.SubmitNodeCollector;
++import net.minecraft.client.renderer.state.level.LevelRenderState;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.injection.At;
+ import org.spongepowered.asm.mixin.injection.Inject;
+@@ -14,17 +12,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+ @Mixin(LevelRenderer.class)
+ public class LevelRendererMixin {
+-
+-    /**
+-     * 26.3 把 {@code renderLevel} 拆成了 {@code render}：矩阵参数被收进 {@link CameraRenderState}，
+-     * {@code DeltaTracker} 也不再出现在签名里。
+-     */
+-    @Inject(method = "render", at = @At("RETURN"))
+-    public void render(final GraphicsResourceAllocator resourceAllocator, final boolean renderOutline,
+-                       final CameraRenderState cameraState, final GpuBufferSlice terrainFog, final Vector4f fogColor,
+-                       final boolean shouldRenderSky, final boolean consistentDepthRequired, final CallbackInfo ci) {
+-        final Minecraft minecraft = Minecraft.getInstance();
+-        EndSeaRenderer.render(minecraft.gameRenderer.mainCamera(), minecraft.gameRenderer);
++    @Inject(method = "submitTransientBlocks", at = @At("TAIL"))
++    private void simulated$submitEndSea(PoseStack stack, SubmitNodeCollector collector, LevelRenderState state, CallbackInfo ci) {
++        EndSeaRenderer.submit(stack, collector, state);
+     }
+-
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java
 index f3c5cac..3246a8d 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/hold_interaction/LocalPlayerMixin.java

@@ -15,6 +15,7 @@ import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import dev.simulated_team.simulated.compat.create.PlotKinetics;
+import dev.simulated_team.simulated.content.end_sea.EndSeaPhysicsData;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -99,6 +100,7 @@ public final class VisualParityClientTest implements FabricClientGameTest {
             }
             levitite(context, server);
             balloon(context, server);
+            endSea(context, server);
             System.out.println("VISUAL_OK");
         } finally {
             context.restoreDefaultGameOptions();
@@ -270,6 +272,28 @@ public final class VisualParityClientTest implements FabricClientGameTest {
         if (embers == 0) throw new AssertionError("No hot-air embers inside the envelope");
         server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(burner, Blocks.AIR.defaultBlockState()));
         context.waitFor(c -> c.level.isEmptyBlock(burner));
+    }
+
+    private static void endSea(ClientGameTestContext context, TestServerContext server) {
+        server.runOnServer(mc -> mc.getPlayerList().getPlayers().getFirst()
+                .teleportTo(mc.getLevel(Level.END), 350, -34, 350, Set.of(), 0, 55, false));
+        context.waitFor(c -> c.level != null && c.level.dimension() == Level.END && c.player != null
+                && c.player.getY() < -33 && c.gui.screen() == null);
+        context.runOnClient(c -> {
+            var sea = EndSeaPhysicsData.of(c.level);
+            if (sea == null || sea.startY() != -40) throw new AssertionError("Missing End Sea data");
+        });
+        context.waitTicks(30);
+        var sea = screenshot(context, "end-sea");
+        int seaPixels = 0;
+        for (int x = sea.getWidth() / 4; x < sea.getWidth() * 3 / 4; x++) {
+            for (int y = sea.getHeight() / 4; y < sea.getHeight() * 3 / 4; y++) {
+                int p = sea.getRGB(x, y);
+                if ((p & 255) > 40 && (p >> 8 & 255) > (p >> 16 & 255) + 10) seaPixels++;
+            }
+        }
+        System.out.println("VISUAL seaPixels=" + seaPixels);
+        if (seaPixels < sea.getWidth() * sea.getHeight() / 20) throw new AssertionError("Invisible End Sea");
     }
 
     private static int spinning(Level level, BlockPos center) {
