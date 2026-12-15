@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   build:
-    if: github.event.created
+    if: github.event.created && github.event.repository.private && github.repository == 'Teto-Industries/Create-Fly'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,13 +22,16 @@ jobs:
           cache: gradle
       - name: Build Create Fly and the physics stack
         run: scripts/dev build
-      # The physics bundle contains reserved assets. Only distribute standalone Create Fly.
+      - name: Collect the client, server and physics JARs
+        run: |
+          mkdir jars
+          cp build/libs/create-fly-26.3-6.0.9-3{,-server}.jar jars/
+          cp .suite/aeronautics/build/libs/create-aeronautics-4in1-fabric-26.3-1.3.0.jar jars/
+          cp .suite/sable/build/libs/sable-fabric-26.3-3.0.0.jar jars/
       - uses: actions/upload-artifact@v4
         with:
-          name: create-fly
-          path: |
-            build/libs/create-fly-*.jar
-            !build/libs/*-sources.jar
+          name: create-aeronautics
+          path: jars/*.jar
           if-no-files-found: error
 
   release:
@@ -40,16 +43,19 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: create-fly
+          name: create-aeronautics
           path: jars
-      - name: Publish standalone alpha
+      - name: Publish private alpha
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: >-
           gh release create "$TAG" jars/*.jar --verify-tag --prerelease
-          --title "Create Fly 26.3 — Alpha ${TAG##*.}"
-          --notes "Standalone Create Fly for Fabric 26.3 and Java 25.
-          Install the regular JAR on clients or the -server JAR on a dedicated server, not both.
-          The Aeronautics physics bundle is not included. Test on a disposable world or backup."
+          --title "Create Fly + Aeronautics 26.3 — Alpha ${TAG##*.}"
+          --notes "Private testing only. Use Fabric Loader 0.20.1, Fabric API 0.168.0+26.3 and Java 25.
+          Install the regular Create Fly JAR on clients or the -server JAR on a dedicated server, not both.
+          On both sides, add the Aeronautics bundle and the separate Sable JAR.
+          The bundle includes Simulated and Offroad, not Sable.
+          Test on a disposable world. Do not redistribute.
+          See the bundled license notices and [Sable terms](https://polyformproject.org/licenses/shield/1.0.0/)."
