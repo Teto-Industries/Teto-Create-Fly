@@ -1073,12 +1073,86 @@ index bbb0332..69207bf 100644
      }
 
      /**
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotMaterials.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotMaterials.java
+new file mode 100644
+index 0000000..889d68e
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotMaterials.java
+@@ -0,0 +1,68 @@
++package dev.ryanhcode.sable.sublevel.render;
++
++import com.mojang.blaze3d.vertex.BufferBuilder;
++import dev.ryanhcode.sable.platform.SableLoaderPlatform;
++import it.unimi.dsi.fastutil.objects.Object2IntMap;
++import net.minecraft.world.level.block.state.BlockState;
++
++import java.lang.invoke.MethodHandle;
++import java.lang.invoke.MethodHandles;
++import java.lang.invoke.MethodType;
++
++/** Optional Iris 1.11 terrain API. A new pipeline owns a new material map, even for the same pack. */
++final class PlotMaterials {
++    private static final PlotMaterials IRIS = SableLoaderPlatform.INSTANCE.isModLoaded("iris") ? new PlotMaterials() : null;
++    private final MethodHandle generation, active, blockIds, begin, end;
++
++    private PlotMaterials() {
++        try {
++            var lookup = MethodHandles.publicLookup();
++            var iris = Class.forName("net.irisshaders.iris.Iris");
++            var manager = iris.getMethod("getPipelineManager");
++            generation = MethodHandles.filterReturnValue(lookup.unreflect(manager),
++                    lookup.unreflect(manager.getReturnType().getMethod("getVersionCounterForSodiumShaderReload")));
++            active = lookup.findStatic(iris, "isPackInUseQuick", MethodType.methodType(boolean.class));
++            var settings = Class.forName("net.irisshaders.iris.shaderpack.materialmap.WorldRenderingSettings");
++            blockIds = lookup.unreflect(settings.getMethod("getBlockStateIds")).bindTo(settings.getField("INSTANCE").get(null));
++            var builder = Class.forName("net.irisshaders.iris.vertices.BlockSensitiveBufferBuilder");
++            begin = lookup.findVirtual(builder, "beginBlock", MethodType.methodType(void.class,
++                    int.class, byte.class, byte.class, int.class, int.class, int.class));
++            end = lookup.findVirtual(builder, "endBlock", MethodType.methodType(void.class));
++        } catch (ReflectiveOperationException e) {
++            throw new IllegalStateException("Cannot access Iris terrain API", e);
++        }
++    }
++
++    static int generation() {
++        try {
++            return IRIS != null && (boolean) IRIS.active.invokeExact() ? (int) IRIS.generation.invokeExact() : -1;
++        } catch (Throwable failure) {
++            throw new IllegalStateException("Cannot read Iris pipeline", failure);
++        }
++    }
++
++    @SuppressWarnings("unchecked") // WorldRenderingSettings.getBlockStateIds returns Object2IntMap<BlockState>.
++    static Object2IntMap<BlockState> ids() {
++        try {
++            return (Object2IntMap<BlockState>) IRIS.blockIds.invokeExact();
++        } catch (Throwable failure) {
++            throw new IllegalStateException("Cannot read Iris block IDs", failure);
++        }
++    }
++
++    static void begin(BufferBuilder builder, int id, boolean fluid, int emission, int x, int y, int z) {
++        try {
++            IRIS.begin.invoke(builder, id, (byte) (fluid ? 1 : 0), (byte) emission, x, y, z);
++        } catch (Throwable failure) {
++            throw new IllegalStateException("Cannot start Iris block", failure);
++        }
++    }
++
++    static void end(BufferBuilder builder) {
++        try {
++            IRIS.end.invoke(builder);
++        } catch (Throwable failure) {
++            throw new IllegalStateException("Cannot finish Iris block", failure);
++        }
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java
 new file mode 100644
-index 0000000..f5cc1f9
+index 0000000..322c5bc
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,247 @@
 +package dev.ryanhcode.sable.sublevel.render;
 +
 +import com.mojang.blaze3d.systems.RenderSystem;
@@ -1090,10 +1164,13 @@ index 0000000..f5cc1f9
 +import com.mojang.renderpearl.api.buffers.GpuBuffer;
 +import com.mojang.renderpearl.api.pipeline.IndexType;
 +import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
++import com.mojang.renderpearl.api.vertex.VertexFormat;
 +import dev.ryanhcode.sable.sublevel.ClientSubLevel;
++import it.unimi.dsi.fastutil.objects.Object2IntMap;
 +import net.fabricmc.fabric.api.client.renderer.v1.Renderer;
 +import net.minecraft.client.Minecraft;
 +import net.minecraft.client.renderer.texture.OverlayTexture;
++import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 +import net.minecraft.client.renderer.StagedVertexBuffer;
 +import net.minecraft.client.renderer.block.FluidRenderer;
 +import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
@@ -1102,6 +1179,7 @@ index 0000000..f5cc1f9
 +import net.minecraft.core.BlockPos;
 +import net.minecraft.core.SectionPos;
 +import net.minecraft.world.level.block.RenderShape;
++import net.minecraft.world.level.block.state.BlockState;
 +import net.minecraft.world.level.chunk.LevelChunkSection;
 +import net.minecraft.world.phys.Vec3;
 +
@@ -1112,7 +1190,14 @@ index 0000000..f5cc1f9
 +public final class PlotSectionMesh implements AutoCloseable {
 +    private static int liveBuffers;
 +    private final EnumMap<ChunkSectionLayer, Layer> layers = new EnumMap<>(ChunkSectionLayer.class);
-+    public final int revision;
++    private final int revision;
++    private final VertexFormat format = RenderTypes.solidMovingBlock().format();
++    private final int shaderGeneration = PlotMaterials.generation();
++
++    public boolean matches(int revision) {
++        return this.revision == revision && format == RenderTypes.solidMovingBlock().format()
++                && shaderGeneration == PlotMaterials.generation();
++    }
 +
 +    private PlotSectionMesh(int revision) {
 +        this.revision = revision;
@@ -1142,7 +1227,7 @@ index 0000000..f5cc1f9
 +        var renderer = Renderer.get();
 +        var blocks = renderer.altModelBlockRenderer(client.options.ambientOcclusion().get(), true, client.getBlockColors());
 +        var fluids = new FluidRenderer(client.getModelManager().getFluidStateModelSet());
-+        try (var output = new Builders()) {
++        try (var output = new Builders(mesh.shaderGeneration >= 0 ? PlotMaterials.ids() : null)) {
 +            var emitter = renderer.quadEmitter(quad -> quad.buffer(OverlayTexture.NO_OVERLAY,
 +                    output.get(quad.chunkLayer())));
 +            var pos = new BlockPos.MutableBlockPos();
@@ -1153,10 +1238,14 @@ index 0000000..f5cc1f9
 +                pos.setWithOffset(origin, x, y, z);
 +                var fluid = state.getFluidState();
 +                if (!fluid.isEmpty()) {
++                    if (output.ids != null) output.begin(fluid.createLegacyBlock(), true, state.getLightEmission(), x, y, z);
 +                    fluids.tesselate(level, pos, output::get, state, fluid);
++                    output.end();
 +                }
 +                if (state.getRenderShape() == RenderShape.MODEL) {
++                    if (output.ids != null) output.begin(state, false, state.getLightEmission(), x, y, z);
 +                    blocks.tesselateBlock(emitter, x, y, z, level, pos, state, models.get(state), state.getSeed(pos));
++                    output.end();
 +                }
 +            }
 +            output.builders.forEach((layer, builder) -> {
@@ -1194,23 +1283,56 @@ index 0000000..f5cc1f9
 +        final EnumMap<ChunkSectionLayer, ByteBufferBuilder> storage = new EnumMap<>(ChunkSectionLayer.class);
 +        final EnumMap<ChunkSectionLayer, BufferBuilder> builders = new EnumMap<>(ChunkSectionLayer.class);
 +
++        final Object2IntMap<BlockState> ids;
++        private int id, emission, x, y, z, started;
++        private boolean fluid;
++
++        Builders(Object2IntMap<BlockState> ids) {
++            this.ids = ids;
++        }
++
++        void begin(BlockState state, boolean fluid, int emission, int x, int y, int z) {
++            id = ids.getOrDefault(state, -1);
++            this.fluid = fluid;
++            this.emission = emission;
++            this.x = x;
++            this.y = y;
++            this.z = z;
++        }
++
++        void end() {
++            if (started == 0) return;
++            builders.forEach((layer, builder) -> {
++                if ((started & (1 << layer.ordinal())) != 0) PlotMaterials.end(builder);
++            });
++            started = 0;
++        }
++
 +        BufferBuilder get(ChunkSectionLayer layer) {
-+            return builders.computeIfAbsent(layer, key -> {
++            var builder = builders.computeIfAbsent(layer, key -> {
 +                var buffer = new ByteBufferBuilder(16384);
 +                storage.put(key, buffer);
 +                return new BufferBuilder(buffer, PrimitiveTopology.QUADS, type(key).format());
 +            });
++            // A model can emit into several layers and create a builder mid-block.
++            int bit = 1 << layer.ordinal();
++            if (ids != null && (started & bit) == 0) {
++                PlotMaterials.begin(builder, id, fluid, emission, x, y, z);
++                started |= bit;
++            }
++            return builder;
 +        }
 +
 +        @Override
 +        public void close() {
++            end();
 +            storage.values().forEach(ByteBufferBuilder::close);
 +        }
 +    }
 +
 +    private static final class Layer implements AutoCloseable {
 +        final MeshData.SortState sort;
-+        final net.minecraft.client.renderer.texture.TextureAtlasSprite[] sprites;
++        final TextureAtlasSprite[] sprites;
 +        StagedVertexBuffer.ExecuteInfo draw;
 +        Vec3 lastEye;
 +
@@ -2257,7 +2379,7 @@ index c90ac2b..06800d4 100644
 
      @Override
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
-index e5fb954..ff3a881 100644
+index e5fb954..51d1bf5 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
 @@ -1,435 +1,75 @@
@@ -2401,7 +2523,7 @@ index e5fb954..ff3a881 100644
 +    public PlotSectionMesh mesh(long node, LevelChunkSection section, Vec3 eye) {
 +        int revision = body.getPlot().sable$getRenderRevision(node);
 +        var mesh = meshes.get(node);
-+        if (mesh == null || mesh.revision != revision) {
++        if (mesh == null || !mesh.matches(revision)) {
 +            evict(node);
 +            mesh = PlotSectionMesh.compile(body, node, section, revision, eye);
 +            meshes.put(node, mesh);
