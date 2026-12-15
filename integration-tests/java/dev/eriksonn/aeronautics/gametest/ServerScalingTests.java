@@ -18,7 +18,6 @@ import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -72,6 +71,13 @@ public final class ServerScalingTests {
                     || level.getChunkAt(plot) != actual || cache.getChunkNow(pos.x(), pos.z()) != actual) {
                 throw helper.assertionException("Plot chunk replaced by terrain");
             }
+            var adjacent = plot.east(16);
+            var next = ChunkPos.containing(adjacent);
+            if (!level.getChunkAt(adjacent).isEmpty()) throw helper.assertionException("Expected empty neighbor");
+            body.getPlot().ensureChunkAt(next);
+            if (level.getChunkAt(adjacent) != container.getChunk(next)) {
+                throw helper.assertionException("Empty plot chunk still cached after allocation");
+            }
             var section = actual.getSection(actual.getSectionIndex(plot.getY()));
             level.setBlockAndUpdate(plot, Blocks.OAK_LEAVES.defaultBlockState());
             if (!section.isRandomlyTickingBlocks()) throw helper.assertionException("Missing leaf ticks");
@@ -80,11 +86,18 @@ public final class ServerScalingTests {
         } finally {
             container.removeSubLevel(body, SubLevelRemovalReason.REMOVED);
         }
-        // Vanilla can reuse its last FULL result until the end of this tick.
-        // The Lithium hook must bypass that cache even for same-tick reuse.
-        if (cache.getChunkNow(pos.x(), pos.z()) != null
-                || (FabricLoader.getInstance().isModLoaded("lithium") && !level.getChunkAt(plot).isEmpty())) {
+        if (cache.getChunkNow(pos.x(), pos.z()) != null || !level.getChunkAt(plot).isEmpty()) {
             throw helper.assertionException("Plot chunk still cached after removal");
+        }
+        var replacement = container.allocateNewSubLevel(body.logicalPose());
+        try {
+            if (!replacement.getPlot().contains(pos)) throw helper.assertionException("Expected address reuse");
+            replacement.getPlot().ensureChunkAt(pos);
+            if (level.getChunkAt(plot) != container.getChunk(pos)) {
+                throw helper.assertionException("Wrong chunk after plot address reuse");
+            }
+        } finally {
+            container.removeSubLevel(replacement, SubLevelRemovalReason.REMOVED);
         }
         helper.succeed();
     }
