@@ -119,6 +119,9 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
         var freeze = (PlayerFreezeExtension) player;
         var start = player.position();
         var target = start.add(0, 3, 0);
+        var originalInput = player.input.keyPresses;
+        var lastSent = player.getLastSentInput();
+        var changed = new Input(!lastSent.forward(), false, false, false, false, false, false);
         try {
             var center = deck.getPlot().getCenterBlock();
             deck.logicalPose().position().set(target.x, target.y, target.z);
@@ -132,13 +135,27 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
                     || !deck.getUniqueId().equals(freeze.sable$getFrozenToSubLevel())) {
                 throw new AssertionError("Player ticked before deck finalized");
             }
+            player.input.keyPresses = changed;
+            for (int i = 0; i < 165; ++i) player.sendChanges();
+            if (!player.getLastSentInput().equals(lastSent) || freeze.sable$getFrozenToSubLevel() == null) {
+                throw new AssertionError("Movement sync advanced while waiting for the deck");
+            }
             player.setDeltaMovement(Vec3.ZERO);
             deck.setFinalized();
             player.tick();
             if (freeze.sable$getFrozenToSubLevel() != null || player.position().distanceTo(target) > 0.1) {
                 throw new AssertionError("Player did not rejoin deck at " + target + ": " + player.position());
             }
+            // The synthetic deck only exists on this client. Resume in world coordinates.
+            ((EntityMovementExtension) player).sable$setTrackingSubLevel(null);
+            player.setPos(start);
+            player.input.keyPresses = changed;
+            player.sendChanges();
+            if (!player.getLastSentInput().equals(changed)) {
+                throw new AssertionError("Movement sync did not resume on deck finalization");
+            }
         } finally {
+            player.input.keyPresses = originalInput;
             freeze.sable$freezeTo(null, null);
             ((EntityMovementExtension) player).sable$setTrackingSubLevel(null);
             player.setPos(start);

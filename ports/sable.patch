@@ -424,10 +424,10 @@ index 71c284f..71b1a4c 100644
          poseStack.pushPose();
 
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/player_freezing/LocalPlayerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/player_freezing/LocalPlayerMixin.java
-index 1fcd1a6..b427a22 100644
+index 1fcd1a6..dded28e 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/player_freezing/LocalPlayerMixin.java
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/player_freezing/LocalPlayerMixin.java
-@@ -1,47 +1,30 @@
+@@ -1,47 +1,37 @@
  package dev.ryanhcode.sable.mixin.player_freezing;
 
 -import com.mojang.authlib.GameProfile;
@@ -450,13 +450,18 @@ index 1fcd1a6..b427a22 100644
 -
 -    public LocalPlayerMixin(final Level level, final GameProfile gameProfile) {
 -        super(level, gameProfile);
--    }
--
++public abstract class LocalPlayerMixin implements PlayerFreezeExtension {
++    // sendChanges runs independently of tick, including the passenger movement path.
++    @ModifyExpressionValue(method = "sendChanges", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/client/multiplayer/ClientPacketListener;hasClientLoaded()Z"))
++    private boolean sable$canSendMovement(final boolean loaded) {
++        return loaded && this.sable$getFrozenToSubLevel() == null;
+     }
+
 -    // PORT-NOTE(mc26.1): LocalPlayer.tick no longer gates on Level.hasChunkAt — the tick gate is now
 -    // ClientPacketListener.hasClientLoaded(); the freeze hook redirects that check instead.
 -    @Redirect(method = "tick", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/multiplayer/ClientPacketListener;hasClientLoaded()Z"))
 -    private boolean sable$freezeTicking(final ClientPacketListener instance) {
-+public abstract class LocalPlayerMixin implements PlayerFreezeExtension {
 +    @ModifyExpressionValue(method = "tick", at = @At(value = "INVOKE",
 +            target = "Lnet/minecraft/client/multiplayer/ClientPacketListener;hasClientLoaded()Z"))
 +    private boolean sable$waitForDeck(final boolean loaded) {
@@ -490,6 +495,18 @@ index 1fcd1a6..b427a22 100644
 +        return loaded;
      }
  }
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/player_freezing/PlayerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/player_freezing/PlayerMixin.java
+index 0d98116..eb9c8fc 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/player_freezing/PlayerMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/player_freezing/PlayerMixin.java
+@@ -63,6 +63,7 @@ public abstract class PlayerMixin extends Entity implements PlayerFreezeExtensio
+
+     @Override
+     public void sable$freezeTo(final UUID subLevelID, final Vector3dc localPosition) {
++        this.sable$frozenTicks = 0;
+         this.sable$frozenToSubLevel = subLevelID;
+         this.sable$frozenToSubLevelAnchor = localPosition;
+
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/stop_lightning/ServerLevelMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/stop_lightning/ServerLevelMixin.java
 index 1828759..774d4c8 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/stop_lightning/ServerLevelMixin.java
