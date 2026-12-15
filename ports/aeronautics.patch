@@ -312,10 +312,10 @@ index bcde8c6..be56006 100644
          return 1;
      }
 diff --git a/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json b/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
-index 63f9019..613b792 100644
+index 63f9019..d18d136 100644
 --- a/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
 +++ b/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
-@@ -4,15 +4,11 @@
+@@ -4,15 +4,12 @@
    "package": "dev.eriksonn.aeronautics.gametest.mixin",
    "compatibilityLevel": "JAVA_25",
    "mixins": [
@@ -330,15 +330,16 @@ index 63f9019..613b792 100644
 -    "PlungerLauncherItemModelProbe",
 -    "PlungerRopeRenderProbe",
 -    "PlungerWorldProjectionProbe"
++    "DirectEntityRenderProbe",
 +    "SkullRenderProbe"
    ],
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..36cd2eb 100644
+index d94a701..bf48af1 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,18 @@
+@@ -6,16 +6,19 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -355,6 +356,7 @@ index d94a701..36cd2eb 100644
 -      "dev.eriksonn.aeronautics.gametest.Issue6ClientGameTest",
 +      "com.zurrtum.create.gametest.ModifierClientGameTest",
 +      "com.zurrtum.create.gametest.ClipboardClientGameTest",
++      "dev.eriksonn.aeronautics.gametest.DirectEntityRenderGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientSkullRenderGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientPhysicsCollisionGameTest",
 +      "dev.eriksonn.aeronautics.gametest.LateJoinClientGameTest",

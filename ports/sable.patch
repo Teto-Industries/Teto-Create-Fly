@@ -261,6 +261,22 @@ index 6c9d09d..bbf0a42 100644
      @Override
      public void sable$setSubLevelOrientation(Quaternionf orientation) {
          this.sable$orientation = orientation;
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/LevelRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/LevelRendererMixin.java
+index 71c284f..71b1a4c 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/LevelRendererMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/entity/entity_rotations_and_riding/LevelRendererMixin.java
+@@ -33,6 +33,11 @@ public class LevelRendererMixin {
+         final Quaternionf orientation = transformation.sable$getSubLevelOrientation();
+         final Vector3f scale = transformation.sable$getSubLevelScale();
+         final Vector3f pivot = transformation.sable$getSubLevelPivot();
++        // EntityCulling and other renderers can submit states without dispatcher extraction.
++        if (pivot == null || scale == null || orientation == null) {
++            original.call(instance, renderState, camera, x, y, z, poseStack, submitNodeCollector);
++            return;
++        }
+
+         poseStack.pushPose();
+
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
 index 3143252..4b65f1b 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
