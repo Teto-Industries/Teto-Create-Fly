@@ -50,12 +50,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        run: >-
-          gh release create "$TAG" jars/*.jar --verify-tag --prerelease
-          --title "Create Fly + Aeronautics 26.3 — Alpha ${TAG##*.}"
-          --notes "Private testing only. Use Fabric Loader 0.20.1, Fabric API 0.168.0+26.3 and Java 25.
-          Install the regular Create Fly JAR on clients or the -server JAR on a dedicated server, not both.
-          On both sides, add the Aeronautics bundle and the separate Sable JAR.
-          The bundle includes Simulated and Offroad, not Sable.
-          Test on a disposable world. Do not redistribute.
-          See the bundled license notices and [Sable terms](https://polyformproject.org/licenses/shield/1.0.0/)."
+        run: |
+          gh release create "$TAG" jars/*.jar --verify-tag --prerelease \
+            --title "Create Fly + Aeronautics 26.3 — Alpha ${TAG##*.}" \
+            --notes-file - <<'NOTES'
+          - Create Fly for Fabric 26.3
+          - Airships and propellers with Aeronautics
+          - Vehicle physics and controls with Simulated, Offroad and Sable
+
+          **Install:** Create Fly (client or `-server`) + Aeronautics bundle + Sable
+
+          Java 25 · Fabric Loader 0.20.1 · Fabric API 0.168.0+26.3 · [Sable terms](https://polyformproject.org/licenses/shield/1.0.0/)
+          NOTES
