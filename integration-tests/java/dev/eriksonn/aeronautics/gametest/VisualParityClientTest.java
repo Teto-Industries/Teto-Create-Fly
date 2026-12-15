@@ -366,12 +366,28 @@ public final class VisualParityClientTest implements FabricClientGameTest {
             if (sea == null || sea.startY() != -40) throw new AssertionError("Missing End Sea data");
         });
         context.waitTicks(30);
-        var sea = screenshot(context, "end-sea");
+        checkSea(screenshot(context, "end-sea"), false);
+        boolean improved = context.computeOnClient(c -> c.options.improvedTransparency().get());
+        context.runOnClient(c -> c.options.improvedTransparency().set(false));
+        try {
+            server.runOnServer(mc -> mc.getPlayerList().getPlayers().getFirst()
+                    .teleportTo(mc.getLevel(Level.END), 350, -49, 350, Set.of(), 0, -55, false));
+            context.waitFor(c -> c.player.getY() < -48 && c.player.getXRot() < -50);
+            checkSea(screenshot(context, "end-sea-below"), true);
+        } finally {
+            context.runOnClient(c -> c.options.improvedTransparency().set(improved));
+        }
+    }
+
+    private static void checkSea(BufferedImage sea, boolean below) {
         int seaPixels = 0;
         for (int x = sea.getWidth() / 4; x < sea.getWidth() * 3 / 4; x++) {
             for (int y = sea.getHeight() / 4; y < sea.getHeight() * 3 / 4; y++) {
                 int p = sea.getRGB(x, y);
-                if ((p & 255) > 40 && (p >> 8 & 255) > (p >> 16 & 255) + 10) seaPixels++;
+                // The dark blue mist is in front from below, not the cyan surface.
+                int blue = p & 255;
+                int red = p >> 16 & 255;
+                if (below ? blue > 80 && blue > red + 50 : blue > 40 && (p >> 8 & 255) > red + 10) seaPixels++;
             }
         }
         System.out.println("VISUAL seaPixels=" + seaPixels);

@@ -3299,17 +3299,19 @@ index b4171cd..5579e9b 100644
          }
      }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/end_sea/EndSeaRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/end_sea/EndSeaRenderer.java
-index 1242778..dca8f67 100644
+index 1242778..d71c4ca 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/end_sea/EndSeaRenderer.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/end_sea/EndSeaRenderer.java
-@@ -1,16 +1,71 @@
+@@ -1,16 +1,102 @@
  package dev.simulated_team.simulated.content.end_sea;
 
 -import net.minecraft.client.Camera;
 -import net.minecraft.client.renderer.GameRenderer;
 +import com.mojang.blaze3d.vertex.PoseStack;
 +import com.mojang.blaze3d.vertex.VertexConsumer;
++import it.unimi.dsi.fastutil.ints.IntArrayList;
 +import net.minecraft.client.Minecraft;
++import net.minecraft.client.renderer.OrderedSubmitNodeCollector;
 +import net.minecraft.util.LightCoordsUtil;
 +import net.minecraft.client.renderer.SubmitNodeCollector;
 +import net.minecraft.client.renderer.rendertype.RenderTypes;
@@ -3317,9 +3319,13 @@ index 1242778..dca8f67 100644
 +import net.minecraft.client.renderer.texture.OverlayTexture;
 +import net.minecraft.resources.Identifier;
 +import net.minecraft.util.Mth;
++import net.minecraft.world.phys.AABB;
 +import net.minecraft.world.phys.Vec3;
 
 -/** End-sea rendering is disabled on Fabric until a compatible shader pipeline is available. */
++import java.util.Arrays;
++import java.util.Comparator;
++
 +/** Camera-relative planes, world-anchored UVs. Leave blending, depth and fog to the active world pipeline. */
  public final class EndSeaRenderer {
 +    private static final Identifier MIST = Identifier.withDefaultNamespace("textures/environment/end_sky.png");
@@ -3341,25 +3347,50 @@ index 1242778..dca8f67 100644
 +        Vec3 camera = state.cameraRenderState.pos;
 +        float y = (float) (sea.startY() - camera.y);
 +        float direction = sea.depthGradient() < 0 ? -1 : 1;
++        int radius = Minecraft.getInstance().options.getEffectiveRenderDistance() * 16 + 16;
++        if (Math.abs(y) > radius + 1) return;
++
++        // The three layers share one conservative visibility test per tile.
++        var frustum = state.cameraRenderState.cullFrustum;
++        double bottom = Math.min(sea.startY(), sea.startY() - direction);
++        if (!frustum.isVisible(new AABB(camera.x - radius, bottom, camera.z - radius,
++                camera.x + radius, bottom + 1, camera.z + radius))) return;
++        var tiles = new IntArrayList();
++        for (int x = -radius; x < radius; x += 16) {
++            for (int z = -radius; z < radius; z += 16) {
++                if (frustum.isVisible(new AABB(camera.x + x, bottom, camera.z + z,
++                        camera.x + x + 16, bottom + 1, camera.z + z + 16))) {
++                    tiles.add(x);
++                    tiles.add(z);
++                }
++            }
++        }
++        if (tiles.isEmpty()) return;
++
 +        double drift = (state.gameTime % 2000 + state.worldPartialTicks) / 2000.0;
-+        // Two half-block parallax layers rather than Veil's 48-pass shadow volume.
-+        layer(stack, collector, camera, y - direction, MIST, 0xc049adc9, 64, -drift);
-+        layer(stack, collector, camera, y - direction * 0.5f, STARS, 0x3f79faff, 25, drift);
-+        layer(stack, collector, camera, y, MIST, 0x713bdae6, 32, drift);
++        // Separate orders keep the two mist passes from batching across the stars
++        // with classic transparency, including when the camera is inside the sea.
++        Layer[] layers = {
++                new Layer(y - direction, MIST, 0xc049adc9, 64, -drift),
++                new Layer(y - direction * 0.5f, STARS, 0x3f79faff, 25, drift),
++                new Layer(y, MIST, 0x713bdae6, 32, drift)
++        };
++        Arrays.sort(layers, Comparator.comparingDouble(layer -> -Math.abs(layer.y)));
++        for (int i = 0; i < layers.length; i++) {
++            layers[i].submit(stack, collector.order(i), camera, tiles);
++        }
 +    }
 +
-+    private static void layer(PoseStack stack, SubmitNodeCollector collector, Vec3 camera, float y,
-+                              Identifier texture, int color, int period, double drift) {
-+        float u = (float) Mth.frac(camera.x / period);
-+        float v = (float) Mth.frac(camera.z / period + drift);
-+        // Entity fog is calculated at vertices. A single horizon-sized quad
-+        // interpolates full distance fog over even the pixel under the camera.
-+        int radius = Minecraft.getInstance().options.getEffectiveRenderDistance() * 16 + 16;
-+        collector.submitCustomGeometry(stack, RenderTypes.entityTranslucentEmissive(texture), (pose, vertices) -> {
-+            for (int x = -radius; x < radius; x += 16) {
-+                float left = u + (float) x / period;
-+                float right = u + (float) (x + 16) / period;
-+                for (int z = -radius; z < radius; z += 16) {
++    private record Layer(float y, Identifier texture, int color, int period, double drift) {
++        void submit(PoseStack stack, OrderedSubmitNodeCollector collector, Vec3 camera, IntArrayList tiles) {
++            float u = (float) Mth.frac(camera.x / period);
++            float v = (float) Mth.frac(camera.z / period + drift);
++            collector.submitCustomGeometry(stack, RenderTypes.entityTranslucentEmissive(texture), (pose, vertices) -> {
++                for (int i = 0; i < tiles.size(); i += 2) {
++                    int x = tiles.getInt(i);
++                    int z = tiles.getInt(i + 1);
++                    float left = u + (float) x / period;
++                    float right = u + (float) (x + 16) / period;
 +                    float near = v + (float) z / period;
 +                    float far = v + (float) (z + 16) / period;
 +                    vertex(pose, vertices, x, y, z, left, near, color);
@@ -3367,8 +3398,8 @@ index 1242778..dca8f67 100644
 +                    vertex(pose, vertices, x + 16, y, z + 16, right, far, color);
 +                    vertex(pose, vertices, x + 16, y, z, right, near, color);
 +                }
-+            }
-+        });
++            });
++        }
      }
 
 -    public static void render(Camera camera, GameRenderer gameRenderer) {
