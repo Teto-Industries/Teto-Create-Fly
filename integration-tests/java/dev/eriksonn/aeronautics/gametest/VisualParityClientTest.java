@@ -350,6 +350,8 @@ public final class VisualParityClientTest implements FabricClientGameTest {
         }
         System.out.println("VISUAL embers=" + embers);
         if (embers == 0) throw new AssertionError("No hot-air embers inside the envelope");
+        context.runOnClient(c -> c.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(burner.above())));
+        screenshot(context, "burner");
         server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(burner, Blocks.AIR.defaultBlockState()));
         context.waitFor(c -> c.level.isEmptyBlock(burner));
     }
