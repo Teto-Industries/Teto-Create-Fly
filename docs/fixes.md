@@ -178,6 +178,40 @@ Evidence: `desktop:~/develop/teto-playtest-r2`, `lastServer.log` (159/159), `fin
 
 **Pack workaround, not an upstream fix — `480f7793`.** Cumcraft `a6f4aef` staged 69 active mods with `--voxy-with-iris`. Sodium beta.3 changed the terrain shader contract in `6b2732bcf0`. The trial uses beta.1 without BBE, More Culling or Sodium Extra. The shader runs used the renderer subset with Iris 1.11.7, Voxy 0.2.20-beta and Complementary Reimagined r5.10.1 with EuphoriaPatcher 1.11.7, not a full-pack launch. Seed 42 first-join terrain and horizon screenshots show solid terrain. No deployment or migration tested.
 
+## Alpha 6 review and combined verification
+
+Reviewed against Teto `cc9da20e`. No matching open upstream PR found on Create Fly (`c9881703`) or the pinned LyXith ports. No PR submitted. Final code `61ecbaf3`, `desktop:~/develop/teto-final2/logs/final-*.log`. Fresh `scripts/dev prepare` applied both patches to detached checkouts; build passed. Standalone Create **41/41**, combined **160/160** required server GameTests.
+
+| Owner · Teto commit · extraction paths | Reproduction and evidence |
+| --- | --- |
+| Create Fly · `dc2b446e` · DepthPyramid, FrameUniforms, IndirectDrawManager | With a non-mip sampler on unit 0, `ShaftClientGameTest` checks the rotating cull program against opposite mip-7 tiles, sampler restoration and a bobbed projection. The solid tile rejects only under pure perspective; the out-of-frustum control still rejects during bobbing. The image barrier covers mip reuse. |
+| Aeronautics `943753a3` · `5e35e13b` · `aeronautics/src/main` → `mixin/levitite/{EntityMixin,EntityFluidInteractionMixin}.java`, `resources/aeronautics.mixins.json` | `levititeEyesAtChunkEdge` checks the missing-neighbor case without loading it and excludes a null passenger box. `sealedCabinKeepsLevititeOut` checks both Levitite and water eye tags with a submerged plot hatch closed, open and closed again. |
+| Sable `113035f3` · `38c433b5` · `src/main` → `mixin/compatibility/create/ContraptionEntityRendererMixin.java`, `resources/sable.mixins.json` | A rotating plot bearing carries a non-instanced wall sign. All three profiles extracted the sign one block south of the hub with physical block light 14. The blade and tip pixel checks passed. The turntable now requires −90° < signed yaw change < −5° over three ticks. |
+| Create Fly · `61ecbaf3` · EngineImpl, GlStateTracker | Sodium/Voxy showed only sky instead of both driven shaft rows (`sodium`, `sodium2`). Restoring the four pre-`dc2b446e` files (`beforeA`), skipping the probe or disabling occlusion still failed. The GPU produced nonzero indirect counts but no samples. Clearing the parameter buffer, not rebinding the indirect command buffer, restored the sweep on radeonsi. The regression checks isolation and restoration of a foreign zero-count buffer. All eight views passed on all profiles. |
+
+**Pack staging, not gameplay:** `8bed4c73` rejects mixed renderer generations including unexpected Sodium Extra. Nine Python tests passed. Cumcraft `a6f4aef` staged 70 active client mods without shaders and 69 with Iris (`packs.out`); the GameTests used the renderer subsets, not full pack clients. `scripts/stage-server ../cumcraft/mods.json` staged 39 mods. Fresh boot and restart both logged Lithium 0.26.6 `world.chunk_access` and `world.chunk_ticking` mixins with zero ERROR/FATAL lines (`final-stage`, `/tmp/tmp.YQqC3SC6zs`). VMP optimized entity tracking remains disabled by Sable.
+
+**Rendered clients:** Java 25, Minecraft 26.3, RX 7700 XT, headless sway on `/dev/dri/renderD128`, 1280×720, distance 8, VSync off, inactivity throttling only when minimized. Each `scripts/dev client` ran all 17 registered scenarios, including Ponder, torsion springs and belts. The 1,001-block flight measures world-frame intervals over a scripted path, not display refresh or sustained gameplay FPS.
+
+| Log suffix · renderer | Passed | Frames | Median FPS | p95 / p99 ms | 1% low FPS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `vanilla` · Flywheel indirect | 17/17 | 18,638 | 3,372.73 | 0.391 / 24.518 | 37.72 |
+| `sodium` · Sodium 0.9.4 + Voxy 0.2.21-beta | 17/17 | 27,334 | 2,488.96 | 0.529 / 1.202 | 352.85 |
+| `iris` · Sodium 0.9.3-beta.1 + Iris 1.11.7 + Voxy 0.2.20-beta + Complementary Reimagined r5.10.1 / Euphoria 1.11.7 | 17/17 | 10,094 | 875.51 | 1.293 / 3.563 | 204.80 |
+
+The Iris `sail-start` screenshot shows solid Overworld ground to the horizon. Voxy still falls back in the End (`inIceCaves` undeclared); narrator, anisotropic option and offline-service diagnostics are separate. Vanilla had a long frame-time tail. No performance gain inferred.
+
+**Two rendered observers:** all four runs held 20.00 TPS over 100 sampled ticks (5 s), zero full plot snapshots and 120/120 changes per observer including warmup. Timings are server callback work, traffic is approximate aggregate outbound payload. Not a soak.
+
+| `scripts/pair` mode · profile | p50 / p95 / p99 / max ms | B/s | Result |
+| --- | --- | ---: | --- |
+| `pair` · Sodium/Voxy | 2.021 / 2.492 / 2.713 / 10.532 | 10,360 | Late join, edits, range crossing and restoration passed. |
+| `ride` · Iris shaders | 1.808 / 2.033 / 2.364 / 8.641 | 4,495 | Two riders, peak Y 171.094 → 169.794, both drives back at +256 RPM. |
+| `fleet` · Sodium/Voxy | 2.644 / 4.262 / 11.790 / 23.364 | 52,016 | Both 20/20 flights; largest height/roll errors 0.4733 blocks / 0.7932°. |
+| `air` · `-Dteto.airship=true`, Iris shaders | 2.084 / 2.576 / 3.012 / 3.835 | 12,565 | 1,154 hull blocks, 20 lanterns, 200 flight ticks, −128 RPM. |
+
+`scripts/restart` passed all three JVM phases with block light 14 → 0 → 14. No deployment, migration or publication.
+
 ## Incoming changes and sharing
 
 - **Fly:** source review through `c9881703`. Pending runtime comparisons: `ed28c303` clears accumulated GUI fire model parts with Sodium, `0bd8817c` and `e3618e9d` handle IME composition, `b38eedc0` sets Ponder belt casing NBT. The RRV API update (`c9881703`) does not address the separate REI errors fixed above.
