@@ -1598,7 +1598,7 @@ public class AllHandle {
         String messagePrefix = sender.getName().getString() + " could not relocate Train ";
 
         if (train == null || !(entity instanceof CarriageContraptionEntity cce)) {
-            Create.LOGGER.warn(messagePrefix + train.id.toString().substring(0, 5) + ": not present on server");
+            Create.LOGGER.warn(messagePrefix + packet.trainId().toString().substring(0, 5) + ": not present on server");
             return;
         }
 

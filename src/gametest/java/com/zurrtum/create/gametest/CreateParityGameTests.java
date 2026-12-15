@@ -22,6 +22,7 @@ import com.zurrtum.create.foundation.blockEntity.behaviour.filtering.ServerFilte
 import com.zurrtum.create.infrastructure.fluids.FluidStack;
 import com.zurrtum.create.infrastructure.packet.c2s.ConfigureThresholdSwitchPacket;
 import com.zurrtum.create.infrastructure.packet.c2s.ToolboxEquipPacket;
+import com.zurrtum.create.infrastructure.packet.c2s.TrainRelocationPacket;
 import com.zurrtum.create.infrastructure.packet.s2c.ContraptionSeatMappingPacket;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -41,6 +42,7 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.HashMap;
 import java.util.List;
@@ -288,6 +290,18 @@ public final class CreateParityGameTests {
         seats.clear();
         if (!packet.mapping().equals(Map.of(passenger, 2))) {
             throw helper.assertionException("Dismount changed a queued seat packet");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void relocationIgnoresRemovedTrain(GameTestHelper helper) {
+        var player = helper.makeMockServerPlayerInLevel();
+        try {
+            var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+            new TrainRelocationPacket(UUID.randomUUID(), pos, Vec3.ZERO, -1, false, null).handle(player.connection);
+        } finally {
+            helper.getLevel().getServer().getPlayerList().remove(player);
         }
         helper.succeed();
     }
