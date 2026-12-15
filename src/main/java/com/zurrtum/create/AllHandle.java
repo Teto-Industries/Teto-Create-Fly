@@ -69,6 +69,7 @@ import com.zurrtum.create.content.trains.entity.TrainIconType;
 import com.zurrtum.create.content.trains.entity.TrainRelocator;
 import com.zurrtum.create.content.trains.graph.EdgePointType;
 import com.zurrtum.create.content.trains.graph.TrackGraph;
+import com.zurrtum.create.content.trains.graph.TrackGraphHelper;
 import com.zurrtum.create.content.trains.station.GlobalStation;
 import com.zurrtum.create.content.trains.station.StationBlock;
 import com.zurrtum.create.content.trains.station.StationBlockEntity;
@@ -1608,7 +1609,8 @@ public class AllHandle {
             return;
         }
 
-        if (!train.id.equals(cce.trainId)) {
+        if (!train.id.equals(cce.trainId) || sender.isSpectator() || !sender.getMainHandItem().is(AllItems.WRENCH)
+            || train.speed != 0) {
             return;
         }
 
@@ -1622,11 +1624,16 @@ public class AllHandle {
             return;
         }
 
+        var target = packet.hoveredBezier();
+        if (target != null && TrackGraphHelper.getSelectedCurve(sender.level(), packet.pos(), target) == null) {
+            return;
+        }
+
         if (TrainRelocator.relocate(
             train,
             sender.level(),
             packet.pos(),
-            packet.hoveredBezier(),
+            target,
             packet.direction(),
             packet.lookAngle(),
             null

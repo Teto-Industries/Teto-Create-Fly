@@ -139,6 +139,19 @@ public class TrackGraphHelper {
     }
 
     @Nullable
+    public static BezierConnection getSelectedCurve(Level level, BlockPos pos, BezierTrackPointLocation target) {
+        if (!(level.getBlockEntity(pos) instanceof TrackBlockEntity track)) {
+            return null;
+        }
+        BezierConnection curve = track.getConnections().get(target.curveTarget());
+        // TrackBlockOutline selects the span between samples i and i + 2.
+        if (curve == null || !curve.isPrimary() || target.segment() < 0 || target.segment() >= curve.getSegmentCount() - 1) {
+            return null;
+        }
+        return curve;
+    }
+
+    @Nullable
     public static TrackGraphLocation getBezierGraphLocationAt(
         Level level,
         BlockPos pos,
@@ -150,11 +163,8 @@ public class TrackGraphHelper {
         if (!(state.getBlock() instanceof ITrackBlock track)) {
             return null;
         }
-        if (!(level.getBlockEntity(pos) instanceof TrackBlockEntity trackBE)) {
-            return null;
-        }
-        BezierConnection bc = trackBE.getConnections().get(targetBezier.curveTarget());
-        if (bc == null || !bc.isPrimary()) {
+        BezierConnection bc = getSelectedCurve(level, pos, targetBezier);
+        if (bc == null) {
             return null;
         }
 

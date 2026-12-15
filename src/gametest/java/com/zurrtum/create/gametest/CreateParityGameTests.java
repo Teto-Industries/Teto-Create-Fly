@@ -4,10 +4,12 @@ import com.mojang.authlib.GameProfile;
 import com.zurrtum.create.AllBlockTags;
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.AllDataComponents;
+import com.zurrtum.create.AllEntityTypes;
 import com.zurrtum.create.AllItemTags;
 import com.zurrtum.create.AllItems;
 import com.zurrtum.create.AllSynchedDatas;
 import com.zurrtum.create.AllTrackMaterials;
+import com.zurrtum.create.Create;
 import com.zurrtum.create.api.behaviour.BlockEntityBehaviour;
 import com.zurrtum.create.api.packager.InventoryIdentifier;
 import com.zurrtum.create.catnip.data.Couple;
@@ -41,7 +43,15 @@ import com.zurrtum.create.content.processing.basin.BasinBlockEntity;
 import com.zurrtum.create.content.redstone.link.controller.LecternControllerBlockEntity;
 import com.zurrtum.create.content.redstone.thresholdSwitch.ThresholdSwitchBlockEntity;
 import com.zurrtum.create.content.trains.GlobalRailwayManager;
+import com.zurrtum.create.content.trains.entity.Carriage;
+import com.zurrtum.create.content.trains.entity.CarriageBogey;
+import com.zurrtum.create.content.trains.entity.CarriageContraptionEntity;
+import com.zurrtum.create.content.trains.entity.Train;
+import com.zurrtum.create.content.trains.graph.TrackEdge;
+import com.zurrtum.create.content.trains.graph.TrackGraph;
+import com.zurrtum.create.content.trains.graph.TrackGraphHelper;
 import com.zurrtum.create.content.trains.graph.TrackGraphSync;
+import com.zurrtum.create.content.trains.graph.TrackNodeLocation;
 import com.zurrtum.create.content.trains.signal.EdgeGroupColor;
 import com.zurrtum.create.content.trains.signal.SignalEdgeGroup;
 import com.zurrtum.create.content.trains.track.BezierConnection;
@@ -58,6 +68,7 @@ import com.zurrtum.create.foundation.fluid.FluidHelper;
 import com.zurrtum.create.foundation.item.ItemHelper.ExtractionCountMode;
 import com.zurrtum.create.foundation.item.ItemHelper;
 import com.zurrtum.create.foundation.recipe.ItemCopyingRecipe;
+import com.zurrtum.create.infrastructure.component.BezierTrackPointLocation;
 import com.zurrtum.create.infrastructure.config.AllConfigs;
 import com.zurrtum.create.infrastructure.fluids.FluidInventory;
 import com.zurrtum.create.infrastructure.fluids.FluidStack;
@@ -839,8 +850,7 @@ public final class CreateParityGameTests {
         helper.succeed();
     }
 
-    @GameTest
-    public void curvedTrackRespectsExtendedReach(GameTestHelper helper) {
+    private static BezierConnection placeCurve(GameTestHelper helper) {
         var level = helper.getLevel();
         var start = helper.absolutePos(new BlockPos(1, 1, 1));
         var end = start.east(3).south(3);
@@ -856,6 +866,77 @@ public final class CreateParityGameTests {
                 true, false, AllTrackMaterials.ANDESITE);
         first.addConnection(curve);
         last.addConnection(curve.secondary());
+        return curve;
+    }
+
+    @GameTest
+    public void relocationRequiresStoppedTrainAndWrench(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var curve = placeCurve(helper);
+        var start = curve.bePositions.getFirst();
+        var end = curve.getKey();
+        var graph = new TrackGraph();
+        var state = level.getBlockState(start);
+        var from = ((TrackBlock) state.getBlock()).getConnected(level, start, state, true, null).iterator().next();
+        var to = new TrackNodeLocation(curve.starts.getSecond()).in(level);
+        var up = new Vec3(0, 1, 0);
+        graph.loadNode(from, TrackGraph.nextNodeId(), up);
+        graph.loadNode(to, TrackGraph.nextNodeId(), up);
+        var a = graph.locateNode(from);
+        var b = graph.locateNode(to);
+        graph.putConnection(a, b, new TrackEdge(a, b, curve, AllTrackMaterials.ANDESITE));
+        graph.putConnection(b, a, new TrackEdge(b, a, curve.secondary(), AllTrackMaterials.ANDESITE));
+        var bogey = new CarriageBogey(AllBlocks.SMALL_BOGEY, false, new CompoundTag());
+        var player = new FakePlayerEntity(level, new GameProfile(UUID.randomUUID(), "train-tester"));
+        var train = new Train(UUID.randomUUID(), player.getUUID(), null, List.of(new Carriage(bogey, null, 0)),
+                List.of(), false, 0);
+        var entity = new CarriageContraptionEntity(AllEntityTypes.CARRIAGE_CONTRAPTION, level);
+        entity.trainId = train.id;
+        entity.setPos(Vec3.atCenterOf(start));
+        Create.RAILWAYS.trackNetworks.put(graph.id, graph);
+        Create.RAILWAYS.trains.put(train.id, train);
+        try {
+            for (int segment : new int[]{-1, 0, curve.getSegmentCount() - 2, curve.getSegmentCount() - 1, Integer.MAX_VALUE}) {
+                var location = TrackGraphHelper.getBezierGraphLocationAt(level, start, Direction.AxisDirection.NEGATIVE,
+                        new BezierTrackPointLocation(end, segment));
+                if ((location != null) != (segment == 0 || segment == curve.getSegmentCount() - 2)) {
+                    throw helper.assertionException("Wrong curve selection for segment " + segment);
+                }
+            }
+            level.addFreshEntity(entity);
+            player.setPos(entity.position());
+            player.setGameMode(GameType.SURVIVAL);
+            var packet = new TrainRelocationPacket(train.id, start, new Vec3(0, 0, 1), entity.getId(), false,
+                    new BezierTrackPointLocation(end, 0));
+            packet.handle(player.connection);
+            if (train.graph != null) throw helper.assertionException("Relocated without a wrench");
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(AllItems.WRENCH));
+            player.setGameMode(GameType.SPECTATOR);
+            packet.handle(player.connection);
+            if (train.graph != null) throw helper.assertionException("Spectator relocated a train");
+            player.setGameMode(GameType.SURVIVAL);
+            train.speed = -0.5;
+            packet.handle(player.connection);
+            if (train.graph != null) throw helper.assertionException("Relocated a moving train");
+            train.speed = 0;
+            packet.handle(player.connection);
+            if (train.graph != graph) throw helper.assertionException("Cannot relocate a stopped train with a wrench");
+        } finally {
+            Create.RAILWAYS.trains.remove(train.id);
+            Create.RAILWAYS.trackNetworks.remove(graph.id);
+            entity.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void curvedTrackRespectsExtendedReach(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var curve = placeCurve(helper);
+        var start = curve.bePositions.getFirst();
+        var end = curve.getKey();
+        var first = (TrackBlockEntity) level.getBlockEntity(start);
+        var last = (TrackBlockEntity) level.getBlockEntity(end);
         var player = new FakePlayerEntity(level, new GameProfile(UUID.randomUUID(), "curve-tester"));
         player.setGameMode(GameType.SURVIVAL);
         var distance = AllConfigs.server().trains.maxTrackPlacementLength.get() + 22.5;
