@@ -1,6 +1,7 @@
 package com.zurrtum.create.foundation.item;
 
 import com.zurrtum.create.AllTransfer;
+import com.zurrtum.create.foundation.InventoryVersion;
 import com.zurrtum.create.infrastructure.items.ItemInventoryProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -22,6 +23,7 @@ public class InventoryCache implements Supplier<@Nullable Container> {
     public final ServerLevel world;
     public final Direction direction;
     public final BlockPos pos;
+    private InventoryVersion version;
     public boolean cached;
     public @Nullable Container inventory;
     public @Nullable Supplier<@Nullable Container> getter = this::refresh;
@@ -34,13 +36,18 @@ public class InventoryCache implements Supplier<@Nullable Container> {
     ) {
         this.world = world;
         this.direction = direction;
-        this.pos = pos;
+        this.pos = pos.immutable();
+        version = InventoryVersion.at(this.pos);
         this.filter = filter;
     }
 
     @Override
     @Nullable
     public Container get() {
+        if (!version.isValid()) {
+            invalidate();
+            version = InventoryVersion.at(pos);
+        }
         if (cached) {
             return inventory;
         }
@@ -49,6 +56,7 @@ public class InventoryCache implements Supplier<@Nullable Container> {
 
     public void invalidate() {
         cached = false;
+        inventory = null;
         getter = this::refresh;
     }
 

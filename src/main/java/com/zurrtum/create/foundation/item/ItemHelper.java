@@ -2,10 +2,10 @@ package com.zurrtum.create.foundation.item;
 
 import com.zurrtum.create.AllTransfer;
 import com.zurrtum.create.content.logistics.box.PackageEntity;
+import com.zurrtum.create.foundation.InventoryVersion;
 import com.zurrtum.create.foundation.block.IBE;
 import com.zurrtum.create.infrastructure.items.ItemInventoryProvider;
 import com.zurrtum.create.infrastructure.items.ItemStackHandler;
-import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderSet;
@@ -35,7 +35,6 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 public class ItemHelper {
-    private static final Map<BlockPos, InventoryCache> INV_CACHE = new Object2ReferenceOpenHashMap<>();
 
     public static boolean sameItem(ItemStack stack, ItemStack otherStack) {
         return !otherStack.isEmpty() && stack.is(otherStack.getItem());
@@ -319,15 +318,10 @@ public class ItemHelper {
         Direction direction,
         BiPredicate<BlockEntity, Direction> filter
     ) {
-        InventoryCache cache = new InventoryCache(world, pos, direction, filter);
-        INV_CACHE.put(pos, cache);
-        return cache;
+        return new InventoryCache(world, pos, direction, filter);
     }
 
     public static void invalidateInventoryCache(BlockPos pos) {
-        InventoryCache cache = INV_CACHE.get(pos);
-        if (cache != null) {
-            cache.invalidate();
-        }
+        InventoryVersion.invalidate(pos);
     }
 }

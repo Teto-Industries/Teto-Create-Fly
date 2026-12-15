@@ -10,6 +10,7 @@ import com.zurrtum.create.content.contraptions.actors.harvester.HarvesterMovemen
 import com.zurrtum.create.content.equipment.toolbox.ToolboxBlockEntity;
 import com.zurrtum.create.content.equipment.toolbox.ToolboxMenu;
 import com.zurrtum.create.content.fluids.spout.FillingBySpout;
+import com.zurrtum.create.content.fluids.tank.FluidTankBlockEntity;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.transport.BeltInventory;
@@ -24,6 +25,8 @@ import com.zurrtum.create.content.redstone.thresholdSwitch.ThresholdSwitchBlockE
 import com.zurrtum.create.content.trains.track.TrackBlock;
 import com.zurrtum.create.foundation.blockEntity.behaviour.animatedContainer.AnimatedContainerBehaviour;
 import com.zurrtum.create.foundation.blockEntity.behaviour.filtering.ServerFilteringBehaviour;
+import com.zurrtum.create.foundation.fluid.FluidHelper;
+import com.zurrtum.create.foundation.item.ItemHelper;
 import com.zurrtum.create.infrastructure.fluids.FluidStack;
 import com.zurrtum.create.infrastructure.packet.c2s.ConfigureThresholdSwitchPacket;
 import com.zurrtum.create.infrastructure.packet.c2s.CurvedTrackDestroyPacket;
@@ -396,6 +399,48 @@ public final class CreateParityGameTests {
             if (harvester.isValidOther(level, pos, mushroom)) {
                 throw helper.assertionException("Harvester removed a mushroom colony starter on rich soil");
             }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void bothArmsSeeReplacementBarrel(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        var state = Blocks.BARREL.defaultBlockState();
+        level.setBlockAndUpdate(pos, state);
+        var first = ItemHelper.getInventoryCache(level, pos, Direction.UP, (be, side) -> true);
+        var second = ItemHelper.getInventoryCache(level, pos, Direction.UP, (be, side) -> true);
+        var original = level.getBlockEntity(pos);
+        if (first.get() != original || second.get() != original) {
+            throw helper.assertionException("Both arms must initially see the barrel");
+        }
+        level.removeBlock(pos, false);
+        level.setBlockAndUpdate(pos, state);
+        var replacement = level.getBlockEntity(pos);
+        if (replacement == original || first.get() != replacement || second.get() != replacement) {
+            throw helper.assertionException("Arm retained the removed barrel");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void bothPipesSeeReplacementTank(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        var state = AllBlocks.FLUID_TANK.defaultBlockState();
+        level.setBlockAndUpdate(pos, state);
+        var north = FluidHelper.getFluidInventoryCache(level, pos, Direction.NORTH);
+        var south = FluidHelper.getFluidInventoryCache(level, pos, Direction.SOUTH);
+        var original = north.get();
+        if (original == null || south.get() != original) {
+            throw helper.assertionException("Both pipes must initially see the tank");
+        }
+        level.removeBlock(pos, false);
+        level.setBlockAndUpdate(pos, state);
+        var replacement = ((FluidTankBlockEntity) level.getBlockEntity(pos)).fluidCapability;
+        if (replacement == null || replacement == original || north.get() != replacement || south.get() != replacement) {
+            throw helper.assertionException("Pipe retained the removed tank");
         }
         helper.succeed();
     }

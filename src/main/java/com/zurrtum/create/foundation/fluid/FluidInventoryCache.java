@@ -1,6 +1,7 @@
 package com.zurrtum.create.foundation.fluid;
 
 import com.zurrtum.create.AllTransfer;
+import com.zurrtum.create.foundation.InventoryVersion;
 import com.zurrtum.create.infrastructure.fluids.FluidInventory;
 import com.zurrtum.create.infrastructure.fluids.FluidInventoryProvider;
 import net.minecraft.core.BlockPos;
@@ -15,6 +16,7 @@ public class FluidInventoryCache implements Supplier<@Nullable FluidInventory> {
     public final ServerLevel world;
     public final Direction direction;
     public final BlockPos pos;
+    private InventoryVersion version;
     public boolean cached;
     public @Nullable FluidInventory inventory;
     public @Nullable Supplier<@Nullable FluidInventory> getter = this::refresh;
@@ -22,12 +24,17 @@ public class FluidInventoryCache implements Supplier<@Nullable FluidInventory> {
     public FluidInventoryCache(ServerLevel world, BlockPos pos, Direction direction) {
         this.world = world;
         this.direction = direction;
-        this.pos = pos;
+        this.pos = pos.immutable();
+        version = InventoryVersion.at(this.pos);
     }
 
     @Override
     @Nullable
     public FluidInventory get() {
+        if (!version.isValid()) {
+            invalidate();
+            version = InventoryVersion.at(pos);
+        }
         if (cached) {
             return inventory;
         }
@@ -36,6 +43,7 @@ public class FluidInventoryCache implements Supplier<@Nullable FluidInventory> {
 
     public void invalidate() {
         cached = false;
+        inventory = null;
         getter = this::refresh;
     }
 

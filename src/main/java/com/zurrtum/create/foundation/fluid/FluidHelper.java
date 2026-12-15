@@ -6,12 +6,12 @@ import com.zurrtum.create.catnip.data.Pair;
 import com.zurrtum.create.content.fluids.tank.CreativeFluidTankBlockEntity;
 import com.zurrtum.create.content.fluids.transfer.GenericItemEmptying;
 import com.zurrtum.create.content.fluids.transfer.GenericItemFilling;
+import com.zurrtum.create.foundation.InventoryVersion;
 import com.zurrtum.create.foundation.blockEntity.SmartBlockEntity;
 import com.zurrtum.create.infrastructure.fluids.FluidInventory;
 import com.zurrtum.create.infrastructure.fluids.FluidInventoryProvider;
 import com.zurrtum.create.infrastructure.fluids.FluidItemInventory;
 import com.zurrtum.create.infrastructure.fluids.FluidStack;
-import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -33,11 +33,9 @@ import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 import org.jspecify.annotations.Nullable;
 
-import java.util.Map;
 import java.util.function.Supplier;
 
 public class FluidHelper {
-    private static final Map<BlockPos, FluidInventoryCache> INV_CACHE = new Object2ReferenceOpenHashMap<>();
 
     public enum FluidExchange {
         ITEM_TO_TANK, TANK_TO_ITEM
@@ -267,15 +265,10 @@ public class FluidHelper {
         BlockPos pos,
         Direction direction
     ) {
-        FluidInventoryCache cache = new FluidInventoryCache(world, pos, direction);
-        INV_CACHE.put(pos, cache);
-        return cache;
+        return new FluidInventoryCache(world, pos, direction);
     }
 
     public static void invalidateInventoryCache(BlockPos pos) {
-        FluidInventoryCache cache = INV_CACHE.get(pos);
-        if (cache != null) {
-            cache.invalidate();
-        }
+        InventoryVersion.invalidate(pos);
     }
 }
