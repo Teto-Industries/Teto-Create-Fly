@@ -336,10 +336,10 @@ index 63f9019..be2ffab 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..04294a7 100644
+index d94a701..6900123 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,21 @@
+@@ -6,16 +6,22 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -359,12 +359,107 @@ index d94a701..04294a7 100644
 +      "com.zurrtum.create.gametest.ModifierClientGameTest",
 +      "com.zurrtum.create.gametest.ClipboardClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.PlungerClientGameTest",
++      "dev.eriksonn.aeronautics.gametest.RotorClientGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientSkullRenderGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientPhysicsCollisionGameTest",
 +      "dev.eriksonn.aeronautics.gametest.LateJoinClientGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientBeltGameTest"
      ]
    },
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/AeronauticsClient.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/AeronauticsClient.java
+index 1244658..e7f98f1 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/AeronauticsClient.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/AeronauticsClient.java
+@@ -1,5 +1,8 @@
+ package dev.eriksonn.aeronautics;
+
++import com.zurrtum.create.client.flywheel.lib.visualization.SimpleEntityVisualizer;
++import dev.eriksonn.aeronautics.content.blocks.propeller.bearing.contraption.PropellerContraptionVisual;
++import dev.eriksonn.aeronautics.index.AeroEntityTypes;
+ import com.zurrtum.create.client.AllBlockEntityBehaviours;
+ import com.zurrtum.create.client.content.kinetics.base.SingleAxisRotatingVisual;
+ import com.zurrtum.create.client.flywheel.lib.visualization.SimpleBlockEntityVisualizer;
+@@ -82,6 +85,8 @@ public class AeronauticsClient {
+     }
+
+     private static void registerVisuals() {
++        SimpleEntityVisualizer.builder(AeroEntityTypes.PROPELLER_CONTROLLED_CONTRAPTION.get())
++                .factory(PropellerContraptionVisual::new).neverSkipVanillaRender().apply();
+         SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.PROPELLER_BEARING.get()).factory(PropellerBearingVisual::new).apply();
+         SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.GYROSCOPIC_PROPELLER_BEARING.get()).factory(GyroscopicPropellerBearingVisual::new).apply();
+         SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.ENVELOPE_ENCASED_SHAFT.get()).factory(SingleAxisRotatingVisual::shaft).apply();
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java
+index d8669e6..9570512 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java
+@@ -82,16 +82,17 @@ public class PropellerBearingContraptionEntity extends ControlledContraptionEnti
+     }
+
+     public void applyLocalTransforms(final PoseStack poseStack, final float partialTicks) {
+-        //super.applyLocalTransforms(PoseStack, partialTicks);
+-        final float angle = this.getAngle(partialTicks);
+         final Direction.Axis axis = this.getRotationAxis();
++        if (axis == null)
++            return;
++        final float angle = this.getAngle(partialTicks);
+         Vec3 normal = new Vec3(this.direction.getStepX(), this.direction.getStepY(), this.direction.getStepZ());
+         normal = normal.scale(12 / 16.0);
+         TransformStack.of(poseStack)
+                 .nudge(this.getId())
+                 .center()
+                 .translate(normal.scale(-1))
+-                .rotate(this.getInterpolatedQuat(partialTicks))
++                .rotate(this.previousTiltQuat.slerp(this.tiltQuat, partialTicks, new Quaternionf()))
+                 .translate(normal)
+                 .rotateDegrees(angle, axis)
+                 .uncenter();
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerContraptionRenderer.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerContraptionRenderer.java
+new file mode 100644
+index 0000000..4b8cfdb
+--- /dev/null
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerContraptionRenderer.java
+@@ -0,0 +1,19 @@
++package dev.eriksonn.aeronautics.content.blocks.propeller.bearing.contraption;
++
++import com.mojang.blaze3d.vertex.PoseStack;
++import com.zurrtum.create.client.content.contraptions.render.ContraptionEntityRenderer;
++import com.zurrtum.create.client.content.contraptions.render.ContraptionEntityRenderer.AbstractContraptionState;
++import net.minecraft.client.renderer.entity.EntityRendererProvider;
++
++public final class PropellerContraptionRenderer extends ContraptionEntityRenderer<PropellerBearingContraptionEntity, AbstractContraptionState> {
++    public PropellerContraptionRenderer(EntityRendererProvider.Context context) {
++        super(context);
++    }
++
++    @Override
++    public PoseStack.Pose createTransform(PropellerBearingContraptionEntity entity, float partialTick) {
++        PoseStack stack = new PoseStack();
++        entity.applyLocalTransforms(stack, partialTick);
++        return stack.last();
++    }
++}
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerContraptionVisual.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerContraptionVisual.java
+new file mode 100644
+index 0000000..02a2993
+--- /dev/null
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerContraptionVisual.java
+@@ -0,0 +1,16 @@
++package dev.eriksonn.aeronautics.content.blocks.propeller.bearing.contraption;
++
++import com.mojang.blaze3d.vertex.PoseStack;
++import com.zurrtum.create.client.content.contraptions.render.ContraptionVisual;
++import com.zurrtum.create.client.flywheel.api.visualization.VisualizationContext;
++
++public final class PropellerContraptionVisual extends ContraptionVisual<PropellerBearingContraptionEntity> {
++    public PropellerContraptionVisual(VisualizationContext context, PropellerBearingContraptionEntity entity, float partialTick) {
++        super(context, entity, partialTick);
++    }
++
++    @Override
++    public void transform(PoseStack stack, float partialTick) {
++        entity.applyLocalTransforms(stack, partialTick);
++    }
++}
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingBlockEntity.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingBlockEntity.java
 index 033a501..7741707 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingBlockEntity.java
@@ -452,6 +547,48 @@ index 3f8ac1b..f8004e7 100644
          }
      }
 
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroEntityTypes.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroEntityTypes.java
+index 31ab96a..1f1b183 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroEntityTypes.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/index/AeroEntityTypes.java
+@@ -1,7 +1,6 @@
+ package dev.eriksonn.aeronautics.index;
+
+-import com.zurrtum.create.client.content.contraptions.render.ContraptionEntityRenderer;
+-import com.zurrtum.create.client.content.contraptions.render.ContraptionVisual;
++import dev.eriksonn.aeronautics.content.blocks.propeller.bearing.contraption.PropellerContraptionRenderer;
+ import dev.simulated_team.simulated.registrate.SimulatedRegistrate;
+ import com.tterrag.registrate.util.entry.EntityEntry;
+ import dev.eriksonn.aeronautics.Aeronautics;
+@@ -14,14 +13,14 @@ import static dev.simulated_team.simulated.index.SimEntityTypes.applyLoaderSpeci
+ import static dev.simulated_team.simulated.index.SimEntityTypes.EntityLoaderData;
+
+ public class AeroEntityTypes {
+-	private static final SimulatedRegistrate REGISTRATE = Aeronautics.getRegistrate();
++    private static final SimulatedRegistrate REGISTRATE = Aeronautics.getRegistrate();
+
+-	public static final EntityEntry<PropellerBearingContraptionEntity> PROPELLER_CONTROLLED_CONTRAPTION =
+-			REGISTRATE.entity("propeller_bearing_contraption", PropellerBearingContraptionEntity::new, MobCategory.MISC)
+-					.renderer(() -> ContraptionEntityRenderer::new)
+-					.transform(builder -> applyLoaderSpecificTransform(builder,
+-							new EntityLoaderData(20, 40, 1, 1, 0, true, true, false)))
+-					.register();
++    public static final EntityEntry<PropellerBearingContraptionEntity> PROPELLER_CONTROLLED_CONTRAPTION =
++            REGISTRATE.entity("propeller_bearing_contraption", PropellerBearingContraptionEntity::new, MobCategory.MISC)
++                    .renderer(() -> PropellerContraptionRenderer::new)
++                    .transform(builder -> applyLoaderSpecificTransform(builder,
++                            new EntityLoaderData(20, 40, 1, 1, 0, true, true, false)))
++                    .register();
+
+     public static final EntityEntry<GustEntity> GUST =
+             REGISTRATE.<GustEntity>entity("gust", GustEntity::new, MobCategory.MISC)
+@@ -30,5 +29,5 @@ public class AeroEntityTypes {
+                             new EntityLoaderData(20, 3, 1, 1, 0, true, true, false)))
+                     .register();
+
+-	public static void init() {}
++    public static void init() {}
+ }
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/network/packets/LevititeCatalystCrystallizationPacket.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/network/packets/LevititeCatalystCrystallizationPacket.java
 index 7e5f3c0..5171c89 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/network/packets/LevititeCatalystCrystallizationPacket.java
@@ -627,6 +764,72 @@ index d80390c..a4cc0a3 100644
      compileOnly "maven.modrinth:cc-tweaked:${computercraft_tweaked_version}"
      compileOnly "com.google.code.findbugs:jsr305:3.0.2"
      compileOnly "org.jspecify:jspecify:1.0.0"
+diff --git a/offroad/src/main/java/dev/ryanhcode/offroad/OffroadClient.java b/offroad/src/main/java/dev/ryanhcode/offroad/OffroadClient.java
+index 99c1273..347d605 100644
+--- a/offroad/src/main/java/dev/ryanhcode/offroad/OffroadClient.java
++++ b/offroad/src/main/java/dev/ryanhcode/offroad/OffroadClient.java
+@@ -1,5 +1,8 @@
+ package dev.ryanhcode.offroad;
+
++import com.zurrtum.create.client.flywheel.lib.visualization.SimpleEntityVisualizer;
++import com.zurrtum.create.client.content.contraptions.render.ControlledContraptionVisual;
++import dev.ryanhcode.offroad.index.OffroadEntityTypes;
+ import com.zurrtum.create.client.AllBlockEntityBehaviours;
+ import com.zurrtum.create.client.flywheel.lib.visualization.SimpleBlockEntityVisualizer;
+ import com.zurrtum.create.client.foundation.blockEntity.behaviour.audio.KineticAudioBehaviour;
+@@ -16,29 +19,31 @@ import dev.simulated_team.simulated.compat.create.LegacyScrollValueClientBehavio
+ import dev.simulated_team.simulated.compat.create.SableSubLevelRendererCompat;
+
+ public class OffroadClient {
+-	public static void init() {
+-		AllBlockEntityBehaviours.add(OffroadBlockEntityTypes.WHEEL_MOUNT.get(), LegacyCustomKineticTooltipBehaviour::new,
+-				KineticAudioBehaviour::new, LegacyScrollValueClientBehaviour::new);
+-		AllBlockEntityBehaviours.add(OffroadBlockEntityTypes.BOREHEAD_BEARING.get(), LegacyCustomKineticTooltipBehaviour::new,
+-				KineticAudioBehaviour::new);
+-		SimpleBlockEntityVisualizer.builder(OffroadBlockEntityTypes.BOREHEAD_BEARING.get())
+-				.factory(BoreheadBearingVisual::new).apply();
+-		registerSableImmediateRenderers();
++    public static void init() {
++        AllBlockEntityBehaviours.add(OffroadBlockEntityTypes.WHEEL_MOUNT.get(), LegacyCustomKineticTooltipBehaviour::new,
++                KineticAudioBehaviour::new, LegacyScrollValueClientBehaviour::new);
++        AllBlockEntityBehaviours.add(OffroadBlockEntityTypes.BOREHEAD_BEARING.get(), LegacyCustomKineticTooltipBehaviour::new,
++                KineticAudioBehaviour::new);
++        SimpleEntityVisualizer.builder(OffroadEntityTypes.BOREHEAD_CONTRAPTION_ENTITY.get())
++                .factory(ControlledContraptionVisual::new).neverSkipVanillaRender().apply();
++        SimpleBlockEntityVisualizer.builder(OffroadBlockEntityTypes.BOREHEAD_BEARING.get())
++                .factory(BoreheadBearingVisual::new).apply();
++        registerSableImmediateRenderers();
+
+-		LegacyItemTooltips.register(Offroad.getRegistrate());
++        LegacyItemTooltips.register(Offroad.getRegistrate());
+
+-		PonderIndex.addPlugin(new OffroadPonderPlugin());
+-		OffroadBlocks.ROCK_CUTTING_WHEEL_ACTOR.attachRender = new RockCuttingWheelActorRender();
++        PonderIndex.addPlugin(new OffroadPonderPlugin());
++        OffroadBlocks.ROCK_CUTTING_WHEEL_ACTOR.attachRender = new RockCuttingWheelActorRender();
+
+-		OffroadPartialModels.init();
+-	}
++        OffroadPartialModels.init();
++    }
+
+-	private static void registerSableImmediateRenderers() {
+-		SableSubLevelRendererCompat.registerLegacyRenderers(
+-				Offroad.LOGGER,
+-				OffroadBlockEntityTypes.BOREHEAD_BEARING.get(),
+-				OffroadBlockEntityTypes.ROCKCUTTING_WHEEL_BLOCK_ENTITY.get(),
+-				OffroadBlockEntityTypes.WHEEL_MOUNT.get()
+-		);
+-	}
++    private static void registerSableImmediateRenderers() {
++        SableSubLevelRendererCompat.registerLegacyRenderers(
++                Offroad.LOGGER,
++                OffroadBlockEntityTypes.BOREHEAD_BEARING.get(),
++                OffroadBlockEntityTypes.ROCKCUTTING_WHEEL_BLOCK_ENTITY.get(),
++                OffroadBlockEntityTypes.WHEEL_MOUNT.get()
++        );
++    }
+ }
 diff --git a/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountBlockEntity.java b/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountBlockEntity.java
 index 2841916..bb89efe 100644
 --- a/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountBlockEntity.java
@@ -720,6 +923,28 @@ index 7732c36..eacbce7 100644
          OffroadAdvancements.init();
          OffroadAdvancementTriggers.register();
          Offroad.getRegistrate().register();
+diff --git a/offroad/src/main/java/dev/ryanhcode/offroad/index/OffroadEntityTypes.java b/offroad/src/main/java/dev/ryanhcode/offroad/index/OffroadEntityTypes.java
+index 3c8d2e0..7e88dd2 100644
+--- a/offroad/src/main/java/dev/ryanhcode/offroad/index/OffroadEntityTypes.java
++++ b/offroad/src/main/java/dev/ryanhcode/offroad/index/OffroadEntityTypes.java
+@@ -1,7 +1,6 @@
+ package dev.ryanhcode.offroad.index;
+
+-import com.zurrtum.create.client.content.contraptions.render.ContraptionEntityRenderer;
+-import com.zurrtum.create.client.content.contraptions.render.ContraptionVisual;
++import com.zurrtum.create.client.content.contraptions.render.ControlledContraptionEntityRenderer;
+ import dev.simulated_team.simulated.registrate.SimulatedRegistrate;
+ import com.tterrag.registrate.util.entry.EntityEntry;
+ import dev.ryanhcode.offroad.Offroad;
+@@ -17,7 +16,7 @@ public class OffroadEntityTypes {
+
+     public static final EntityEntry<BoreheadContraptionEntity> BOREHEAD_CONTRAPTION_ENTITY =
+             REGISTRATE.entity("borehead_contraption_entity", BoreheadContraptionEntity::new, MobCategory.MISC)
+-                    .renderer(() -> ContraptionEntityRenderer::new)
++                    .renderer(() -> ControlledContraptionEntityRenderer::new)
+                     .transform(builder -> applyLoaderSpecificTransform(builder,
+                             new EntityLoaderData(20, 40, 1, 1, 0, false, true, false)))
+                     .register();
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java b/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
 index a5ca634..9f23845 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
