@@ -44,6 +44,10 @@ public class InventoryCache implements Supplier<@Nullable Container> {
     @Override
     @Nullable
     public Container get() {
+        if (!world.isLoaded(pos)) {
+            invalidate();
+            return null;
+        }
         if (!version.isValid()) {
             invalidate();
             version = InventoryVersion.at(pos);

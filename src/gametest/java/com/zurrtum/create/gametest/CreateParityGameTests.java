@@ -19,6 +19,7 @@ import com.zurrtum.create.content.contraptions.actors.harvester.HarvesterMovemen
 import com.zurrtum.create.content.contraptions.actors.plough.PloughMovementBehaviour;
 import com.zurrtum.create.content.equipment.toolbox.ToolboxBlockEntity;
 import com.zurrtum.create.content.equipment.toolbox.ToolboxMenu;
+import com.zurrtum.create.content.fluids.DetachedPipeTest;
 import com.zurrtum.create.content.fluids.FluidNetwork;
 import com.zurrtum.create.content.fluids.drain.ItemDrainBlockEntity;
 import com.zurrtum.create.content.fluids.spout.FillingBySpout;
@@ -57,6 +58,7 @@ import com.zurrtum.create.content.trains.signal.SignalEdgeGroup;
 import com.zurrtum.create.content.trains.track.BezierConnection;
 import com.zurrtum.create.content.trains.track.TrackBlock;
 import com.zurrtum.create.content.trains.track.TrackBlockEntity;
+import com.zurrtum.create.foundation.InventoryVersion;
 import com.zurrtum.create.foundation.blockEntity.behaviour.animatedContainer.AnimatedContainerBehaviour;
 import com.zurrtum.create.foundation.blockEntity.behaviour.filtering.ServerFilteringBehaviour;
 import com.zurrtum.create.foundation.blockEntity.behaviour.inventory.InvManipulationBehaviour;
@@ -101,6 +103,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
@@ -109,6 +112,7 @@ import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.ChestType;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
@@ -589,6 +593,41 @@ public final class CreateParityGameTests {
                 throw helper.assertionException("Fabric still feeds a detached boiler");
             }
         }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void clearingChunkInvalidatesInventoryVersions(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1)).east(10000);
+        // Isolate bulk removal from the chunk containing the running GameTests.
+        var chunk = new LevelChunk(level, ChunkPos.containing(pos));
+        chunk.getBlockEntities().put(pos, new BarrelBlockEntity(pos, Blocks.BARREL.defaultBlockState()));
+        chunk.getBlockEntities().put(pos.above(), FluidTankBlockEntity.tank(pos.above(), AllBlocks.FLUID_TANK.defaultBlockState()));
+        var items = InventoryVersion.at(pos);
+        var fluids = InventoryVersion.at(pos.above());
+        chunk.clearAllBlockEntities();
+        if (items.isValid() || fluids.isValid()) {
+            throw helper.assertionException("Chunk unload left inventory consumers valid");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void cachesDoNotLoadRemoteChunks(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1)).west(10000);
+        var pipe = FluidHelper.getFluidInventoryCache(level, pos, Direction.UP);
+        var arm = ItemHelper.getInventoryCache(level, pos, Direction.UP, (be, side) -> true);
+        if (level.isLoaded(pos) || pipe.get() != null || arm.get() != null || level.isLoaded(pos)) {
+            throw helper.assertionException("Inventory lookup loaded a remote chunk");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void missingOutputPipeStopsTransfer(GameTestHelper helper) {
+        DetachedPipeTest.check(helper);
         helper.succeed();
     }
 

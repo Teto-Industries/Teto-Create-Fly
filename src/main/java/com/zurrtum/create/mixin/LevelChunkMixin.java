@@ -3,6 +3,7 @@ package com.zurrtum.create.mixin;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
+import com.zurrtum.create.foundation.InventoryVersion;
 import com.zurrtum.create.foundation.blockEntity.SmartBlockEntity;
 import com.zurrtum.create.foundation.blockEntity.SyncedBlockEntity;
 import com.zurrtum.create.foundation.fluid.FluidHelper;
@@ -68,7 +69,11 @@ public abstract class LevelChunkMixin {
 
     @Inject(method = "clearAllBlockEntities()V", at = @At("HEAD"))
     private void clear(CallbackInfo ci) {
-        getBlockEntities().values().forEach(blockEntity -> {
+        boolean server = getLevel() instanceof ServerLevel;
+        getBlockEntities().forEach((pos, blockEntity) -> {
+            if (server) {
+                InventoryVersion.invalidate(pos);
+            }
             if (blockEntity instanceof SmartBlockEntity sbe) {
                 sbe.onChunkUnloaded();
             }

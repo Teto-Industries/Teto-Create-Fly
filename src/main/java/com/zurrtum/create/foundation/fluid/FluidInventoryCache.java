@@ -31,6 +31,10 @@ public class FluidInventoryCache implements Supplier<@Nullable FluidInventory> {
     @Override
     @Nullable
     public FluidInventory get() {
+        if (!world.isLoaded(pos)) {
+            invalidate();
+            return null;
+        }
         if (!version.isValid()) {
             invalidate();
             version = InventoryVersion.at(pos);

@@ -167,19 +167,16 @@ public class FluidNetwork {
         if (targets.isEmpty()) {
             return;
         }
-        for (Pair<BlockFace, @Nullable FlowSource> pair : targets) {
-            if (pair.getSecond() != null && world.getGameTime() % 40 != 0) {
+        for (var iterator = targets.iterator(); iterator.hasNext(); ) {
+            var target = iterator.next();
+            BlockFace face = target.getFirst();
+            PipeConnection pipe = get(face);
+            FlowSource endpoint = pipe == null ? null : pipe.source.orElse(null);
+            if (endpoint == null || !endpoint.isEndpoint() || !world.isLoaded(face.getConnectedPos())) {
+                iterator.remove();
                 continue;
             }
-            PipeConnection pipeConnection = get(pair.getFirst());
-            if (pipeConnection == null) {
-                continue;
-            }
-            pipeConnection.source.ifPresent(fs -> {
-                if (fs.isEndpoint()) {
-                    pair.setSecond(fs);
-                }
-            });
+            target.setSecond(endpoint);
         }
 
         int amount = source.count(fluid, transferSpeed, start.getFace().getOpposite());
@@ -255,6 +252,9 @@ public class FluidNetwork {
 
     @Nullable
     private PipeConnection get(BlockFace location) {
+        if (!isPresent(location)) {
+            return null;
+        }
         BlockPos pos = location.getPos();
         FluidTransportBehaviour fluidTransfer = getFluidTransfer(pos);
         if (fluidTransfer == null) {

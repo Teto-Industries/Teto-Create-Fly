@@ -58,6 +58,9 @@ public abstract class FlowSource {
         public void manageSource(Level world, BlockEntity networkBE) {
             if (fluidHandlerCache == null) {
                 BlockPos pos = location.getConnectedPos();
+                if (!world.isLoaded(pos)) {
+                    return;
+                }
                 BlockEntity blockEntity = world.getBlockEntity(pos);
                 if (blockEntity != null) {
                     Direction side = location.getOppositeFace();
