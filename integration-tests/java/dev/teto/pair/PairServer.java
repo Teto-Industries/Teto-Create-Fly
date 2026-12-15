@@ -12,6 +12,7 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
@@ -28,6 +29,7 @@ public final class PairServer implements DedicatedServerModInitializer {
     private final Set<String> joined = new HashSet<>();
     private Phase phase;
     private Pair pair;
+    private ClientboundLevelChunkWithLightPacket unlitParent;
     private boolean done;
     private final PairSoak soak = new PairSoak();
     private long tickStart;
@@ -75,12 +77,19 @@ public final class PairServer implements DedicatedServerModInitializer {
             case TERRAIN -> assemble(level);
             case ASSEMBLED -> expect(Phase.BOTH);
             case BOTH -> {
+                unlitParent = new ClientboundLevelChunkWithLightPacket(level.getChunkAt(SITE), level.getLightEngine(), null, null);
                 level.setBlockAndUpdate(pair.plot().above(), Blocks.GOLD_BLOCK.defaultBlockState());
                 level.setBlockAndUpdate(pair.plot().west(), Blocks.CHEST.defaultBlockState());
                 level.setBlockAndUpdate(pair.plot().above(2), Blocks.TORCH.defaultBlockState());
                 expect(Phase.ADDED);
             }
-            case ADDED, DARK -> {
+            case ADDED -> {
+                // Reinitialize terrain light without changing the plot, its pose or the torch.
+                for (var player : players) player.connection.send(unlitParent);
+                unlitParent = null;
+                expect(Phase.REINITIALIZED);
+            }
+            case REINITIALIZED, DARK -> {
                 boolean enabled = phase == Phase.DARK;
                 SableConfig.SUB_LEVEL_DYNAMIC_LIGHTS.set(enabled);
                 SableConfig.DYNAMIC_LIGHT_MOVEMENT_INTERVAL.set(enabled ? 2 : 5);

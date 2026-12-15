@@ -591,6 +591,36 @@ index 56ede3b..16d7d9a 100644
      @Unique
      private EmptyLevelChunk sable$emptyChunk;
 
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/plot/lighting/ClientPacketListenerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/plot/lighting/ClientPacketListenerMixin.java
+index 1816c77..d75f0c5 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/plot/lighting/ClientPacketListenerMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/plot/lighting/ClientPacketListenerMixin.java
+@@ -5,16 +5,24 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+ import com.llamalad7.mixinextras.sugar.Local;
+ import dev.ryanhcode.sable.api.sublevel.ClientSubLevelContainer;
+ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
++import dev.ryanhcode.sable.render.SubLevelDynamicLights;
+ import net.minecraft.client.multiplayer.ClientLevel;
+ import net.minecraft.client.multiplayer.ClientPacketListener;
+ import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
++import net.minecraft.world.level.chunk.LevelChunk;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.Redirect;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+ @Mixin(ClientPacketListener.class)
+ public class ClientPacketListenerMixin {
+
++    @Inject(method = "enableChunkLight", at = @At("RETURN"))
++    private void sable$refreshProjection(final LevelChunk chunk, final int x, final int z, final CallbackInfo ci) {
++        SubLevelDynamicLights.parentLightInitialized(chunk);
++    }
++
+     @WrapOperation(method = "handleLevelChunkWithLight", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/multiplayer/ClientLevel;queueLightUpdate(Ljava/lang/Runnable;)V"))
+     private void sable$queueLightData(final ClientLevel instance, final Runnable task, final Operation<Void> original, @Local(argsOnly = true) final ClientboundLevelChunkWithLightPacket packet) {
+         final ClientSubLevelContainer container = SubLevelContainer.getContainer(instance);
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
 index b42abe2..6d4f5a3 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
@@ -651,7 +681,7 @@ index 0000000..b85b236
 +    void sable$cancelBroadcast(PlotChunkHolder holder);
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java b/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java
-index a13e2a3..7214a05 100644
+index a13e2a3..12de6bf 100644
 --- a/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java
 +++ b/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java
 @@ -1,22 +1,29 @@
@@ -712,25 +742,27 @@ index a13e2a3..7214a05 100644
          final DynamicLightState previousState;
 
          synchronized (LIGHTS_BY_ENGINE) {
-@@ -53,7 +60,9 @@ public final class SubLevelDynamicLights {
+@@ -53,7 +60,10 @@ public final class SubLevelDynamicLights {
          // A source can occupy an otherwise empty parent-world section. Keep
          // those sections active so the vanilla light engine will process it.
          for (final long packedSection : nextState.sections) {
 -            lightEngine.updateSectionStatus(SectionPos.of(packedSection), false);
-+            if (previousState == null || !previousState.sections.contains(packedSection)) {
++            if (previousState == null || !previousState.sections.contains(packedSection)
++                    || cache.invalidated.contains(ChunkPos.pack(SectionPos.x(packedSection), SectionPos.z(packedSection)))) {
 +                lightEngine.updateSectionStatus(SectionPos.of(packedSection), false);
 +            }
          }
 
          if (previousState != null) {
-@@ -64,9 +73,16 @@ public final class SubLevelDynamicLights {
+@@ -64,13 +74,22 @@ public final class SubLevelDynamicLights {
              }
          }
 
 -        final LongOpenHashSet positionsToCheck = new LongOpenHashSet(nextState.lights.keySet());
 +        final LongOpenHashSet positionsToCheck = new LongOpenHashSet();
 +        for (final long pos : nextState.lights.keySet()) {
-+            if (previousState == null || previousState.lights.get(pos) != nextState.lights.get(pos)) {
++            if (previousState == null || previousState.lights.get(pos) != nextState.lights.get(pos)
++                    || cache.invalidatedAt(pos)) {
 +                positionsToCheck.add(pos);
 +            }
 +        }
@@ -742,10 +774,40 @@ index a13e2a3..7214a05 100644
          }
 
          for (final Long2ObjectMap.Entry<BlockState> entry : nextState.blocks.long2ObjectEntrySet()) {
-@@ -98,8 +114,16 @@ public final class SubLevelDynamicLights {
+-            if (previousState == null || previousState.blocks.get(entry.getLongKey()) != entry.getValue()) {
++            if (previousState == null || previousState.blocks.get(entry.getLongKey()) != entry.getValue()
++                    || cache.invalidatedAt(entry.getLongKey())) {
+                 positionsToCheck.add(entry.getLongKey());
+             }
+         }
+@@ -82,6 +101,7 @@ public final class SubLevelDynamicLights {
+             }
+         }
+
++        cache.invalidated.clear();
+         if (positionsToCheck.isEmpty()) {
+             return;
+         }
+@@ -98,8 +118,32 @@ public final class SubLevelDynamicLights {
          }
      }
 
++    // Client chunk packets can replace the light arrays in the same LevelChunk.
++    public static void parentLightInitialized(final LevelChunk chunk) {
++        final EngineCache cache;
++        synchronized (LIGHTS_BY_ENGINE) {
++            cache = CACHES.get(chunk.getLevel().getLightEngine());
++        }
++        if (cache == null) return;
++        final long key = chunk.getPos().pack();
++        for (final Projection projection : cache.plots.values()) {
++            if (projection.terrain.containsKey(key)) {
++                cache.invalidated.add(key);
++                return;
++            }
++        }
++    }
++
 +    public static boolean occupiesSection(final LevelLightEngine engine, final BlockPos pos) {
 +        synchronized (LIGHTS_BY_ENGINE) {
 +            final DynamicLightState state = LIGHTS_BY_ENGINE.get(engine);
@@ -759,7 +821,7 @@ index a13e2a3..7214a05 100644
              LIGHTS_BY_ENGINE.remove(level.getLightEngine());
          }
      }
-@@ -154,127 +178,232 @@ public final class SubLevelDynamicLights {
+@@ -154,127 +198,242 @@ public final class SubLevelDynamicLights {
          }
      }
 
@@ -772,47 +834,17 @@ index a13e2a3..7214a05 100644
 +    // Mutable caches stay on the level thread. Lighting workers only see the
 +    // immutable-after-publication aggregate in LIGHTS_BY_ENGINE.
 +    private static final Map<LevelLightEngine, EngineCache> CACHES = new IdentityHashMap<>();
-+
-+    private static final class EngineCache {
-+        final Map<SubLevel, Projection> plots = new IdentityHashMap<>();
-+        int tick;
 
 -        final SubLevelContainer container = SubLevelContainer.getContainer(level);
 -        if (container == null) {
 -            return new DynamicLightState(lights, blocks, sections, ownLights);
-+        DynamicLightState update(final Level level) {
-+            final SubLevelContainer container = SubLevelContainer.getContainer(level);
-+            if (container == null || !SableConfig.SUB_LEVEL_DYNAMIC_LIGHTS.getAsBoolean()) {
-+                if (plots.isEmpty()) return null;
-+                plots.clear();
-+                return EMPTY_STATE;
-+            }
-+            tick++;
-+            boolean dirty = false;
-+            for (final SubLevel body : container.getAllSubLevels()) {
-+                if (body.isRemoved()) continue;
-+                final Projection projection = plots.computeIfAbsent(body, ignored -> new Projection());
-+                dirty |= projection.update(level, body, tick);
-+            }
-+            dirty |= plots.values().removeIf(projection -> projection.seen != tick);
-+            if (!dirty) return null;
++    private static final class EngineCache {
++        final Map<SubLevel, Projection> plots = new IdentityHashMap<>();
++        final LongOpenHashSet invalidated = new LongOpenHashSet();
++        int tick;
 +
-+            final DynamicLightState next = new DynamicLightState();
-+            plots.forEach((body, projection) -> projection.contribute(body, next));
-+            return next;
-+        }
-+    }
-+
-+    /** Plot holder lifetime. Discover each palette once, then maintain sparse edits. */
-+    public static final class LocalChunk {
-+        private Map<BlockPos, BlockState> sources;
-+        private Map<BlockPos, BlockState> blockers;
-+        private int revision;
-+
-+        public void invalidate() {
-+            sources = null;
-+            blockers = null;
-+            revision++;
++        boolean invalidatedAt(final long pos) {
++            return invalidated.contains(ChunkPos.pack(BlockPos.getX(pos) >> 4, BlockPos.getZ(pos) >> 4));
          }
 
 -        for (final SubLevel subLevel : container.getAllSubLevels()) {
@@ -828,49 +860,43 @@ index a13e2a3..7214a05 100644
 -            );
 -            if (localSources.isEmpty()) {
 -                continue;
-+        private static boolean occludes(final BlockState state) {
-+            return !state.isAir() && (state.getLightDampening() > 0 || state.useShapeForLightOcclusion());
-+        }
-+
-+        public void changed(final BlockPos pos, final BlockState before, final BlockState after) {
-+            if (sources == null) return;
-+            if (before.getLightEmission() != after.getLightEmission()) {
-+                if (after.getLightEmission() == 0) sources.remove(pos);
-+                else sources.put(pos.immutable(), after);
-+                revision++;
++        DynamicLightState update(final Level level) {
++            final SubLevelContainer container = SubLevelContainer.getContainer(level);
++            if (container == null || !SableConfig.SUB_LEVEL_DYNAMIC_LIGHTS.getAsBoolean()) {
++                if (plots.isEmpty()) return null;
++                plots.clear();
++                return EMPTY_STATE;
              }
-+            if (blockers != null && (occludes(before) || occludes(after))) {
-+                if (occludes(after)) blockers.put(pos.immutable(), after);
-+                else blockers.remove(pos);
-+                revision++;
++            tick++;
++            boolean dirty = false;
++            for (final SubLevel body : container.getAllSubLevels()) {
++                if (body.isRemoved()) continue;
++                final Projection projection = plots.computeIfAbsent(body, ignored -> new Projection());
++                dirty |= projection.update(level, body, tick, invalidated);
 +            }
-+        }
++            dirty |= plots.values().removeIf(projection -> projection.seen != tick);
++            if (!dirty && invalidated.isEmpty()) return null;
 
 -            final Vector3d physicalCenter = new Vector3d();
 -            final BlockPos.MutableBlockPos physicalPos = new BlockPos.MutableBlockPos();
 -            final BlockPos.MutableBlockPos localPos = new BlockPos.MutableBlockPos();
 -            final LongOpenHashSet occlusionCandidates = new LongOpenHashSet();
 -            final List<ProjectedLightSource> projectedSources = new ArrayList<>();
-+        private Map<BlockPos, BlockState> sources(final LevelChunk chunk) {
-+            if (sources == null) {
-+                sources = new HashMap<>();
-+                chunk.findBlockLightSources((pos, state) -> sources.put(pos.immutable(), state));
-+            }
-+            return sources;
++            final DynamicLightState next = new DynamicLightState();
++            plots.forEach((body, projection) -> projection.contribute(body, next));
++            return next;
 +        }
++    }
 
 -            for (final LocalLightSource source : localSources) {
 -                if (!projectPosition(level, pose, source.pos, physicalCenter, physicalPos)) {
 -                    continue;
 -                }
-+        private Map<BlockPos, BlockState> blockers(final LevelChunk chunk) {
-+            if (blockers == null) {
-+                blockers = new HashMap<>();
-+                chunk.findBlocks(LocalChunk::occludes, (pos, state) -> blockers.put(pos.immutable(), state));
-+            }
-+            return blockers;
-+        }
-+    }
++    /** Plot holder lifetime. Discover each palette once, then maintain sparse edits. */
++    public static final class LocalChunk {
++        private Map<BlockPos, BlockState> sources;
++        private Map<BlockPos, BlockState> blockers;
++        private int revision;
 
 -                projectedSources.add(new ProjectedLightSource(
 -                        physicalPos.getX(),
@@ -902,6 +928,47 @@ index a13e2a3..7214a05 100644
 -                                    candidateY,
 -                                    source.pos.getZ() + z
 -                            ));
++        public void invalidate() {
++            sources = null;
++            blockers = null;
++            revision++;
++        }
++
++        private static boolean occludes(final BlockState state) {
++            return !state.isAir() && (state.getLightDampening() > 0 || state.useShapeForLightOcclusion());
++        }
++
++        public void changed(final BlockPos pos, final BlockState before, final BlockState after) {
++            if (sources == null) return;
++            if (before.getLightEmission() != after.getLightEmission()) {
++                if (after.getLightEmission() == 0) sources.remove(pos);
++                else sources.put(pos.immutable(), after);
++                revision++;
++            }
++            if (blockers != null && (occludes(before) || occludes(after))) {
++                if (occludes(after)) blockers.put(pos.immutable(), after);
++                else blockers.remove(pos);
++                revision++;
++            }
++        }
++
++        private Map<BlockPos, BlockState> sources(final LevelChunk chunk) {
++            if (sources == null) {
++                sources = new HashMap<>();
++                chunk.findBlockLightSources((pos, state) -> sources.put(pos.immutable(), state));
++            }
++            return sources;
++        }
++
++        private Map<BlockPos, BlockState> blockers(final LevelChunk chunk) {
++            if (blockers == null) {
++                blockers = new HashMap<>();
++                chunk.findBlocks(LocalChunk::occludes, (pos, state) -> blockers.put(pos.immutable(), state));
++            }
++            return blockers;
++        }
++    }
++
 +    private static final class Projection {
 +        private final Map<LocalChunk, Integer> revisions = new IdentityHashMap<>();
 +        private final List<LocalLightSource> sources = new ArrayList<>();
@@ -961,7 +1028,7 @@ index a13e2a3..7214a05 100644
 -                if (!projectPosition(level, pose, localPos, physicalCenter, physicalPos)) {
 -                    continue;
 -                }
-+        boolean update(final Level level, final SubLevel body, final int tick) {
++        boolean update(final Level level, final SubLevel body, final int tick, final LongOpenHashSet invalidated) {
 +            seen = tick;
 +            final var chunks = body.getPlot().getLoadedChunks();
 +            final boolean edited = localChanged(chunks);
@@ -973,7 +1040,7 @@ index a13e2a3..7214a05 100644
 +                return true;
 +            }
 +            final Pose3dc current = body.logicalPose();
-+            if (!edited && !terrainChanged(level)) {
++            if (!terrainChanged(level, invalidated) && !edited) {
 +                if (tick - lastMove < SableConfig.DYNAMIC_LIGHT_MOVEMENT_INTERVAL.getAsInt()
 +                        || withinVoxelMargin(current)) return false;
 +            }
@@ -1023,12 +1090,17 @@ index a13e2a3..7214a05 100644
 
 -            if (!projectedSources.isEmpty()) {
 -                ownLights.put(subLevel, new OwnLightMask(List.copyOf(projectedSources)));
-+        private boolean terrainChanged(final Level level) {
++        private boolean terrainChanged(final Level level, final LongOpenHashSet invalidated) {
++            boolean changed = false;
 +            for (final var entry : terrain.long2ObjectEntrySet()) {
 +                final long key = entry.getLongKey();
-+                if (level.getChunkSource().getChunkNow(ChunkPos.getX(key), ChunkPos.getZ(key)) != entry.getValue()) return true;
++                final LevelChunk chunk = level.getChunkSource().getChunkNow(ChunkPos.getX(key), ChunkPos.getZ(key));
++                if (chunk != entry.getValue()) {
++                    changed = true;
++                    if (chunk != null) invalidated.add(key);
++                }
              }
-+            return false;
++            return changed;
          }
 
 -        return new DynamicLightState(lights, blocks, sections, ownLights);
@@ -1094,7 +1166,7 @@ index a13e2a3..7214a05 100644
      }
 
      private static void restoreSectionStatus(
-@@ -283,7 +412,7 @@ public final class SubLevelDynamicLights {
+@@ -283,7 +442,7 @@ public final class SubLevelDynamicLights {
              final long packedSection
      ) {
          final SectionPos sectionPos = SectionPos.of(packedSection);
@@ -1103,7 +1175,7 @@ index a13e2a3..7214a05 100644
              return;
          }
 
-@@ -297,12 +426,11 @@ public final class SubLevelDynamicLights {
+@@ -297,12 +456,11 @@ public final class SubLevelDynamicLights {
          lightEngine.updateSectionStatus(sectionPos, chunk.getSection(sectionIndex).hasOnlyAir());
      }
 

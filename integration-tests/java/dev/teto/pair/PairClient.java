@@ -41,6 +41,7 @@ public final class PairClient implements ClientModInitializer {
     private static final PairFlights flights = new PairFlights();
     private static Pair observedPair;
     private static int fullChunks;
+    private static boolean parentReplaced;
     private static int lightUpdates;
     private static BlockPos piston;
     private static int extensions;
@@ -79,6 +80,7 @@ public final class PairClient implements ClientModInitializer {
     }
 
     public static void onFullChunk(int x, int z) {
+        if (observedPair != null && inChunk(SITE, x, z)) parentReplaced = true;
         if (observedPair != null && (inChunk(observedPair.plot(), x, z)
                 || inChunk(observedPair.plot().east(SPAN), x, z))) fullChunks++;
     }
@@ -178,12 +180,12 @@ public final class PairClient implements ClientModInitializer {
                         && hit.getBlockPos().equals(target);
         boolean observed = away
                 ? client.player.blockPosition().equals(REMOTE) && SubLevelContainer.getContainer(client.level).getAllSubLevels().isEmpty()
-                : inPosition && Pair.matches(client.level, phase, pair);
+                : inPosition && (phase != Phase.REINITIALIZED || parentReplaced) && Pair.matches(client.level, phase, pair);
         int expectedPlayers = phase.bothObservers() && !phase.separated() ? 2 : 1;
         if (!observed || client.level.players().size() != expectedPlayers) {
             stable = 0;
             if (++waiting % 100 == 0) {
-                if (phase == Phase.ADDED || phase == Phase.DARK || phase == Phase.RELIT) {
+                if (phase.ordinal() >= Phase.ADDED.ordinal() && phase.ordinal() <= Phase.RELIT.ordinal()) {
                     throw new AssertionError("Projection did not settle at " + phase + " enabled="
                             + SableConfig.SUB_LEVEL_DYNAMIC_LIGHTS.getAsBoolean()
                             + " parent=" + client.level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, SITE.above(3)));

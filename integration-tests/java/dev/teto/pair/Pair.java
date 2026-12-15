@@ -29,7 +29,7 @@ record Pair(UUID id, BlockPos plot) {
     static final Path SYNC = Path.of(System.getProperty("teto.pair"));
 
     enum Phase {
-        TERRAIN, ASSEMBLED, BOTH, ADDED, DARK, RELIT, REPLACED, PISTON, POWERED, EXTENDED, AWAY, EDITED, RETURNED, CONTROLS, RIGHT, LEFT, DRIVE, SAMPLED, RESTORED;
+        TERRAIN, ASSEMBLED, BOTH, ADDED, REINITIALIZED, DARK, RELIT, REPLACED, PISTON, POWERED, EXTENDED, AWAY, EDITED, RETURNED, CONTROLS, RIGHT, LEFT, DRIVE, SAMPLED, RESTORED;
 
         boolean separated() {
             return this == AWAY || this == EDITED;
@@ -67,12 +67,12 @@ record Pair(UUID id, BlockPos plot) {
                 || !(level.getBlockEntity(pos) instanceof BarrelBlockEntity)
                 || !level.getBlockState(pos.below()).is(Blocks.SLIME_BLOCK)) return false;
         var edit = switch (phase) {
-            case ADDED, DARK, RELIT -> Blocks.GOLD_BLOCK;
+            case ADDED, REINITIALIZED, DARK, RELIT -> Blocks.GOLD_BLOCK;
             case REPLACED, PISTON, POWERED, EXTENDED, AWAY, EDITED, RETURNED, CONTROLS, RIGHT, LEFT, DRIVE, SAMPLED, RESTORED -> Blocks.DIAMOND_BLOCK;
             default -> Blocks.AIR;
         };
         if (!level.getBlockState(pos.above()).is(edit)) return false;
-        if (phase == Phase.ADDED || phase == Phase.DARK || phase == Phase.RELIT) {
+        if (phase.ordinal() >= Phase.ADDED.ordinal() && phase.ordinal() <= Phase.RELIT.ordinal()) {
             var lamp = SITE.above(2);
             var body = Sable.HELPER.getContaining(level, pos);
             boolean enabled = phase != Phase.DARK;
