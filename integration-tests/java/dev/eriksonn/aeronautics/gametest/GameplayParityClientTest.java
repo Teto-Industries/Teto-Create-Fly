@@ -1,9 +1,13 @@
 package dev.eriksonn.aeronautics.gametest;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.AllDataComponents;
 import com.zurrtum.create.AllItems;
+import com.zurrtum.create.client.AllSpecialTextures;
+import com.zurrtum.create.client.catnip.outliner.Outliner;
 import com.zurrtum.create.client.content.redstone.link.controller.LinkedControllerClientHandler;
 import com.zurrtum.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -28,6 +32,7 @@ import dev.simulated_team.simulated.util.hold_interaction.HoldInteractionManager
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.item.properties.numeric.CompassAngleState;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
@@ -42,10 +47,13 @@ import net.minecraft.world.item.component.LodestoneTracker;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.material.FogType;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -93,6 +101,14 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
                     throw new AssertionError("Controller did not copy to the server typewriter");
                 }
             });
+            var deck = context.computeOnClient(GameplayParityClientTest::outlineDeck);
+            try {
+                context.runOnClient(mc -> checkOutlines(mc, deck));
+                context.waitTicks(4);
+            } finally {
+                context.runOnClient(mc -> SubLevelContainer.getContainer(mc.level)
+                        .removeSubLevel(deck, SubLevelRemovalReason.REMOVED));
+            }
         }
     }
 
@@ -271,6 +287,72 @@ public final class GameplayParityClientTest implements FabricClientGameTest {
             player.setItemInHand(hand, original);
             level.setBlockAndUpdate(pos, state);
             LinkedTypewriterInteractionHandler.setMode(Mode.IDLE);
+        }
+    }
+
+    private static ClientSubLevel outlineDeck(Minecraft mc) {
+        var plots = SubLevelContainer.getContainer(mc.level);
+        var subLevel = (ClientSubLevel) plots.allocateNewSubLevel(new Pose3d());
+        var center = subLevel.getPlot().getCenterBlock();
+        var pose = subLevel.logicalPose();
+        pose.position().set(mc.player.getX(), mc.player.getY(), mc.player.getZ() + 4);
+        pose.rotationPoint().set(center.getX(), center.getY(), center.getZ());
+        pose.orientation().rotateY(0.7);
+        subLevel.updateLastPose();
+        pose.position().add(1, 0, 0);
+        subLevel.getInterpolator().setFirstPoses(pose, subLevel.lastPose());
+        subLevel.getPlot().setBoundingBox(new dev.ryanhcode.sable.companion.math.BoundingBox3i(center, center.east(4)));
+        subLevel.forceUpdateBounds();
+        subLevel.updateRenderData();
+        subLevel.setFinalized();
+        return subLevel;
+    }
+
+    private static void checkOutlines(Minecraft mc, ClientSubLevel subLevel) {
+        var block = subLevel.getPlot().getCenterBlock();
+        var start = Vec3.atCenterOf(block);
+        var end = start.add(4, 0, 0);
+        var pose = subLevel.renderPose();
+        var world = pose.transformPosition(start);
+        var terrain = world.add(0, 0, 5);
+        var outliner = Outliner.getInstance();
+        // Use real slots so the next frames also exercise the active GPU backend.
+        outliner.showAABB("teto.glue", new AABB(block)).withFaceTexture(AllSpecialTextures.GLUE);
+        outliner.showCluster("teto.cluster", List.of(block));
+        outliner.showLine("teto.chain", start, end);
+        outliner.showLine("teto.cross", start, terrain);
+        checkOutline(mc, "teto.glue", world, 2);
+        checkOutline(mc, "teto.cluster", world, 1);
+        checkOutline(mc, "teto.chain", pose.transformPosition(start.add(2, 0, 0)), 1);
+        checkOutline(mc, "teto.cross", world.add(0, 0, 2.5), 1);
+    }
+
+    private static void checkOutline(Minecraft mc, String slot, Vec3 center, int batches) {
+        var camera = center.add(2.25, 3.5, 6.125);
+        var centers = new ArrayList<Vec3>();
+        var vertices = new ArrayList<Vec3>();
+        var sink = (VertexConsumer) Proxy.newProxyInstance(VertexConsumer.class.getClassLoader(),
+                new Class<?>[]{VertexConsumer.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("addVertex")) {
+                        vertices.add(new Vec3((float) args[0], (float) args[1], (float) args[2]));
+                    }
+                    return proxy;
+                });
+        var collector = (SubmitNodeCollector) Proxy.newProxyInstance(SubmitNodeCollector.class.getClassLoader(),
+                new Class<?>[]{SubmitNodeCollector.class}, (proxy, method, args) -> {
+                    if (!method.getName().equals("submitCustomGeometry")) throw new AssertionError(method);
+                    vertices.clear();
+                    var geometry = (SubmitNodeCollector.CustomGeometryRenderer) args[2];
+                    geometry.render(((PoseStack) args[0]).last(), sink);
+                    if (vertices.isEmpty()) throw new AssertionError(slot + " submitted empty geometry");
+                    centers.add(vertices.stream().reduce(Vec3.ZERO, Vec3::add).scale(1d / vertices.size()));
+                    return null;
+                });
+        var outline = Outliner.getInstance().getOutlines().get(slot).getOutline();
+        outline.submit(mc, new PoseStack(), collector, camera, 1);
+        var expected = center.subtract(camera);
+        if (centers.size() != batches || !centers.stream().allMatch(v -> v.distanceTo(expected) < 0.001)) {
+            throw new AssertionError(slot + " expected camera-relative center " + expected + ", got " + centers);
         }
     }
 }

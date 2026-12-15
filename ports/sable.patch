@@ -215,6 +215,40 @@ index e96cfba..7b8a6dd 100644
   *
   * <p>仅在 {@code create} 已加载时生效（{@code compatibility.<modId>} 包名约定）。
   *
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/LineOutlineMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/LineOutlineMixin.java
+index 9150bd3..1ae270d 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/LineOutlineMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/LineOutlineMixin.java
+@@ -33,19 +33,18 @@ public class LineOutlineMixin {
+                                                    final float pt, final Vector3d start, final Vector3d end,
+                                                    final float width, final int color, final int lightmap,
+                                                    final boolean disableNormals, final Operation<Void> original) {
+-        // 连接线常有一端探到子关卡区块边界外（例如贴着结构边缘的锁链），起点查不到就再试终点。
+-        ClientSubLevel subLevel = SubLevelOutlinePose.find(new Vec3(start.x, start.y, start.z));
+-
+-        if (subLevel == null) {
+-            subLevel = SubLevelOutlinePose.find(new Vec3(end.x, end.y, end.z));
+-        }
+-
+-        if (subLevel == null) {
+-            original.call(ms, queue, camera, pt, start, end, width, color, lightmap, disableNormals);
++        final ClientSubLevel from = SubLevelOutlinePose.find(new Vec3(start.x, start.y, start.z));
++        final ClientSubLevel to = SubLevelOutlinePose.find(new Vec3(end.x, end.y, end.z));
++        if (from != null && from == to) {
++            SubLevelOutlinePose.runProjected(ms, from, camera,
++                    plotCamera -> original.call(ms, queue, plotCamera, pt, start, end, width, color, lightmap, disableNormals));
+             return;
+         }
+
+-        SubLevelOutlinePose.runProjected(ms, subLevel, camera,
+-                plotCamera -> original.call(ms, queue, plotCamera, pt, start, end, width, color, lightmap, disableNormals));
++        // The red preview for an invalid chain connection can span a plot and terrain
++        // or two ships. Resolve both ends before Create narrows their difference to floats.
++        final Vector3d worldStart = from == null ? start : from.renderPose().transformPosition(new Vector3d(start));
++        final Vector3d worldEnd = to == null ? end : to.renderPose().transformPosition(new Vector3d(end));
++        original.call(ms, queue, camera, pt, worldStart, worldEnd, width, color, lightmap, disableNormals);
+     }
+ }
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/TransparentGhostBlockRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/TransparentGhostBlockRendererMixin.java
 index 5ff8671..7f04879 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/TransparentGhostBlockRendererMixin.java
