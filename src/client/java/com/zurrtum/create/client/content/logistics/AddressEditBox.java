@@ -27,7 +27,7 @@ public class AddressEditBox extends EditBox {
     private final DestinationSuggestions destinationSuggestions;
     private final Consumer<String> mainResponder;
     private String prevValue = "=)";
-    private IMEPreeditOverlay emptyOverlay;
+    private final IMEPreeditOverlay emptyOverlay;
 
     public AddressEditBox(Screen screen, Font pFont, int pX, int pY, int pWidth, int pHeight, boolean anchorToBottom) {
         this(screen, pFont, pX, pY, pWidth, pHeight, anchorToBottom, null);
@@ -67,6 +67,9 @@ public class AddressEditBox extends EditBox {
 
     @Override
     public boolean preeditUpdated(final @Nullable PreeditEvent event) {
+        if (!canConsumeInput()) {
+            return false;
+        }
         preeditOverlay = event != null ? new IMEPreeditOverlay(event, font, 10) : emptyOverlay;
         return true;
     }
@@ -122,6 +125,9 @@ public class AddressEditBox extends EditBox {
     @Override
     public void setFocused(boolean focused) {
         super.setFocused(focused);
+        if (!isFocused()) {
+            preeditOverlay = null;
+        }
     }
 
     @SuppressWarnings("DataFlowIssue")
@@ -133,7 +139,7 @@ public class AddressEditBox extends EditBox {
         float pPartialTick
     ) {
         super.extractWidgetRenderState(pGuiGraphics, pMouseX, pMouseY, pPartialTick);
-        if (isVisible() && preeditOverlay == emptyOverlay) {
+        if (isFocused() && isVisible() && preeditOverlay == emptyOverlay) {
             pGuiGraphics.setPreeditOverlay(null);
         }
         destinationSuggestions.extractRenderState(pGuiGraphics, pMouseX, pMouseY);

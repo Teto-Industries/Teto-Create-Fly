@@ -5,7 +5,10 @@ import com.zurrtum.create.client.content.logistics.AddressEditBox;
 import com.zurrtum.create.client.content.logistics.stockTicker.StockKeeperRequestScreen.SearchSyncMode;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.input.PreeditEvent;
+import net.minecraft.client.renderer.state.gui.GuiRenderState;
 import net.minecraft.core.component.DataComponentMap;
 
 import java.util.List;
@@ -27,6 +30,17 @@ public final class ClipboardClientGameTest implements FabricClientGameTest {
                 address.setFocused(true);
                 if (!address.preeditUpdated(composition) || !address.preeditUpdated(null) || !address.getValue().isEmpty()) {
                     throw new AssertionError("Address editor committed cancelled composition");
+                }
+                address.setFocused(false);
+                var graphics = new GuiGraphicsExtractor(client, new GuiRenderState(), 0, 0) {
+                    @Override
+                    public void setPreeditOverlay(Renderable overlay) {
+                        throw new AssertionError("Unfocused address editor replaced another widget's overlay");
+                    }
+                };
+                address.extractWidgetRenderState(graphics, -1, -1, 0);
+                if (address.preeditUpdated(composition) || address.preeditUpdated(null)) {
+                    throw new AssertionError("Unfocused address editor consumed composition");
                 }
                 checkStockSearchModes();
                 screen.tick();
