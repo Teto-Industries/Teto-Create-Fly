@@ -27,6 +27,8 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -80,6 +82,9 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             screenshot(context, "deck");
             flight(context, server, ship);
             edit(context, server, ship);
+            if (context.computeOnClient(client -> liveBuffers()) != -1) {
+                fog(context, server);
+            }
             disassemble(context, server, ship);
             int cycles = Integer.getInteger("teto.gpuCycles", 0);
             for (int i = 1; i <= cycles; i++) {
@@ -179,20 +184,22 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
 
     private static void checkBuffers(ClientGameTestContext context, boolean assembled) {
         // The same fixture also runs against the pre-cache Sable jar for the baseline.
-        int live = context.computeOnClient(client -> {
-            try {
-                var mesh = Class.forName("dev.ryanhcode.sable.sublevel.render.PlotSectionMesh");
-                return (int) mesh.getMethod("liveBufferCount").invoke(null);
-            } catch (ClassNotFoundException baseline) {
-                return -1;
-            } catch (ReflectiveOperationException e) {
-                throw new AssertionError(e);
-            }
-        });
+        int live = context.computeOnClient(client -> liveBuffers());
         if (live != -1 && assembled != (live > 0)) {
             throw new AssertionError("Unexpected live plot buffers: " + live + " assembled=" + assembled);
         }
         System.out.println("TETO_GPU assembled=" + assembled + " liveBuffers=" + live);
+    }
+
+    private static int liveBuffers() {
+        try {
+            var mesh = Class.forName("dev.ryanhcode.sable.sublevel.render.PlotSectionMesh");
+            return (int) mesh.getMethod("liveBufferCount").invoke(null);
+        } catch (ClassNotFoundException baseline) {
+            return -1;
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 
     private static void flight(ClientGameTestContext context, TestServerContext server, Ship ship) {
@@ -232,25 +239,113 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
         body.updateBoundingBox();
     }
 
+    private static void fog(ClientGameTestContext context, TestServerContext server) {
+        // Move into the render-distance fog band without moving the plot or changing its geometry.
+        context.runOnClient(client -> client.options.renderDistance().set(3));
+        context.waitTicks(10);
+        screenshot(context, "fog-near");
+        var far = VIEW.offset(0, 0, 26);
+        server.runOnServer(mc -> {
+            mc.overworld().setBlockAndUpdate(far.below(), Blocks.STONE.defaultBlockState());
+            mc.getPlayerList().getPlayers().getFirst().teleportTo(far.getX() + 0.5, far.getY(), far.getZ() + 0.5);
+        });
+        context.waitFor(client -> client.player.blockPosition().equals(far));
+        context.runOnClient(client -> client.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(SITE.above(3))));
+        context.waitTicks(10);
+        checkBuffers(context, true);
+        screenshot(context, "fog-far");
+        server.runOnServer(mc -> mc.getPlayerList().getPlayers().getFirst().teleportTo(VIEW.getX() + 0.5, VIEW.getY(), VIEW.getZ() + 0.5));
+        context.waitFor(client -> client.player.blockPosition().equals(VIEW));
+        context.runOnClient(client -> {
+            client.options.renderDistance().set(8);
+            client.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(SITE.above(3)));
+        });
+        context.waitTicks(10);
+    }
+
     private static void edit(ClientGameTestContext context, TestServerContext server, Ship ship) {
+        // Use neutral daylight for color assertions, not the benchmark's orange sunrise.
+        server.runOnServer(mc -> {
+            var level = mc.overworld();
+            level.clockManager().setTotalTicks(level.dimensionType().defaultClock().orElseThrow(), 6000L);
+        });
+        context.waitFor(client -> client.level.getOverworldClockTime() >= 6000L);
+        context.waitTicks(20);
         // Plot center X is 8. Removing the x=15 deck exposes the x=0 section's west face.
         var edge = ship.plot.offset(7, 2, 5);
         if ((edge.getX() & 15) != 15) throw new AssertionError("Expected section border at " + edge);
-        screenshot(context, "before");
+        var before = read(screenshot(context, "before"));
         server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(edge, Blocks.AIR.defaultBlockState()));
         context.waitFor(client -> client.level.isEmptyBlock(edge));
-        screenshot(context, "open");
+        var open = read(screenshot(context, "open"));
         server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(edge, Blocks.GOLD_BLOCK.defaultBlockState()));
         context.waitFor(client -> client.level.getBlockState(edge).is(Blocks.GOLD_BLOCK));
-        screenshot(context, "gold");
+        var gold = read(screenshot(context, "gold"));
         server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(edge, Blocks.OAK_PLANKS.defaultBlockState()));
         context.waitFor(client -> client.level.getBlockState(edge).is(Blocks.OAK_PLANKS));
+
+        // Drain only the interior, leaving the glass, deck and camera unchanged.
+        List<BlockPos> pool = new ArrayList<>();
+        for (var pos : BlockPos.betweenClosed(ship.plot.offset(2, 3, -3), ship.plot.offset(8, 3, 1))) {
+            pool.add(pos.immutable());
+        }
+        server.runOnServer(mc -> pool.forEach(pos -> mc.overworld().setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState())));
+        context.waitFor(client -> pool.stream().allMatch(client.level::isEmptyBlock));
+        var drained = read(screenshot(context, "drained"));
+        server.runOnServer(mc -> pool.forEach(pos -> mc.overworld().setBlockAndUpdate(pos, Blocks.WATER.defaultBlockState())));
+        context.waitFor(client -> pool.stream().allMatch(pos -> client.level.getBlockState(pos).is(Blocks.WATER)));
+        checkPixels(before, open, gold, drained);
     }
 
-    private static void screenshot(ClientGameTestContext context, String name) {
+    private static Path screenshot(ClientGameTestContext context, String name) {
         context.waitTicks(2);
-        System.out.println("TETO_GPU screenshot=" + context.takeScreenshot("gpu-airship-" + name));
+        var path = context.takeScreenshot("gpu-airship-" + name);
+        System.out.println("TETO_GPU screenshot=" + path);
+        return path;
     }
+
+    private static BufferedImage read(Path path) {
+        try {
+            return ImageIO.read(path.toFile());
+        } catch (IOException e) {
+            throw new AssertionError("Could not read " + path, e);
+        }
+    }
+
+    private static void checkPixels(BufferedImage before, BufferedImage open, BufferedImage gold, BufferedImage drained) {
+        int h = before.getHeight(), center = before.getWidth() / 2;
+        int deck = 0, water = 0;
+        // Both edits are right of the crosshair. Projection scales with framebuffer height.
+        for (int y = 3 * h / 8; y < 5 * h / 8; y++) {
+            for (int x = center; x < Math.min(before.getWidth(), center + h / 2); x++) {
+                int original = before.getRGB(x, y);
+                int hole = open.getRGB(x, y);
+                int replacement = gold.getRGB(x, y);
+                int dry = drained.getRGB(x, y);
+                // The same oak pixels must darken when removed and turn yellow when replaced.
+                if (red(original) > blue(original) + 30 && red(original) > red(hole) + 30
+                        && red(replacement) > 150 && green(replacement) > 100
+                        && green(replacement) > blue(replacement) + 65 && green(replacement) > green(hole) + 40
+                        && green(replacement) - blue(replacement) > green(original) - blue(original) + 20) {
+                    deck++;
+                }
+                // Complementary renders shallow water cyan. Require a blue shift relative to the
+                // dry deck at the same pixels, not just a blue sky or tinted glass.
+                if (blue(original) > red(original) + 10 && blue(original) > green(original) - 12
+                        && blue(original) > blue(dry) + 20
+                        && red(dry) > blue(dry) + 30 && red(dry) > green(dry) && green(dry) > blue(dry)) {
+                    water++;
+                }
+            }
+        }
+        System.out.println("TETO_GPU deckPixels=" + deck + " waterPixels=" + water);
+        if (deck < h * h * 0.0006) throw new AssertionError("Missing oak → hole → gold transition: " + deck);
+        if (water < h * h * 0.003) throw new AssertionError("Missing blue pool → oak transition: " + water);
+    }
+
+    private static int red(int rgb) { return rgb >> 16 & 255; }
+    private static int green(int rgb) { return rgb >> 8 & 255; }
+    private static int blue(int rgb) { return rgb & 255; }
 
     private static final class Frames {
         private final long[] nanos = new long[100000];
