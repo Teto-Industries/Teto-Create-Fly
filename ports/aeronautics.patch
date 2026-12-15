@@ -312,10 +312,10 @@ index bcde8c6..be56006 100644
          return 1;
      }
 diff --git a/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json b/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
-index 63f9019..613b792 100644
+index 63f9019..be2ffab 100644
 --- a/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
 +++ b/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
-@@ -4,15 +4,11 @@
+@@ -4,15 +4,12 @@
    "package": "dev.eriksonn.aeronautics.gametest.mixin",
    "compatibilityLevel": "JAVA_25",
    "mixins": [
@@ -330,6 +330,7 @@ index 63f9019..613b792 100644
 -    "PlungerLauncherItemModelProbe",
 -    "PlungerRopeRenderProbe",
 -    "PlungerWorldProjectionProbe"
++    "NavigationItemProbe",
 +    "SkullRenderProbe"
    ],
    "injectors": {
@@ -695,6 +696,19 @@ index 7732c36..eacbce7 100644
          OffroadAdvancements.init();
          OffroadAdvancementTriggers.register();
          Offroad.getRegistrate().register();
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java b/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
+index a5ca634..9f23845 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
+@@ -376,7 +376,7 @@ public class SimulatedClient {
+         SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.SWIVEL_BEARING.get()).factory(SwivelBearingVisual::new).apply();
+         SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.STEERING_WHEEL.get()).factory(SteeringWheelVisual::new).apply();
+         SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.THROTTLE_LEVER.get()).factory(ThrottleLeverVisual::new).apply();
+-        SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.NAVIGATION_TABLE.get()).factory(NavTableVisual::new).apply();
++        SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.NAVIGATION_TABLE.get()).factory(NavTableVisual::new).neverSkipVanillaRender().apply();
+         SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.MODULATING_LINKED_RECEIVER.get()).factory(ModulatingLinkVisual::new).apply();
+         SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.REDSTONE_INDUCTOR.get()).factory(RedstoneInductorVisual::new).apply();
+         SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.DIRECTIONAL_GEARSHIFT.get()).factory(SplitShaftVisual::new).apply();
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java
 index 58ae01e..2b7f643 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java
@@ -788,6 +802,53 @@ index e38ec4e..7a6eff8 100644
          this.inventory.slot.setStack(stack);
 
          if (tag.contains("CurrentTarget")) {
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java
+index eb8120b..5b67cea 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java
+@@ -14,10 +14,10 @@ import com.zurrtum.create.client.catnip.render.CachedBuffers;
+ import com.zurrtum.create.client.catnip.render.SuperByteBuffer;
+ import net.minecraft.client.Minecraft;
+ import net.minecraft.client.renderer.SubmitNodeCollector;
+-import net.minecraft.client.renderer.rendertype.RenderType;
+-import net.minecraft.client.renderer.rendertype.RenderTypes;
++import net.minecraft.client.renderer.item.ItemStackRenderState;
+ import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
+ import net.minecraft.core.Direction;
++import net.minecraft.world.item.BlockItem;
+ import net.minecraft.world.item.ItemDisplayContext;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraft.world.level.block.state.BlockState;
+@@ -76,11 +76,12 @@ public class NavTableRenderer extends SmartBlockEntityRenderer<NavTableBlockEnti
+             ms.popPose();
+         }
+
+-        //keep item rendering outside of visual instances to allow for more flexability of custom renderers
+-        // Render Nav table's item
+-        ms.pushPose();
++        if (heldItem.isEmpty()) {
++            ms.popPose();
++            return;
++        }
+         ms.translate(0, 0.3, 0);
+-        final boolean blockItem = false;
++        final boolean blockItem = heldItem.getItem() instanceof BlockItem;
+         TransformStack.of(ms)
+                 .translate(0, blockItem ? 0.25f : 0.15f, 0)
+                 .rotate((float) Math.toRadians(90f), Direction.WEST)
+@@ -91,8 +92,11 @@ public class NavTableRenderer extends SmartBlockEntityRenderer<NavTableBlockEnti
+         } else {
+             if (heldItem.is(SimTags.Items.ROTATE_WITH_NAV_ARROW))
+                 ms.rotate(Axis.ZP, arrowAngle);
++            final var client = Minecraft.getInstance();
++            final var item = new ItemStackRenderState();
++            client.getItemModelResolver().updateForTopItem(item, heldItem, ItemDisplayContext.FIXED, client.level, null, 0);
++            item.submit(ms, buffer, light, overlay, 0);
+         }
+-        ms.popPose();
+
+         ms.popPose();
+     }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
 index 5f83112..9c68078 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
