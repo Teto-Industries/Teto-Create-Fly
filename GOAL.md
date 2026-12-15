@@ -100,7 +100,7 @@ Desktop `~/develop/teto-issue6`, isolated from the concurrent retention work. In
 
 1. Run the same fixtures on the reference and candidate; record hashes, environment, inputs, state transitions and exceptions. Investigate differences rather than assuming either implementation is correct. Keep observations separate from expected behavior.
 2. Verify Create alone, then Sable, then the suite. Cover physical aircraft and ground vehicles, mounted machinery, two real clients, late join, chunk unload and full restart. Check worst-case tick time, memory and frame times over repeated assembly cycles.
-3. Test the dedicated Cumcraft pack and each client profile (`low`, `dh-opengl`, `voxy-opengl`) with actual configs and resources. Use the [verified shaderless renderer pair](docs/migration.md#compatibility-gates); Alpha 3 itself disconnects on plot growth with Sodium. Do not bypass Fabric's compatibility checks.
+3. Test the dedicated Cumcraft pack and each client profile (`low`, `dh-opengl`, `voxy-opengl`) with actual configs and resources. Target [Voxy 0.2.20-beta with Sodium 0.9.3-beta.3 and Iris 1.11.7](docs/migration.md#compatibility-gates). Use a new build: Alpha 3 crashes on placement previews and can disconnect on plot growth with Sodium. Do not bypass Fabric's compatibility checks.
 4. Rehearse on an independent offline copy of the old world. Verify the old snapshot restores. Never in-place downgrade a modified save. No automatic deployment from this repo.
 
 ## Sources and distribution
