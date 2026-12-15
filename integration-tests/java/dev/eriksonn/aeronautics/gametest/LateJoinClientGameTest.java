@@ -3,18 +3,13 @@ package dev.eriksonn.aeronautics.gametest;
 import com.zurrtum.create.client.catnip.ghostblock.GhostBlocks;
 import com.zurrtum.create.content.contraptions.AssemblyException;
 import dev.ryanhcode.sable.Sable;
-import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.render.SubLevelDynamicLights;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
-import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
-import dev.ryanhcode.sable.sublevel.system.SubLevelTrackingSystem;
 import dev.simulated_team.simulated.content.blocks.nav_table.NavTableBlockEntity;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
 import dev.simulated_team.simulated.index.SimBlocks;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
-import it.unimi.dsi.fastutil.longs.LongCollection;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerConnection;
@@ -33,7 +28,6 @@ import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
 import java.net.ServerSocket;
-import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -41,6 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @SuppressWarnings("UnstableApiUsage")
 public final class LateJoinClientGameTest implements FabricClientGameTest {
     public static volatile boolean watchingCompass;
+    public static volatile int trackingScans;
     private static final BlockPos CARGO = new BlockPos(8, -58, 8);
 
     @Override
@@ -48,6 +43,7 @@ public final class LateJoinClientGameTest implements FabricClientGameTest {
         try (TestDedicatedServerContext dedicated = context.worldBuilder().createServer(serverProperties())) {
             final CargoBody cargo = dedicated.computeOnServer(server -> assemble(server.overworld()));
             System.out.println("AERONAUTICS_LATE_JOIN before connect: " + cargo);
+            trackingScans = 0;
             try (TestDedicatedServerConnection connection = dedicated.connect()) {
                 final Vec3 view = Vec3.atBottomCenterOf(CARGO).add(0, -2, 3);
                 dedicated.runOnServer(server -> server.getPlayerList().getPlayers().getFirst()
@@ -110,46 +106,19 @@ public final class LateJoinClientGameTest implements FabricClientGameTest {
     }
 
     private static void checkTracking(ClientGameTestContext context, TestDedicatedServerContext dedicated, CargoBody cargo) {
-        final var keys = dedicated.computeOnServer(server -> watchTracking(server.overworld(), cargo));
+        // The initial snapshot enumerates the plot once. Stable ticks and subsequent
+        // edits go through ChunkHolder broadcasts, not a per-tick tracking scan.
         context.waitTicks(10);
-        dedicated.runOnServer(server -> {
-            if (keys.scans != 0) throw new AssertionError("Rescanned a stable plot " + keys.scans + " times");
-            // Simulate one stale key without removing a real chunk from under the physics engine.
-            if (!keys.add(Long.MIN_VALUE)) throw new AssertionError("Expected an unused tracking key");
-        });
+        if (trackingScans != 1) throw new AssertionError("Expected one initial scan, got " + trackingScans);
+        final BlockPos edge = cargo.plot().below().west();
+        dedicated.runOnServer(server -> server.overworld().setBlockAndUpdate(edge, Blocks.STONE.defaultBlockState()));
+        context.waitFor(client -> client.level.getBlockState(edge).is(Blocks.STONE)
+                && Sable.HELPER.getContaining(client.level, cargo.plot()).getPlot().getBoundingBox().width() == 3);
+        dedicated.runOnServer(server -> server.overworld().removeBlock(edge, false));
+        context.waitFor(client -> client.level.isEmptyBlock(edge)
+                && Sable.HELPER.getContaining(client.level, cargo.plot()).getPlot().getBoundingBox().width() == 2);
         context.waitTicks(10);
-        dedicated.runOnServer(server -> {
-            if (keys.scans != 1 || keys.contains(Long.MIN_VALUE)) {
-                throw new AssertionError("Expected one reconciliation after plot shrink, got " + keys.scans);
-            }
-        });
-    }
-
-    private static TrackingKeys watchTracking(ServerLevel level, CargoBody cargo) {
-        var container = (ServerSubLevelContainer) SubLevelContainer.getContainer(level);
-        var plot = container.getSubLevel(cargo.id()).getPlot();
-        try {
-            var field = SubLevelTrackingSystem.class.getDeclaredField("syncedChunks");
-            field.setAccessible(true);
-            @SuppressWarnings("unchecked")
-            var synced = (Map<LevelPlot, LongOpenHashSet>) field.get(container.trackingSystem());
-            var keys = new TrackingKeys();
-            keys.addAll(synced.get(plot));
-            synced.put(plot, keys);
-            return keys;
-        } catch (ReflectiveOperationException error) {
-            throw new AssertionError(error);
-        }
-    }
-
-    private static final class TrackingKeys extends LongOpenHashSet {
-        private int scans;
-
-        @Override
-        public boolean retainAll(LongCollection keys) {
-            scans++;
-            return super.retainAll(keys);
-        }
+        if (trackingScans != 1) throw new AssertionError("Rescanned plot after edits: " + trackingScans);
     }
 
     private static void awaitTarget(final ClientGameTestContext context, final BlockPos expected) {

@@ -312,10 +312,10 @@ index bcde8c6..be56006 100644
          return 1;
      }
 diff --git a/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json b/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
-index 63f9019..f6f0fc1 100644
+index 63f9019..26145ab 100644
 --- a/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
 +++ b/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
-@@ -4,15 +4,13 @@
+@@ -4,15 +4,14 @@
    "package": "dev.eriksonn.aeronautics.gametest.mixin",
    "compatibilityLevel": "JAVA_25",
    "mixins": [
@@ -331,6 +331,7 @@ index 63f9019..f6f0fc1 100644
 -    "PlungerRopeRenderProbe",
 -    "PlungerWorldProjectionProbe"
 +    "NavigationItemProbe",
++    "PlotTrackingProbe",
 +    "DirectEntityRenderProbe",
 +    "SkullRenderProbe"
    ],
