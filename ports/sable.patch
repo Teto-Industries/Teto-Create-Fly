@@ -1075,7 +1075,7 @@ index bbb0332..69207bf 100644
      /**
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java
 new file mode 100644
-index 0000000..0976536
+index 0000000..f5cc1f9
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java
 @@ -0,0 +1,199 @@
@@ -1174,10 +1174,10 @@ index 0000000..0976536
 +        }
 +    }
 +
-+    public StagedVertexBuffer.ExecuteInfo draw(ChunkSectionLayer layer, Vec3 eye) {
++    public StagedVertexBuffer.ExecuteInfo draw(ChunkSectionLayer layer, Vec3 eye, boolean sorted) {
 +        var geometry = layers.get(layer);
 +        if (geometry == null) return null;
-+        if (geometry.sort != null && geometry.lastEye.distanceToSqr(eye) >= 1.0) {
++        if (sorted && geometry.sort != null && geometry.lastEye.distanceToSqr(eye) >= 1.0 / 256) {
 +            geometry.resort(eye);
 +        }
 +        PlotSprites.activate(geometry.sprites);
@@ -1345,7 +1345,7 @@ index 0000000..5f85a6f
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java
-index 8396bf6..878e095 100644
+index 8396bf6..f735aad 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/SubLevelBatchedTerrainRenderer.java
 @@ -1,14 +1,7 @@
@@ -1363,17 +1363,18 @@ index 8396bf6..878e095 100644
  import dev.ryanhcode.sable.SableClientConfig;
  import dev.ryanhcode.sable.api.sublevel.ClientSubLevelContainer;
  import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
-@@ -18,470 +11,140 @@ import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+@@ -18,660 +11,152 @@ import dev.ryanhcode.sable.sublevel.ClientSubLevel;
  import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
  import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
  import dev.ryanhcode.sable.sublevel.render.vanilla.VanillaChunkedSubLevelRenderData;
 -import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
- import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 -import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
- import it.unimi.dsi.fastutil.longs.LongArrayList;
+-import it.unimi.dsi.fastutil.longs.LongArrayList;
 -import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 -import it.unimi.dsi.fastutil.longs.LongSet;
 -import it.unimi.dsi.fastutil.longs.LongSets;
++
  import net.minecraft.client.Minecraft;
 -import net.minecraft.client.multiplayer.ClientLevel;
 -import net.minecraft.client.renderer.DynamicGpuData;
@@ -1402,11 +1403,12 @@ index 8396bf6..878e095 100644
 -import org.joml.Quaternionf;
 -import org.joml.Vector3dc;
 
--import java.util.ArrayList;
+ import java.util.ArrayList;
 -import java.util.IdentityHashMap;
--import java.util.List;
--import java.util.Map;
++import java.util.Comparator;
 +import java.util.EnumMap;
+ import java.util.List;
+-import java.util.Map;
 
 -/**
 - * Option "C" of the sub-level rendering optimisation work: instead of submitting every
@@ -1544,23 +1546,66 @@ index 8396bf6..878e095 100644
 +        var camera = client.gameRenderer.mainCamera();
 +        // Iris changes the model-view stack for shadows, not the main camera's frustum.
 +        Frustum frustum = ShadowPass.active ? null : camera.getCullFrustum();
++        var order = new ArrayList<SectionDraw>();
 +        for (ClientSubLevel body : container.getAllSubLevels()) {
 +            var pose = body.renderPose();
 +            if (visible(body, pose, camera.position(), frustum)
 +                    && body.getRenderData() instanceof VanillaChunkedSubLevelRenderData data) {
-+                renderBody(data, pose, camera.position(), frustum, group, pass, stage);
++                collect(data, pose, camera.position(), frustum, order);
++            }
++        }
++        boolean sorted = stage == null && group == ChunkSectionLayerGroup.TRANSLUCENT;
++        if (stage == null) {
++            var distance = Comparator.comparingDouble(SectionDraw::distanceSq);
++            order.sort(sorted ? distance.reversed() : distance);
++        }
++        for (var section : order) {
++            var body = section.body;
++            var mesh = body.data.mesh(section.node, section.contents, body.eye);
++            for (var layer : group.layers()) {
++                var draw = mesh.draw(layer, body.eye, sorted);
++                if (draw == null) continue;
++                var type = body.prepared.computeIfAbsent(layer, body::prepare);
++                if (stage == null) type.drawFromBuffer(draw, pass);
++                else type.drawFromBufferOit(draw, stage, pass);
 +            }
 +        }
 +    }
 +
-+    private static void renderBody(VanillaChunkedSubLevelRenderData data, Pose3dc pose, Vec3 camera,
-+                                   Frustum frustum, ChunkSectionLayerGroup group, RenderPass pass, OitStage stage) {
++    private record SectionDraw(BodyDraw body, long node, LevelChunkSection contents, double distanceSq) {}
++
++    private static final class BodyDraw {
++        final VanillaChunkedSubLevelRenderData data;
++        final Vec3 eye;
++        final org.joml.Matrix4f transform;
++        final EnumMap<ChunkSectionLayer, PreparedRenderType> prepared = new EnumMap<>(ChunkSectionLayer.class);
++
++        BodyDraw(VanillaChunkedSubLevelRenderData data, Pose3dc pose, Vec3 camera, BlockPos center) {
++            this.data = data;
++            eye = pose.transformPositionInverse(camera).subtract(Vec3.atLowerCornerOf(center));
++            // Subtract the pivot before narrowing absolute plot coordinates to float.
++            var pivot = pose.rotationPoint();
++            transform = data.getTransformation(camera.x, camera.y, camera.z)
++                    .translate((float) (center.getX() - pivot.x()), (float) (center.getY() - pivot.y()),
++                            (float) (center.getZ() - pivot.z()));
++        }
++
++        PreparedRenderType prepare(ChunkSectionLayer layer) {
++            var stack = RenderSystem.getModelViewStack();
++            stack.pushMatrix();
++            try {
++                stack.mul(transform);
++                return PlotSectionMesh.type(layer).prepare();
++            } finally {
++                stack.popMatrix();
++            }
++        }
++    }
++
++    private static void collect(VanillaChunkedSubLevelRenderData data, Pose3dc pose, Vec3 camera,
++                                Frustum frustum, List<SectionDraw> order) {
 +        LevelPlot plot = data.getSubLevel().getPlot();
-+        BlockPos center = plot.getCenterBlock();
-+        Vec3 localCamera = pose.transformPositionInverse(camera);
-+        Vec3 eye = localCamera.subtract(Vec3.atLowerCornerOf(center));
-+        var order = new LongArrayList();
-+        var sections = new Long2ObjectOpenHashMap<LevelChunkSection>();
++        var body = new BodyDraw(data, pose, camera, plot.getCenterBlock());
 +        for (PlotChunkHolder holder : plot.getLoadedChunks()) {
 +            var chunk = holder.getChunk();
 +            if (chunk == null) continue;
@@ -1578,16 +1623,16 @@ index 8396bf6..878e095 100644
 -                    return true;
 -                }
 +                if (frustum != null && !frustum.isVisible(sectionBounds(pose, pos, y << 4))) continue;
-+                order.add(node);
-+                sections.put(node, section);
++                var center = pose.transformPosition(new Vec3((pos.x << 4) + 8, (y << 4) + 8, (pos.z << 4) + 8));
++                order.add(new SectionDraw(body, node, section, center.distanceToSqr(camera)));
              }
 -        } finally {
 -            dispatcher.unlock();
--        }
+         }
 -
 -        return false;
--    }
--
+     }
+
 -    /**
 -     * Builds this frame's terrain groups. Always clears first so a disabled config or an
 -     * unloaded level can never leave stale draws behind.
@@ -1601,12 +1646,8 @@ index 8396bf6..878e095 100644
 -        if (!isEnabled() || viewRotation == null || cameraPos == null
 -                || dispatcher == null || atlasView == null) {
 -            return;
-         }
-+        if (order.isEmpty()) return;
-+        boolean translucent = group == ChunkSectionLayerGroup.TRANSLUCENT;
-+        order.sort((a, b) -> translucent ? sable$compareSectionDistance(b, a, localCamera)
-+                : sable$compareSectionDistance(a, b, localCamera));
-
+-        }
+-
 -        final int atlasWidth = atlasView.getWidth(0);
 -        final int atlasHeight = atlasView.getHeight(0);
 -
@@ -1618,8 +1659,12 @@ index 8396bf6..878e095 100644
 -        final ClientLevel level = Minecraft.getInstance().level;
 -        if (level == null) {
 -            return;
--        }
--
++    public static void renderOit(OitStage stage, OitRenderPassProvider.Parameters parameters) {
++        try (var pass = OitRenderPassProvider.createRenderPass(stage, () -> "Sable translucent plots", parameters)) {
++            renderGroup(ChunkSectionLayerGroup.TRANSLUCENT, pass, stage);
+         }
++    }
+
 -        final ClientSubLevelContainer container = SubLevelContainer.getContainer(level);
 -        if (container == null) {
 -            return;
@@ -1638,11 +1683,7 @@ index 8396bf6..878e095 100644
 -        }
 -
 -        dispatcher.lock();
-+        // RenderType.prepare captures DynamicTransforms from this stack. Never narrow the
-+        // absolute plot coordinates to float before subtracting the pivot.
-+        var stack = RenderSystem.getModelViewStack();
-+        stack.pushMatrix();
-         try {
+-        try {
 -            for (final ClientSubLevel subLevel : container.getAllSubLevels()) {
 -                final ChunkSectionsToRender group = sable$buildGroup(
 -                        subLevel, viewRotation, reverseTranslucent, cameraPos, fadeMillis,
@@ -1651,26 +1692,13 @@ index 8396bf6..878e095 100644
 -
 -                if (group != null) {
 -                    FRAME_GROUPS.add(group);
-+            var pivot = pose.rotationPoint();
-+            stack.mul(data.getTransformation(camera.x, camera.y, camera.z));
-+            stack.translate((float) (center.getX() - pivot.x()), (float) (center.getY() - pivot.y()),
-+                    (float) (center.getZ() - pivot.z()));
-+            var prepared = new EnumMap<ChunkSectionLayer, PreparedRenderType>(ChunkSectionLayer.class);
-+            for (int i = 0; i < order.size(); i++) {
-+                long node = order.getLong(i);
-+                var mesh = data.mesh(node, sections.get(node), eye);
-+                for (var layer : group.layers()) {
-+                    var draw = mesh.draw(layer, eye);
-+                    if (draw == null) continue;
-+                    var type = prepared.computeIfAbsent(layer, key -> PlotSectionMesh.type(key).prepare());
-+                    if (stage == null) type.drawFromBuffer(draw, pass);
-+                    else type.drawFromBufferOit(draw, stage, pass);
-                 }
-             }
-         } finally {
+-                }
+-            }
+-        } finally {
 -            dispatcher.unlock();
-+            stack.popMatrix();
-         }
+-        }
++    public static final class ShadowPass {
++        public static boolean active;
      }
 
 -    private static ChunkSectionsToRender sable$buildGroup(final ClientSubLevel subLevel,
@@ -1689,34 +1717,25 @@ index 8396bf6..878e095 100644
 -                                                          final DynamicGpuData uniforms) {
 -        final LevelPlot plot = subLevel.getPlot();
 -        final BoundingBox3ic bounds = plot.getBoundingBox();
--        if (bounds == null || bounds.volume() <= 0) {
++    public static boolean visible(final ClientSubLevel body, final Pose3dc pose, final Vec3 camera, final Frustum frustum) {
++        final BoundingBox3ic bounds = body.getPlot().getBoundingBox();
+         if (bounds == null || bounds.volume() <= 0) {
 -            return null;
 -        }
 -
 -        final SubLevelRenderData renderData = subLevel.getRenderData();
 -        if (!(renderData instanceof final VanillaChunkedSubLevelRenderData chunkedRenderData)) {
 -            return null;
-+    public static void renderOit(OitStage stage, OitRenderPassProvider.Parameters parameters) {
-+        try (var pass = OitRenderPassProvider.createRenderPass(stage, () -> "Sable translucent plots", parameters)) {
-+            renderGroup(ChunkSectionLayerGroup.TRANSLUCENT, pass, stage);
++            return false;
          }
-+    }
-
+-
 -        final Pose3dc pose = subLevel.renderPose();
 -        final Vector3dc position = pose.position();
 -        final Vector3dc rotationPoint = pose.rotationPoint();
 -        final Vector3dc scale = pose.scale();
-+    public static final class ShadowPass {
-+        public static boolean active;
-+    }
-
+-
 -        // 距离剔除：整个子关卡远到看不见时直接跳过。
 -        final Vec3 worldCenter = pose.transformPosition(new Vec3(
-+    public static boolean visible(final ClientSubLevel body, final Pose3dc pose, final Vec3 camera, final Frustum frustum) {
-+        final BoundingBox3ic bounds = body.getPlot().getBoundingBox();
-+        if (bounds == null || bounds.volume() <= 0) {
-+            return false;
-+        }
 +        final double distance = SableClientConfig.SUB_LEVEL_RENDER_DISTANCE.get();
 +        final Vec3 center = pose.transformPosition(new Vec3(
                  (bounds.minX() + bounds.maxX() + 1) * 0.5,
@@ -1899,41 +1918,26 @@ index 8396bf6..878e095 100644
 -
 -                nodes.add(sectionNode);
 -            }
-+                (bounds.minZ() + bounds.maxZ() + 1) * 0.5));
-+        if (distance > 0 && center.distanceToSqr(camera) > distance * distance) {
-+            return false;
-         }
+-        }
 -
 -        nodes.sort((a, b) -> sable$compareSectionDistance(a, b, cameraPlot));
 -        return nodes;
-+        if (frustum == null) return true;
-+        // Tick-end AABBs miss the corners partway through a rotation. Bound the
-+        // actual interpolated pose without inflating the physics or lighting bounds.
-+        var scale = pose.scale();
-+        double x = (bounds.maxX() + 1 - bounds.minX()) * scale.x();
-+        double y = (bounds.maxY() + 1 - bounds.minY()) * scale.y();
-+        double z = (bounds.maxZ() + 1 - bounds.minZ()) * scale.z();
-+        double radius = Math.sqrt(x * x + y * y + z * z) * 0.5;
-+        return frustum.isVisible(new AABB(center, center).inflate(radius));
-     }
-
+-    }
+-
 -    /**
 -     * @return section 中心到相机的距离平方，两个点都在 plot 坐标系里
 -     */
-     private static double sable$sectionDistanceSq(final long sectionNode, final Vec3 cameraPlot) {
+-    private static double sable$sectionDistanceSq(final long sectionNode, final Vec3 cameraPlot) {
 -        final double dx = (SectionPos.x(sectionNode) + 8.0) - cameraPlot.x;
 -        final double dy = (SectionPos.y(sectionNode) + 8.0) - cameraPlot.y;
 -        final double dz = (SectionPos.z(sectionNode) + 8.0) - cameraPlot.z;
-+        final double dx = ((SectionPos.x(sectionNode) << 4) + 8.0) - cameraPlot.x;
-+        final double dy = ((SectionPos.y(sectionNode) << 4) + 8.0) - cameraPlot.y;
-+        final double dz = ((SectionPos.z(sectionNode) << 4) + 8.0) - cameraPlot.z;
-         return dx * dx + dy * dy + dz * dz;
-     }
-
-@@ -489,189 +152,6 @@ public final class SubLevelBatchedTerrainRenderer {
-         return Double.compare(sable$sectionDistanceSq(a, cameraPlot), sable$sectionDistanceSq(b, cameraPlot));
-     }
-
+-        return dx * dx + dy * dy + dz * dz;
+-    }
+-
+-    private static int sable$compareSectionDistance(final long a, final long b, final Vec3 cameraPlot) {
+-        return Double.compare(sable$sectionDistanceSq(a, cameraPlot), sable$sectionDistanceSq(b, cameraPlot));
+-    }
+-
 -    private static DynamicGpuData ownUniforms() {
 -        if (ownUniforms == null) {
 -            ownUniforms = new DynamicGpuData();
@@ -2108,11 +2112,23 @@ index 8396bf6..878e095 100644
 -                    }
 -                }
 -            }
--        }
++                (bounds.minZ() + bounds.maxZ() + 1) * 0.5));
++        if (distance > 0 && center.distanceToSqr(camera) > distance * distance) {
++            return false;
+         }
 -
 -        return true;
--    }
--
++        if (frustum == null) return true;
++        // Tick-end AABBs miss the corners partway through a rotation. Bound the
++        // actual interpolated pose without inflating the physics or lighting bounds.
++        var scale = pose.scale();
++        double x = (bounds.maxX() + 1 - bounds.minX()) * scale.x();
++        double y = (bounds.maxY() + 1 - bounds.minY()) * scale.y();
++        double z = (bounds.maxZ() + 1 - bounds.minZ()) * scale.z();
++        double radius = Math.sqrt(x * x + y * y + z * z) * 0.5;
++        return frustum.isVisible(new AABB(center, center).inflate(radius));
+     }
+
 -    /**
 -     * @return the world-space AABB of a plot section after the sub-level pose is applied
 -     * (used for frustum culling)
