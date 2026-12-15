@@ -161,6 +161,23 @@ Desktop `~/develop/teto-final`, Java 25.0.5.1, Minecraft 26.3. Log names below r
 
 `ride` reached the flight marker but strict teardown rejected a Netty “Negative index in crash report handler” error. `rideFinal` and `rideFixed` passed the same strict checks. `restart` passed three separate JVMs with terrain light 14 → 0 → 14. Pair directories are under `.suite/aeronautics/aeronautics/build/`; each log gives its exact path.
 
+## Alpha 5 follow-up
+
+Compared with Teto `1edce4be`. Upstream heads checked: Create Fly `c9881703`, Sable port `113035f3`, Aeronautics port `943753a3`. No matching upstream fix or open PR found; these changes remain local. Extract the named production files from the corresponding port patch, not the GameTest mod registration.
+
+| Teto | Owner and extraction paths | Reproduction and evidence |
+| --- | --- | --- |
+| `f13539bb` | Flywheel in Create Fly | Sweep yaw and pitch across two driven 35-shaft rows, one on a locked plot. Both rows passed projected pixel checks in eight views with indirect and with shaders. The sweep alone also passed before the fix. In a separate mixed-tile GPU probe, mip 9 read `[0.75, 0.75]` before and `[0.125, 0.75]` after (`beforePyramid.log`, `testPyramid.log`). |
+| `a3a74787` | Sable: `entity/entity_rendering/EntityRendererMixin.java` | `sailRed.log` culled the plot bearing with the nine-block blade tip in frame. The same renderer test now passes with the hub and old box outside the frustum. |
+| `85765c96` | Sable: `compatibility/create/ContraptionVisualMixin.java`, `sable.mixins.json`, `ClientSubLevel.java` and `entity_rotations_and_riding/LevelRendererMixin.java` | With the bounds fix alone, `embedRed.log` found no red sails head-on. Both backends now show the turning plot rotor head-on and with just the tip visible. |
+| `a9e6bbb1` | Create Fly: `PonderSceneRegistry.java` | `beforeCase.log` found unmigrated spruce planks in the steering wheel comparator. The suite contains 21 nested legacy materials, including 12 industrial iron Copycats in `offroad:ponder/borehead_bearing.nbt`. All 57 templates load with non-air palettes and no old keys. The separate Bearing and Assembler intro scenes show solid blocks. An unversioned Assembler retains its facing. |
+| `07dd4941` | Aeronautics: `mixin/levitite/EntityMixin.java` | `levititeEyesAtChunkEdge` puts a zombie's eyes in a source next to a missing chunk. `beforeEdge.log` missed it. The water query detects Levitite without loading the neighbor (`edgeV.log`, `edgeI.log`). |
+| `675fc20a` | Sable: `compatibility/create/TurntableHandlerMixin.java` and `sable.mixins.json` | `turnRed.log` timed out on yaw after the player landed on a powered plot turntable. The grounded player now turns over 20° in the driven direction. |
+
+Evidence: `desktop:~/develop/teto-playtest-r2`, `lastServer.log` (159/159), `finalV.log` and `finalI.log` (focused packaged client runs, 18 screenshots each). `mixedV.log` and `mixedI.log` repeat the sweeps after isolating the mixed-tile check on its own depth target. Both used the RX 7700 XT at 1280×720. The placed and plot-mounted torsion spring coils passed both pixel checks. `bigI.log` verified a 1,001-block ship and shader reload. `pairR2.log` verified two observers, a lit 1,154-block hull, 200 flight ticks and no full snapshots during the sample. This short run does not establish a performance gain.
+
+**Pack workaround, not an upstream fix — `480f7793`.** Cumcraft `a6f4aef` staged 69 active mods with `--voxy-with-iris`. Sodium beta.3 changed the terrain shader contract in `6b2732bcf0`. The trial uses beta.1 without BBE, More Culling or Sodium Extra. The shader runs used the renderer subset with Iris 1.11.7, Voxy 0.2.20-beta and Complementary Reimagined r5.10.1 with EuphoriaPatcher 1.11.7, not a full-pack launch. Seed 42 first-join terrain and horizon screenshots show solid terrain. No deployment or migration tested.
+
 ## Incoming changes and sharing
 
 - **Fly:** source review through `c9881703`. Pending runtime comparisons: `ed28c303` clears accumulated GUI fire model parts with Sodium, `0bd8817c` and `e3618e9d` handle IME composition, `b38eedc0` sets Ponder belt casing NBT. The RRV API update (`c9881703`) does not address the separate REI errors fixed above.
