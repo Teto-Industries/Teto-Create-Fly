@@ -757,6 +757,37 @@ index 47cf4e7..93d622c 100644
              this.level.destroyBlock(this.partnerPosition, true);
          }
      }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableBlockEntity.java
+index e38ec4e..7a6eff8 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableBlockEntity.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableBlockEntity.java
+@@ -17,6 +17,7 @@ import net.minecraft.core.HolderLookup;
+ import net.minecraft.core.Vec3i;
+ import net.minecraft.nbt.CompoundTag;
+ import net.minecraft.nbt.ListTag;
++import net.minecraft.nbt.NbtOps;
+ import net.minecraft.nbt.Tag;
+ import net.minecraft.world.Clearable;
+ import net.minecraft.world.entity.item.ItemEntity;
+@@ -250,7 +251,7 @@ public class NavTableBlockEntity extends SmartBlockEntity implements Clearable {
+
+     @Override
+     protected void write(final CompoundTag tag, final HolderLookup.Provider registries, final boolean clientPacket) {
+-        tag.put("CurrentStack", new CompoundTag());
++        tag.store("CurrentStack", ItemStack.OPTIONAL_CODEC, registries.createSerializationContext(NbtOps.INSTANCE), this.getHeldItem());
+
+         if (this.currentTarget != null) {
+             this.writeCurrentTarget(tag);
+@@ -263,7 +264,8 @@ public class NavTableBlockEntity extends SmartBlockEntity implements Clearable {
+
+     @Override
+     protected void read(final CompoundTag tag, final HolderLookup.Provider registries, final boolean clientPacket) {
+-        final ItemStack stack = ItemStack.EMPTY;
++        final ItemStack stack = tag.read("CurrentStack", ItemStack.OPTIONAL_CODEC, registries.createSerializationContext(NbtOps.INSTANCE))
++                .orElse(ItemStack.EMPTY);
+         this.inventory.slot.setStack(stack);
+
+         if (tag.contains("CurrentTarget")) {
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
 index 5f83112..9c68078 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java

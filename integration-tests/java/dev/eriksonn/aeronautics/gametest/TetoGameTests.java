@@ -22,6 +22,7 @@ import dev.ryanhcode.sable.physics.config.block_properties.PhysicsBlockPropertyH
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import dev.simulated_team.simulated.content.blocks.altitude_sensor.AltitudeSensorBlockEntity;
+import dev.simulated_team.simulated.content.blocks.nav_table.NavTableBlockEntity;
 import dev.simulated_team.simulated.content.blocks.steering_wheel.SteeringWheelBlockEntity;
 import dev.simulated_team.simulated.content.blocks.throttle_lever.ThrottleLeverBlockEntity;
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlock;
@@ -70,6 +71,38 @@ public final class TetoGameTests {
             if (mass != 0.5) throw helper.assertionException(block + " mass=" + mass);
         }
         helper.succeed();
+    }
+
+    @GameTest
+    public void navigationTableKeepsCompass(final GameTestHelper helper) throws AssemblyException {
+        final var level = helper.getLevel();
+        final var pos = helper.absolutePos(new BlockPos(2, 2, 2));
+        level.setBlockAndUpdate(pos, SimBlocks.NAVIGATION_TABLE.get().defaultBlockState());
+        final var table = (NavTableBlockEntity) level.getBlockEntity(pos);
+        final var compass = new ItemStack(Items.COMPASS);
+        compass.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, Component.literal("Port"));
+        table.setHeldItem(compass.copy());
+        checkCompass(helper, pos, compass);
+        final var assembly = SimAssemblyHelper.assembleFromSingleBlock(level, pos, pos, true, true);
+        if (assembly == null || !(assembly.subLevel() instanceof ServerSubLevel body)) {
+            throw helper.assertionException("Failed to assemble navigation table");
+        }
+        final var plot = pos.offset(assembly.offset());
+        try {
+            checkCompass(helper, plot, compass);
+            SimAssemblyHelper.disassembleSubLevel(level, body, plot, pos, Rotation.NONE, false);
+        } finally {
+            body.markRemoved();
+        }
+        checkCompass(helper, pos, compass);
+        helper.succeed();
+    }
+
+    private static void checkCompass(GameTestHelper helper, BlockPos pos, ItemStack expected) {
+        final var table = (NavTableBlockEntity) helper.getLevel().getBlockEntity(pos);
+        if (table.getNavTableItem() == null || !ItemStack.matches(expected, table.getHeldItem())) {
+            throw helper.assertionException("Invalid navigation target at " + pos + ": " + table.getHeldItem());
+        }
     }
 
     @GameTest
