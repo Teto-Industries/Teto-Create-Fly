@@ -10,6 +10,7 @@ import com.zurrtum.create.client.flywheel.backend.compile.IndirectPrograms;
 import com.zurrtum.create.client.flywheel.backend.engine.indirect.DepthPyramid;
 import com.zurrtum.create.client.flywheel.backend.gl.GlStateTracker;
 import com.zurrtum.create.client.flywheel.lib.util.ShadersModHelper;
+import com.zurrtum.create.client.foundation.render.AllInstanceTypes;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
@@ -103,6 +104,7 @@ public final class ShaftClientGameTest implements FabricClientGameTest {
             GL46.glClearTexImage(depth, 0, GL46.GL_DEPTH_COMPONENT, GL46.GL_FLOAT, new float[]{0.75f});
             GL46.glClearTexSubImage(depth, 0, 73, 51, 0, 1, 1, 1, GL46.GL_DEPTH_COMPONENT, GL46.GL_FLOAT, new float[]{0.125f});
             pyramid.generate(target);
+            checkCull(pyramid);
             GL46.glMemoryBarrier(GL46.GL_TEXTURE_UPDATE_BARRIER_BIT);
             float[] tiles = new float[2]; // 256 x 128 at mip zero, 2 x 1 at mip seven
             GL46.glGetTextureImage(pyramid.pyramidTextureId, 7, GL46.GL_RED, GL46.GL_FLOAT, tiles);
@@ -113,6 +115,70 @@ public final class ShaftClientGameTest implements FabricClientGameTest {
             pyramid.delete();
             target.destroyBuffers();
         }
+    }
+
+    private static void checkCull(DepthPyramid pyramid) {
+        var projection = new Matrix4f().m22(0).m23(-1).m32(1).m33(0);
+        var bobbed = new Matrix4f(projection).translate(0.04f, 0, 0).rotateZ(0.03f);
+        if (!DepthPyramid.supportsProjection(projection) || DepthPyramid.supportsProjection(bobbed)
+                || DepthPyramid.supportsProjection(new Matrix4f(projection).rotateX(0.01f))
+                || DepthPyramid.supportsProjection(new Matrix4f(projection).m01(0.01f))) {
+            throw new AssertionError("Expected depth culling only for pure reversed perspective");
+        }
+        int previous = GL46.glGetIntegeri(GL46.GL_SAMPLER_BINDING, 0);
+        int sampler = GL46.glGenSamplers();
+        int[] buffers = new int[5];
+        GL46.glCreateBuffers(buffers);
+        try {
+            GL46.glSamplerParameteri(sampler, GL46.GL_TEXTURE_MIN_FILTER, GL46.GL_NEAREST);
+            GL46.glBindSampler(0, sampler);
+            // One rotating instance, one model, matrix index zero. These spheres span >64 pixels
+            // and fit entirely in opposite tiles of mip 7. Both centers see solid depth at mip 0.
+            GL46.glNamedBufferData(buffers[0], new int[]{0, 1}, GL46.GL_STATIC_DRAW);
+            GL46.glNamedBufferData(buffers[2], 4L, GL46.GL_STREAM_DRAW);
+            for (int i = 0; i < 4; i++) GL46.glBindBufferBase(GL46.GL_SHADER_STORAGE_BUFFER, i, buffers[i]);
+            GL46.glBindBufferBase(GL46.GL_UNIFORM_BUFFER, 0, buffers[4]);
+            try (var ignored = pyramid.bindForCull()) {
+                if (GL46.glGetIntegeri(GL46.GL_SAMPLER_BINDING, 0) != 0
+                        || GL46.glGetTextureParameteri(pyramid.pyramidTextureId, GL46.GL_TEXTURE_MIN_FILTER)
+                        != GL46.GL_NEAREST_MIPMAP_NEAREST) throw new AssertionError("Mip sampler overridden");
+                dispatch(buffers, projection, -2, 1);
+                dispatch(buffers, projection, 2, 0);
+            }
+            if (GL46.glGetIntegeri(GL46.GL_SAMPLER_BINDING, 0) != sampler) throw new AssertionError("Sampler leaked");
+            dispatch(buffers, bobbed, 2, 1);
+            dispatch(buffers, bobbed, 10, 0); // frustum still rejects
+        } finally {
+            GL46.glBindSampler(0, previous);
+            GL46.glDeleteSamplers(sampler);
+            GL46.glDeleteBuffers(buffers);
+        }
+    }
+
+    private static void dispatch(int[] buffers, Matrix4f projection, float x, int expected) {
+        // frame.glsl: packed planes (only x <= 4 is restrictive), cull data, then matrices.
+        float[] frame = new float[256];
+        frame[1] = -1;
+        frame[13] = 4;
+        System.arraycopy(new float[]{1, 100, 1, 1, 256, 128, Float.intBitsToFloat(7), Float.intBitsToFloat(1)},
+                0, frame, 24, 8);
+        new Matrix4f().get(frame, 32);
+        projection.get(frame, 80);
+        GL46.glNamedBufferData(buffers[4], frame, GL46.GL_STREAM_DRAW);
+        float[] instance = new float[13];
+        instance[7] = x - 0.5f;
+        instance[8] = -0.5f;
+        instance[9] = -4.5f;
+        GL46.glNamedBufferData(buffers[1], instance, GL46.GL_STREAM_DRAW);
+        GL46.glNamedBufferData(buffers[3], new float[]{0, 0, 0, 0.5f, 0.5f, 0.5f, 1.1f}, GL46.GL_STREAM_DRAW);
+        var program = IndirectPrograms.get().getCullingProgram(AllInstanceTypes.ROTATING);
+        program.bind();
+        program.setBool("_flw_useDepthPyramid", DepthPyramid.supportsProjection(projection));
+        GL46.glDispatchCompute(1, 1, 1);
+        GL46.glMemoryBarrier(GL46.GL_BUFFER_UPDATE_BARRIER_BIT);
+        int[] count = new int[1];
+        GL46.glGetNamedBufferSubData(buffers[3], 0, count);
+        if (count[0] != expected) throw new AssertionError("Cull count " + count[0] + " at x=" + x + ", expected " + expected);
     }
 
     private static void checkRows(Path path, Matrix4f projection) {

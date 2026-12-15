@@ -7,6 +7,7 @@ import com.mojang.renderpearl.backend.opengl.GlTexture;
 import com.zurrtum.create.client.flywheel.backend.compile.IndirectPrograms;
 import com.zurrtum.create.client.flywheel.backend.gl.GlTextureUnit;
 import com.zurrtum.create.client.flywheel.lib.math.MoreMath;
+import org.joml.Matrix4fc;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL46;
 
@@ -32,7 +33,8 @@ public class DepthPyramid {
         GpuTexture depthTexture = target.getDepthTexture();
         int depthBufferId = depthTexture != null ? ((GlTexture) depthTexture).glId() : 0;
 
-        GL46.glMemoryBarrier(GL46.GL_FRAMEBUFFER_BARRIER_BIT);
+        // Mip zero may still be in use by the previous frame's cull dispatch.
+        GL46.glMemoryBarrier(GL46.GL_FRAMEBUFFER_BARRIER_BIT | GL46.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
 
         GlTextureUnit.T0.makeActive();
         GlStateManager._bindTexture(depthBufferId);
@@ -74,9 +76,32 @@ public class DepthPyramid {
         GL46.glMemoryBarrier(GL46.GL_TEXTURE_FETCH_BARRIER_BIT);
     }
 
-    public void bindForCull() {
+    // GameRenderer bakes bobbing, damage tilt and portal effects into the captured projection.
+    // projectSphere assumes clip.w = -z and a centered, axis-aligned reversed-Z perspective.
+    public static boolean supportsProjection(Matrix4fc p) {
+        final float epsilon = 1e-6f;
+        return p.isFinite() && p.m00() > 0 && p.m11() > 0 && p.m22() >= 0 && p.m32() > 0
+            && Math.abs(p.m23() + 1) <= epsilon && Math.abs(p.m33()) <= epsilon
+            && Math.abs(p.m01()) <= epsilon && Math.abs(p.m02()) <= epsilon && Math.abs(p.m03()) <= epsilon
+            && Math.abs(p.m10()) <= epsilon && Math.abs(p.m12()) <= epsilon && Math.abs(p.m13()) <= epsilon
+            && Math.abs(p.m20()) <= epsilon && Math.abs(p.m21()) <= epsilon
+            && Math.abs(p.m30()) <= epsilon && Math.abs(p.m31()) <= epsilon;
+    }
+
+    public CullBinding bindForCull() {
         GlTextureUnit.T0.makeActive();
         GlStateManager._bindTexture(pyramidTextureId);
+        // A sampler left by the previous draw overrides the texture's mip filter even for texelFetch.
+        int sampler = GL46.glGetInteger(GL46.GL_SAMPLER_BINDING);
+        GL46.glBindSampler(0, 0);
+        return new CullBinding(sampler);
+    }
+
+    public record CullBinding(int sampler) implements AutoCloseable {
+        @Override
+        public void close() {
+            GL46.glBindSampler(0, sampler);
+        }
     }
 
     public void delete() {
@@ -99,7 +124,7 @@ public class DepthPyramid {
         pyramidTextureId = GL46.glCreateTextures(GL46.GL_TEXTURE_2D);
         GL46.glTextureStorage2D(pyramidTextureId, mipLevels, GL32.GL_R32F, width, height);
 
-        GL46.glTextureParameteri(pyramidTextureId, GL32.GL_TEXTURE_MIN_FILTER, GL32.GL_NEAREST);
+        GL46.glTextureParameteri(pyramidTextureId, GL32.GL_TEXTURE_MIN_FILTER, GL32.GL_NEAREST_MIPMAP_NEAREST);
         GL46.glTextureParameteri(pyramidTextureId, GL32.GL_TEXTURE_MAG_FILTER, GL32.GL_NEAREST);
         GL46.glTextureParameteri(pyramidTextureId, GL32.GL_TEXTURE_COMPARE_MODE, GL32.GL_NONE);
         GL46.glTextureParameteri(pyramidTextureId, GL32.GL_TEXTURE_WRAP_S, GL32.GL_CLAMP_TO_EDGE);

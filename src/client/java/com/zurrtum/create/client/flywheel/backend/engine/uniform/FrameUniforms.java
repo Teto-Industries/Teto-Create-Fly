@@ -325,6 +325,10 @@ public final class FrameUniforms extends UniformWriter {
         MemoryUtil.memPutFloat(ptr + 92, pzW);
     }
 
+    public static boolean supportsDepthPyramid() {
+        return DepthPyramid.supportsProjection(PROJECTION);
+    }
+
     public static boolean debugOn() {
         return debugMode != DebugMode.OFF.ordinal();
     }

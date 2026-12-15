@@ -8,6 +8,7 @@ import com.zurrtum.create.client.flywheel.backend.compile.IndirectPrograms;
 import com.zurrtum.create.client.flywheel.backend.compile.PipelineCompiler.OitMode;
 import com.zurrtum.create.client.flywheel.backend.engine.*;
 import com.zurrtum.create.client.flywheel.backend.engine.embed.EnvironmentStorage;
+import com.zurrtum.create.client.flywheel.backend.engine.uniform.FrameUniforms;
 import com.zurrtum.create.client.flywheel.backend.engine.uniform.Uniforms;
 import com.zurrtum.create.client.flywheel.backend.gl.array.GlVertexArray;
 import com.zurrtum.create.client.flywheel.backend.gl.buffer.GlBuffer;
@@ -116,7 +117,7 @@ public class IndirectDrawManager extends DrawManager<IndirectInstancer<?>> {
 
         // For a single page of instances a full-screen depth reduction costs
         // more than drawing the occluded geometry. Keep GPU frustum culling.
-        boolean useDepthPyramid = instances > ObjectStorage.PAGE_SIZE;
+        boolean useDepthPyramid = instances > ObjectStorage.PAGE_SIZE && FrameUniforms.supportsDepthPyramid();
         if (useDepthPyramid) {
             depthPyramid.generate(Minecraft.getInstance().gameRenderer.mainRenderTarget());
         }
@@ -125,12 +126,10 @@ public class IndirectDrawManager extends DrawManager<IndirectInstancer<?>> {
 
         matrixBuffer.bind();
 
-        if (useDepthPyramid) {
-            depthPyramid.bindForCull();
-        }
-
-        for (var group : cullingGroups.values()) {
-            group.dispatchCull(useDepthPyramid);
+        try (var ignored = useDepthPyramid ? depthPyramid.bindForCull() : null) {
+            for (var group : cullingGroups.values()) {
+                group.dispatchCull(useDepthPyramid);
+            }
         }
 
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
