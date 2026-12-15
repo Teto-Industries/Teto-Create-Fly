@@ -18,6 +18,7 @@ import dev.eriksonn.aeronautics.index.AeroBlocks;
 import dev.ryanhcode.offroad.index.OffroadBlocks;
 import dev.ryanhcode.sable.api.physics.mass.MassTracker;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.physics.config.block_properties.PhysicsBlockPropertyHelper;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import dev.simulated_team.simulated.content.blocks.altitude_sensor.AltitudeSensorBlockEntity;
@@ -58,6 +59,18 @@ import net.minecraft.world.phys.Vec3;
 public final class TetoGameTests {
     private static final BlockState SHAFT = AllBlocks.SHAFT.defaultBlockState()
             .setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+
+    @GameTest
+    public void cardboardStaysLight(final GameTestHelper helper) {
+        final var level = helper.getLevel();
+        final var pos = helper.absolutePos(new BlockPos(2, 1, 2));
+        for (var block : java.util.List.of(AllBlocks.CARDBOARD_BLOCK, AllBlocks.BOUND_CARDBOARD_BLOCK)) {
+            level.setBlockAndUpdate(pos, block.defaultBlockState());
+            double mass = PhysicsBlockPropertyHelper.getMass(level, pos, level.getBlockState(pos));
+            if (mass != 0.5) throw helper.assertionException(block + " mass=" + mass);
+        }
+        helper.succeed();
+    }
 
     @GameTest
     public void pausedRemovalReleasesBuoyancyState(final GameTestHelper helper) throws Exception {
