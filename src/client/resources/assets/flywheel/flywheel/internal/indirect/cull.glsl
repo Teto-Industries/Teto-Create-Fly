@@ -49,19 +49,15 @@ bool projectSphere(vec3 c, float r, float znear, float P00, float P11, out vec4 
         return false;
     }
 
-    vec3 cr = c * r;
-    float czr2 = c.z * c.z - r * r;
-
-    float vx = sqrt(c.x * c.x + czr2);
-    float minx = (vx * c.x - cr.z) / (vx * c.z + cr.x);
-    float maxx = (vx * c.x + cr.z) / (vx * c.z - cr.x);
-
-    float vy = sqrt(c.y * c.y + czr2);
-    float miny = (vy * c.y - cr.z) / (vy * c.z + cr.y);
-    float maxy = (vy * c.y + cr.z) / (vy * c.z - cr.y);
-
-    aabb = vec4(minx * P00, miny * P11, maxx * P00, maxy * P11);
-    aabb = aabb.xwzy * vec4(-0.5f, -0.5f, -0.5f, -0.5f) + vec4(0.5f); // clip space -> uv space
+    // The camera looks along -Z. Project both tangent points per axis
+    // in the same bottom-left texture coordinates as the depth attachment.
+    float d = -c.z;
+    float denom = d * d - r * r;
+    vec2 extent = r * sqrt(c.xy * c.xy + denom);
+    vec2 scale = vec2(P00, P11) * (0.5 / denom);
+    vec2 uv = (0.5 - 0.5 * flw_projection[2].xy) + c.xy * d * scale;
+    vec2 halfSize = extent * abs(scale);
+    aabb = clamp(vec4(uv - halfSize, uv + halfSize), 0.0, 1.0);
 
     return true;
 }
@@ -93,7 +89,11 @@ bool _flw_isVisible(uint instanceIndex, uint modelIndex) {
             float width = (aabb.z - aabb.x) * _flw_cullData.pyramidWidth;
             float height = (aabb.w - aabb.y) * _flw_cullData.pyramidHeight;
 
-            int level = clamp(int(ceil(log2(max(width, height)))), 0, _flw_cullData.pyramidLevels);
+            int level = int(ceil(log2(max(1.0, max(width, height)))));
+            // Four corners cannot cover a larger footprint on the last rectangular mip.
+            if (level > _flw_cullData.pyramidLevels) {
+                return true;
+            }
 
             ivec2 levelSize = textureSize(_flw_depthPyramid, level);
 
@@ -110,11 +110,13 @@ bool _flw_isVisible(uint instanceIndex, uint modelIndex) {
             float depth10 = texelFetch(_flw_depthPyramid, bounds.zy, level).r;
             float depth00 = texelFetch(_flw_depthPyramid, bounds.xy, level).r;
 
-            float depth = max(max(depth00, depth01), max(depth10, depth11));
-
-            float depthSphere = 1. + _flw_cullData.znear / (center.z + radius);
-
-            isVisible = isVisible && depthSphere >= depth;
+            float farthest = min(min(depth00, depth01), min(depth10, depth11));
+            vec4 clip = flw_projection * vec4(center.xy, center.z + radius, 1.0);
+            float nearest = clip.z / clip.w;
+            if (_flw_cullData.zZeroToOne == 0u) {
+                nearest = nearest * 0.5 + 0.5;
+            }
+            isVisible = nearest >= farthest;
         }
     }
 

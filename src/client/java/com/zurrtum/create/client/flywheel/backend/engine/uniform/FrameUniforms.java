@@ -1,6 +1,7 @@
 package com.zurrtum.create.client.flywheel.backend.engine.uniform;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.zurrtum.create.client.flywheel.api.backend.RenderContext;
 import com.zurrtum.create.client.flywheel.backend.engine.indirect.DepthPyramid;
 import net.minecraft.client.Camera;
@@ -205,7 +206,7 @@ public final class FrameUniforms extends UniformWriter {
         ptr = writeFloat(ptr, pyramidWidth); // pyramidWidth
         ptr = writeFloat(ptr, pyramidHeight); // pyramidHeight
         ptr = writeInt(ptr, pyramidDepth - 1); // pyramidLevels
-        ptr = writeInt(ptr, 0); // useMin
+        ptr = writeInt(ptr, RenderSystem.getDevice().getDeviceInfo().isZZeroToOne() ? 1 : 0);
 
         return ptr;
     }

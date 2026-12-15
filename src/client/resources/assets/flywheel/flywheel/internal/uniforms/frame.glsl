@@ -17,7 +17,7 @@ struct _FlwCullData {
     float pyramidWidth;
     float pyramidHeight;
     int pyramidLevels;
-    uint useMin;
+    uint zZeroToOne;
 };
 
 layout(std140) uniform _FlwFrameUniforms {

@@ -118,7 +118,7 @@ public class IndirectDrawManager extends DrawManager<IndirectInstancer<?>> {
         // more than drawing the occluded geometry. Keep GPU frustum culling.
         boolean useDepthPyramid = instances > ObjectStorage.PAGE_SIZE;
         if (useDepthPyramid) {
-            depthPyramid.generate();
+            depthPyramid.generate(Minecraft.getInstance().gameRenderer.mainRenderTarget());
         }
 
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);

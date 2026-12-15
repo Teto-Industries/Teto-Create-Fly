@@ -1,12 +1,12 @@
 package com.zurrtum.create.client.flywheel.backend.engine.indirect;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.renderpearl.backend.opengl.GlTexture;
 import com.zurrtum.create.client.flywheel.backend.compile.IndirectPrograms;
 import com.zurrtum.create.client.flywheel.backend.gl.GlTextureUnit;
 import com.zurrtum.create.client.flywheel.lib.math.MoreMath;
-import net.minecraft.client.Minecraft;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL46;
 
@@ -22,16 +22,14 @@ public class DepthPyramid {
         this.programs = programs;
     }
 
-    public void generate() {
-        var mainRenderTarget = Minecraft.getInstance().gameRenderer.mainRenderTarget();
-
-        int width = mip0Size(mainRenderTarget.width);
-        int height = mip0Size(mainRenderTarget.height);
+    public void generate(RenderTarget target) {
+        int width = mip0Size(target.width);
+        int height = mip0Size(target.height);
         int mipLevels = getImageMipLevels(width, height);
 
         createPyramidMips(mipLevels, width, height);
 
-        GpuTexture depthTexture = mainRenderTarget.getDepthTexture();
+        GpuTexture depthTexture = target.getDepthTexture();
         int depthBufferId = depthTexture != null ? ((GlTexture) depthTexture).glId() : 0;
 
         GL46.glMemoryBarrier(GL46.GL_FRAMEBUFFER_BARRIER_BIT);
@@ -61,7 +59,7 @@ public class DepthPyramid {
                     baseMipLevel + i,
                     false,
                     0,
-                    GL32.GL_WRITE_ONLY,
+                    i == 0 ? GL32.GL_READ_ONLY : GL32.GL_WRITE_ONLY,
                     GL32.GL_R32F
                 );
             }
