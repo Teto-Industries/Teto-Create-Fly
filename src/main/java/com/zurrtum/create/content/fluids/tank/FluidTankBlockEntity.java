@@ -10,6 +10,7 @@ import com.zurrtum.create.content.fluids.tank.FluidTankBlock.Shape;
 import com.zurrtum.create.foundation.advancement.CreateTrigger;
 import com.zurrtum.create.foundation.blockEntity.IMultiBlockEntityContainer;
 import com.zurrtum.create.foundation.blockEntity.SmartBlockEntity;
+import com.zurrtum.create.foundation.fluid.FluidHelper;
 import com.zurrtum.create.foundation.fluid.FluidTank;
 import com.zurrtum.create.infrastructure.config.AllConfigs;
 import com.zurrtum.create.infrastructure.fluids.BucketFluidInventory;
@@ -421,6 +422,9 @@ public class FluidTankBlockEntity extends SmartBlockEntity implements IMultiBloc
 
     public void refreshCapability() {
         fluidCapability = handlerForCapability();
+        if (level != null && !level.isClientSide()) {
+            FluidHelper.invalidateInventoryCache(worldPosition);
+        }
     }
 
     private FluidInventory handlerForCapability() {

@@ -444,4 +444,25 @@ public final class CreateParityGameTests {
         }
         helper.succeed();
     }
+
+    @GameTest
+    public void pipeFollowsBoilerConversion(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 1, 1));
+        level.setBlockAndUpdate(pos, AllBlocks.FLUID_TANK.defaultBlockState());
+        var tank = (FluidTankBlockEntity) level.getBlockEntity(pos);
+        var pipe = FluidHelper.getFluidInventoryCache(level, pos, Direction.NORTH);
+        var storage = pipe.get();
+        tank.boiler.attachedEngines = 1;
+        tank.refreshCapability();
+        if (storage == tank.fluidCapability || pipe.get() != tank.fluidCapability) {
+            throw helper.assertionException("Pipe still feeds normal storage after boiler conversion");
+        }
+        tank.boiler.attachedEngines = 0;
+        tank.refreshCapability();
+        if (pipe.get() != storage) {
+            throw helper.assertionException("Pipe still feeds a detached boiler");
+        }
+        helper.succeed();
+    }
 }
