@@ -80,6 +80,29 @@ index 8e462d7..c590f11 100644
 -# Create-Fly：GitHub 仓库 LyXith/create-fly-fly 的 JitPack ref（tag / 分支）
 -create_fly_version=pack-26.3-latest
 \ No newline at end of file
+diff --git a/src/main/java/dev/ryanhcode/sable/SableCommonEvents.java b/src/main/java/dev/ryanhcode/sable/SableCommonEvents.java
+index 9040782..519662b 100644
+--- a/src/main/java/dev/ryanhcode/sable/SableCommonEvents.java
++++ b/src/main/java/dev/ryanhcode/sable/SableCommonEvents.java
+@@ -4,7 +4,6 @@ import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
+ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+ import dev.ryanhcode.sable.network.packets.tcp.ClientboundFloatingBlockMaterialPacket;
+ import dev.ryanhcode.sable.network.packets.tcp.ClientboundPhysicsPropertyPacket;
+-import dev.ryanhcode.sable.physics.chunk.VoxelNeighborhoodState;
+ import dev.ryanhcode.sable.physics.config.FloatingBlockMaterialDataHandler;
+ import dev.ryanhcode.sable.physics.config.block_properties.PhysicsBlockPropertiesDefinitionLoader;
+ import dev.ryanhcode.sable.physics.floating_block.FloatingBlockController;
+@@ -61,9 +60,7 @@ public class SableCommonEvents {
+             final WaterOcclusionContainer<?> waterOcclusionContainer = WaterOcclusionContainer.getContainer(level);
+
+             if (waterOcclusionContainer != null) {
+-                if (VoxelNeighborhoodState.isSolid(level, blockPos, oldState) != VoxelNeighborhoodState.isSolid(level, blockPos, newState)) {
+-                    waterOcclusionContainer.markDirty(blockPos);
+-                }
++                waterOcclusionContainer.onBlockChange(blockPos, oldState, newState);
+             }
+
+             // Handle heatmap addition / removal
 diff --git a/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java b/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java
 index a734d81..b2996e3 100644
 --- a/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java
@@ -844,10 +867,10 @@ index 9a10ce0..0000000
 -}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/LevelChunkMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/LevelChunkMixin.java
 new file mode 100644
-index 0000000..b8d45de
+index 0000000..1e36b2f
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/LevelChunkMixin.java
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,38 @@
 +package dev.ryanhcode.sable.mixin.water_occlusion;
 +
 +import dev.ryanhcode.sable.Sable;
@@ -859,7 +882,6 @@ index 0000000..b8d45de
 +import org.spongepowered.asm.mixin.Final;
 +import org.spongepowered.asm.mixin.Mixin;
 +import org.spongepowered.asm.mixin.Shadow;
-+import org.spongepowered.asm.mixin.Unique;
 +import org.spongepowered.asm.mixin.injection.At;
 +import org.spongepowered.asm.mixin.injection.Inject;
 +import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -872,22 +894,18 @@ index 0000000..b8d45de
 +
 +    @Inject(method = "replaceWithPacketData", at = @At("RETURN"))
 +    private void sable$refreshCabins(final CallbackInfo ci) {
-+        this.sable$invalidateHull(((LevelChunk) (Object) this).getPos().getWorldPosition());
++        final var container = WaterOcclusionContainer.getContainer(this.level);
++        if (container != null) container.onChunkRefresh((LevelChunk) (Object) this);
 +    }
 +
 +    @Inject(method = "setBlockState", at = @At("RETURN"))
 +    private void sable$updateCabins(final BlockPos pos, final BlockState state, final int flags,
 +                                    final CallbackInfoReturnable<BlockState> cir) {
-+        if (this.level.isClientSide() && cir.getReturnValue() != null) {
-+            this.sable$invalidateHull(pos);
-+        }
-+    }
-+
-+    @Unique
-+    private void sable$invalidateHull(final BlockPos pos) {
++        final BlockState before = cir.getReturnValue();
++        if (!this.level.isClientSide() || before == null || before == state) return;
 +        final var container = WaterOcclusionContainer.getContainer(this.level);
 +        if (container != null && Sable.HELPER.getContaining(this.level, pos) != null) {
-+            container.markDirty(pos);
++            container.onBlockChange(pos, before, state);
 +        }
 +    }
 +}
@@ -908,127 +926,6 @@ index 08fcc52..f5a06c0 100644
              return;
          }
 
-diff --git a/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/WaterOcclusionContainerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/WaterOcclusionContainerMixin.java
-new file mode 100644
-index 0000000..5bf0367
---- /dev/null
-+++ b/src/main/java/dev/ryanhcode/sable/mixin/water_occlusion/WaterOcclusionContainerMixin.java
-@@ -0,0 +1,115 @@
-+package dev.ryanhcode.sable.mixin.water_occlusion;
-+
-+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
-+import dev.ryanhcode.sable.Sable;
-+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
-+import dev.ryanhcode.sable.companion.math.BoundingBox3d;
-+import dev.ryanhcode.sable.physics.chunk.VoxelNeighborhoodState;
-+import dev.ryanhcode.sable.sublevel.SubLevel;
-+import dev.ryanhcode.sable.sublevel.water_occlusion.WaterOcclusionContainer;
-+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
-+import it.unimi.dsi.fastutil.longs.LongArrayList;
-+import net.minecraft.core.BlockPos;
-+import net.minecraft.core.Direction;
-+import net.minecraft.world.level.ChunkPos;
-+import net.minecraft.world.level.Level;
-+import net.minecraft.world.phys.Vec3;
-+import org.spongepowered.asm.mixin.Final;
-+import org.spongepowered.asm.mixin.Mixin;
-+import org.spongepowered.asm.mixin.Shadow;
-+import org.spongepowered.asm.mixin.Unique;
-+import org.spongepowered.asm.mixin.injection.At;
-+import org.spongepowered.asm.mixin.injection.Inject;
-+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-+
-+import java.util.Map;
-+import java.util.WeakHashMap;
-+
-+/** Discover enclosed air on demand, even without Simulated's optional absorber block. */
-+@Mixin(value = WaterOcclusionContainer.class, remap = false)
-+public abstract class WaterOcclusionContainerMixin {
-+    @Shadow @Final private Level level;
-+
-+    @Unique private static final byte SABLE_OPEN = 1;
-+    @Unique private static final byte SABLE_SEALED = 2;
-+    @Unique private static final byte SABLE_PENDING = 3;
-+    @Unique private static final Direction[] SABLE_FACES = Direction.values();
-+
-+    // Plot coordinates remain valid as the hull moves. Values must not retain unloaded plots.
-+    @Unique private final Map<SubLevel, Long2ByteOpenHashMap> sable$cabins = new WeakHashMap<>();
-+
-+    @Inject(method = "markDirty", at = @At("HEAD"))
-+    private void sable$invalidateCabins(final BlockPos pos, final CallbackInfo ci) {
-+        if (!this.sable$cabins.isEmpty()) {
-+            this.sable$cabins.remove(Sable.HELPER.getContaining(this.level, pos));
-+        }
-+    }
-+
-+    @ModifyReturnValue(method = "isOccluded", at = @At("RETURN"))
-+    private boolean sable$insideCabin(final boolean explicitRegion, final Vec3 location) {
-+        if (explicitRegion) {
-+            return true;
-+        }
-+        final var plots = SubLevelContainer.getContainer(this.level);
-+        if (plots == null || plots.getAllSubLevels().isEmpty()) {
-+            return false;
-+        }
-+        for (final SubLevel body : plots.queryIntersecting(new BoundingBox3d(BlockPos.containing(location)))) {
-+            if (!body.isRemoved() && this.sable$isSealed(body, BlockPos.containing(body.logicalPose().transformPositionInverse(location)))) {
-+                return true;
-+            }
-+        }
-+        return false;
-+    }
-+
-+    @Unique
-+    private boolean sable$isWall(final SubLevel body, final BlockPos pos) {
-+        final var plot = body.getPlot();
-+        final var chunk = plot.getChunk(plot.toLocal(ChunkPos.containing(pos)));
-+        return chunk != null && VoxelNeighborhoodState.isSolid(this.level, pos, chunk.getBlockState(pos));
-+    }
-+
-+    @Unique
-+    private boolean sable$isSealed(final SubLevel body, final BlockPos start) {
-+        final var cells = this.sable$cabins.computeIfAbsent(body, ignored -> new Long2ByteOpenHashMap());
-+        final byte cached = cells.get(start.asLong());
-+        if (cached != 0) {
-+            return cached == SABLE_SEALED;
-+        }
-+        if (this.sable$isWall(body, start)) {
-+            return false;
-+        }
-+
-+        final var bounds = body.getPlot().getBoundingBox();
-+        final var air = new LongArrayList();
-+        air.add(start.asLong());
-+        cells.put(start.asLong(), SABLE_PENDING);
-+        byte result = SABLE_SEALED;
-+        search: for (int i = 0; i < air.size(); ++i) {
-+            final var pos = BlockPos.of(air.getLong(i));
-+            // Fail open for unbounded spaces; never scan an entire sparse plot.
-+            if (air.size() > 8192 || pos.getX() <= bounds.minX() || pos.getX() >= bounds.maxX()
-+                    || pos.getY() <= bounds.minY() || pos.getY() >= bounds.maxY()
-+                    || pos.getZ() <= bounds.minZ() || pos.getZ() >= bounds.maxZ()) {
-+                result = SABLE_OPEN;
-+                break;
-+            }
-+            for (final Direction face : SABLE_FACES) {
-+                final var next = pos.relative(face);
-+                final byte adjacent = cells.get(next.asLong());
-+                if (adjacent == SABLE_OPEN) {
-+                    result = SABLE_OPEN;
-+                    break search;
-+                }
-+                if (adjacent == 0 && !this.sable$isWall(body, next)) {
-+                    cells.put(next.asLong(), SABLE_PENDING);
-+                    air.add(next.asLong());
-+                }
-+            }
-+        }
-+        for (int i = 0; i < air.size(); ++i) {
-+            cells.put(air.getLong(i), result);
-+        }
-+        return result == SABLE_SEALED;
-+    }
-+}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
 index 3143252..4b65f1b 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixinterface/entity/entity_rotations_and_riding/EntityTransformationExtension.java
@@ -1213,6 +1110,183 @@ index 2efd8bd..5568c4b 100644
              }
          }
      }
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/water_occlusion/CabinCache.java b/src/main/java/dev/ryanhcode/sable/sublevel/water_occlusion/CabinCache.java
+new file mode 100644
+index 0000000..1beebcf
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/water_occlusion/CabinCache.java
+@@ -0,0 +1,96 @@
++package dev.ryanhcode.sable.sublevel.water_occlusion;
++
++import dev.ryanhcode.sable.sublevel.SubLevel;
++import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
++import it.unimi.dsi.fastutil.longs.LongArrayList;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
++import net.minecraft.world.level.ChunkPos;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.Block;
++import net.minecraft.world.level.block.Blocks;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.level.chunk.LevelChunk;
++
++import java.util.Set;
++
++/** Enclosed air in plot coordinates. Never retain the plot itself across unload. */
++final class CabinCache {
++    private static final Direction[] FACES = Direction.values();
++    private static final Set<Block> GRATES = Set.copyOf(Blocks.COPPER_GRATE.asList());
++    private static final byte SOLID = 0x3f;
++    private static final byte OPEN = 1, SEALED = 2, PENDING = 3;
++    private final Long2ByteOpenHashMap cells = new Long2ByteOpenHashMap();
++    private final Long2ByteOpenHashMap faces = new Long2ByteOpenHashMap();
++
++    static byte barriers(final Level level, final BlockPos pos, final BlockState state) {
++        if (state.isAir() || GRATES.contains(state.getBlock())) return 0;
++        if (state.isCollisionShapeFullBlock(level, pos)) return SOLID;
++        final var shape = state.getCollisionShape(level, pos);
++        byte mask = 0;
++        for (final Direction face : FACES) {
++            if (Block.isFaceFull(shape, face)) mask |= 1 << face.ordinal();
++        }
++        return mask;
++    }
++
++    private byte facesAt(final Level level, final SubLevel body, final BlockPos pos) {
++        final long key = pos.asLong();
++        final byte cached = this.faces.getOrDefault(key, (byte) -1);
++        if (cached != -1) return cached;
++        final var plot = body.getPlot();
++        final var chunk = plot.getChunk(plot.toLocal(ChunkPos.containing(pos)));
++        final byte mask = chunk == null ? 0 : barriers(level, pos, chunk.getBlockState(pos));
++        this.faces.put(key, mask);
++        return mask;
++    }
++
++    // Bulk chunk packets bypass setBlockState. Only compare cells the search depended on.
++    boolean changed(final Level level, final LevelChunk chunk) {
++        for (final var entry : this.faces.long2ByteEntrySet()) {
++            final var pos = BlockPos.of(entry.getLongKey());
++            if (chunk.getPos().equals(ChunkPos.containing(pos))
++                    && barriers(level, pos, chunk.getBlockState(pos)) != entry.getByteValue()) return true;
++        }
++        return false;
++    }
++
++    boolean isSealed(final Level level, final SubLevel body, final BlockPos start) {
++        final byte cached = this.cells.get(start.asLong());
++        if (cached != 0) return cached == SEALED;
++        if (this.facesAt(level, body, start) == SOLID) return false;
++
++        final var bounds = body.getPlot().getBoundingBox();
++        final var air = new LongArrayList();
++        air.add(start.asLong());
++        this.cells.put(start.asLong(), PENDING);
++        byte result = SEALED;
++        search: for (int i = 0; i < air.size(); ++i) {
++            final var pos = BlockPos.of(air.getLong(i));
++            // The outermost cell may itself have a closed hatch on its far face.
++            if (air.size() > 8192 || pos.getX() < bounds.minX() || pos.getX() > bounds.maxX()
++                    || pos.getY() < bounds.minY() || pos.getY() > bounds.maxY()
++                    || pos.getZ() < bounds.minZ() || pos.getZ() > bounds.maxZ()) {
++                result = OPEN;
++                break;
++            }
++            final byte mask = this.facesAt(level, body, pos);
++            for (final Direction face : FACES) {
++                if ((mask & (1 << face.ordinal())) != 0) continue;
++                final var next = pos.relative(face);
++                if ((this.facesAt(level, body, next) & (1 << face.getOpposite().ordinal())) != 0) continue;
++                final byte adjacent = this.cells.get(next.asLong());
++                if (adjacent == OPEN) {
++                    result = OPEN;
++                    break search;
++                }
++                if (adjacent == 0) {
++                    this.cells.put(next.asLong(), PENDING);
++                    air.add(next.asLong());
++                }
++            }
++        }
++        for (int i = 0; i < air.size(); ++i) this.cells.put(air.getLong(i), result);
++        return result == SEALED;
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/water_occlusion/WaterOcclusionContainer.java b/src/main/java/dev/ryanhcode/sable/sublevel/water_occlusion/WaterOcclusionContainer.java
+index 3112b8d..1fff43e 100644
+--- a/src/main/java/dev/ryanhcode/sable/sublevel/water_occlusion/WaterOcclusionContainer.java
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/water_occlusion/WaterOcclusionContainer.java
+@@ -2,6 +2,8 @@ package dev.ryanhcode.sable.sublevel.water_occlusion;
+
+ import dev.ryanhcode.sable.ActiveSableCompanion;
+ import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
++import dev.ryanhcode.sable.companion.math.BoundingBox3d;
+ import dev.ryanhcode.sable.mixinterface.water_occlusion.WaterOcclusionContainerHolder;
+ import dev.ryanhcode.sable.sublevel.SubLevel;
+ import dev.ryanhcode.sable.util.BoundedBitVolume3i;
+@@ -10,10 +12,14 @@ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.Direction;
+ import net.minecraft.util.Mth;
+ import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.level.chunk.LevelChunk;
+ import net.minecraft.world.phys.Vec3;
+ import org.jetbrains.annotations.Nullable;
+
++import java.util.Map;
+ import java.util.Set;
++import java.util.WeakHashMap;
+
+ /**
+  * Stores water occlusion regions for a level. Water occlusion regions are not networked.
+@@ -29,6 +35,7 @@ public abstract class WaterOcclusionContainer<T extends WaterOcclusionRegion> {
+      * The level this storage is for
+      */
+     private final Level level;
++    private final Map<SubLevel, CabinCache> cabins = new WeakHashMap<>();
+
+     public WaterOcclusionContainer(final Level level) {
+         this.level = level;
+@@ -66,6 +73,15 @@ public abstract class WaterOcclusionContainer<T extends WaterOcclusionRegion> {
+             }
+         }
+
++        final var plots = SubLevelContainer.getContainer(this.level);
++        if (plots == null || plots.getAllSubLevels().isEmpty()) return false;
++        for (final SubLevel body : plots.queryIntersecting(new BoundingBox3d(BlockPos.containing(location)))) {
++            if (body.isRemoved()) continue;
++            final var local = BlockPos.containing(body.logicalPose().transformPositionInverse(location));
++            if (this.cabins.computeIfAbsent(body, ignored -> new CabinCache()).isSealed(this.level, body, local)) {
++                return true;
++            }
++        }
+         return false;
+     }
+
+@@ -94,7 +110,22 @@ public abstract class WaterOcclusionContainer<T extends WaterOcclusionRegion> {
+         return null;
+     }
+
++    public void onBlockChange(final BlockPos pos, final BlockState before, final BlockState after) {
++        if ((!this.cabins.isEmpty() || !this.regions.isEmpty())
++                && CabinCache.barriers(this.level, pos, before) != CabinCache.barriers(this.level, pos, after)) {
++            this.markDirty(pos);
++        }
++    }
++
++    public void onChunkRefresh(final LevelChunk chunk) {
++        if (this.cabins.isEmpty()) return;
++        final var body = Sable.HELPER.getContaining(this.level, chunk.getPos().getWorldPosition());
++        final var cache = this.cabins.get(body);
++        if (cache != null && cache.changed(this.level, chunk)) this.cabins.remove(body);
++    }
++
+     public void markDirty(final BlockPos pos) {
++        this.cabins.remove(Sable.HELPER.getContaining(this.level, pos));
+         for (final T region : this.regions) {
+             final BoundedBitVolume3i bitSet = region.getVolume();
+
 diff --git a/src/main/resources/data/sable/physics_block_properties/cardboard.json b/src/main/resources/data/sable/physics_block_properties/cardboard.json
 new file mode 100644
 index 0000000..cd1808f
@@ -1251,7 +1325,7 @@ index be4563d..c5533d5 100644
        "mixin.entity.collisions.unpushable_cramming": false,
        "mixin.world.chunk_access": false,
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..1c4c9d2 100644
+index 039132e..b565c79 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -51,6 +51,7 @@
@@ -1281,13 +1355,12 @@ index 039132e..1c4c9d2 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +218,9 @@
+@@ -212,6 +218,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
 +    "water_occlusion.EntityMixin",
 +    "water_occlusion.ServerLevelMixin",
-+    "water_occlusion.WaterOcclusionContainerMixin",
      "world_border.LevelMixin",
      "world_border.WorldBorderMixin"
    ],

@@ -9,6 +9,7 @@ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import dev.ryanhcode.sable.sublevel.water_occlusion.WaterOcclusionContainer;
 import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterBlockEntity;
 import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterEntries.KeyboardEntry;
 import dev.simulated_team.simulated.index.SimBlocks;
@@ -73,7 +74,7 @@ public final class GameplayParityTests {
     }
 
     @GameTest
-    public void submergedCabinFloodsOnBreach(final GameTestHelper helper) {
+    public void submergedCabinFloodsOnBreach(final GameTestHelper helper) throws ReflectiveOperationException {
         final var level = helper.getLevel();
         final var floor = helper.absolutePos(new BlockPos(2, 1, 2));
         var shell = new java.util.ArrayList<BlockPos>();
@@ -92,9 +93,32 @@ public final class GameplayParityTests {
                 level.setBlock(pos.immutable(), Blocks.WATER.defaultBlockState(), 2);
             }
             final var passenger = new ArmorStand(level, floor.getX() + 0.5, floor.getY() + 1, floor.getZ() + 0.5);
-            final var hatch = plot.above().east();
+            final var hatch = plot.above(3);
+            final var lamp = plot.above().east();
+            final var regions = WaterOcclusionContainer.getContainer(level);
+            level.setBlock(lamp, Blocks.REDSTONE_LAMP.defaultBlockState(), 2);
+            // Replacing a wall shifts the center of mass. Sample the same plot cell throughout.
+            final var sample = net.minecraft.world.phys.Vec3.atCenterOf(plot.above());
+            if (!regions.isOccluded(body.logicalPose().transformPosition(sample))) throw helper.assertionException("Lamp leaked");
+            var field = WaterOcclusionContainer.class.getDeclaredField("cabins");
+            field.setAccessible(true);
+            var cache = (java.util.Map<?, ?>) field.get(regions);
+            var original = cache.get(body);
+            level.setBlock(lamp, Blocks.REDSTONE_LAMP.defaultBlockState().setValue(BlockStateProperties.LIT, true), 2);
+            if (original == null || cache.get(body) != original || !regions.isOccluded(body.logicalPose().transformPosition(sample))) {
+                throw helper.assertionException("Lamp toggle invalidated the cabin");
+            }
+            for (var block : List.of(Blocks.OAK_FENCE, Blocks.STONE_SLAB, Blocks.COPPER_GRATE.asList().getFirst())) {
+                level.setBlock(lamp, block.defaultBlockState(), 2);
+                if (regions.isOccluded(body.logicalPose().transformPosition(sample))) {
+                    throw helper.assertionException("Permeable wall sealed the cabin: " + block);
+                }
+            }
+            level.setBlock(lamp, Blocks.STONE.defaultBlockState(), 2);
             for (boolean open : new boolean[]{false, true, false}) {
-                level.setBlockAndUpdate(hatch, (open ? Blocks.AIR : Blocks.STONE).defaultBlockState());
+                level.setBlockAndUpdate(hatch, Blocks.OAK_TRAPDOOR.defaultBlockState()
+                        .setValue(BlockStateProperties.OPEN, open));
+                passenger.setPos(body.logicalPose().transformPosition(sample));
                 // Vanilla remembers the previous eye sample for isUnderWater().
                 passenger.baseTick();
                 passenger.baseTick();
