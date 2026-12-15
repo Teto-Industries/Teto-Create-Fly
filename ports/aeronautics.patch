@@ -1727,16 +1727,10 @@ index e9571b3..0225c62 100644
          return RenderTypes.translucentMovingBlock();
      }
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/mixin/levitite/EntityMixin.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/mixin/levitite/EntityMixin.java
-index ca06625..6ca0c13 100644
+index ca06625..15845c5 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/mixin/levitite/EntityMixin.java
 +++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/mixin/levitite/EntityMixin.java
-@@ -1,13 +1,11 @@
- package dev.eriksonn.aeronautics.mixin.levitite;
-
- import dev.eriksonn.aeronautics.index.AeroTags;
--import net.minecraft.core.BlockPos;
- import net.minecraft.tags.FluidTags;
- import net.minecraft.tags.TagKey;
+@@ -7,7 +7,6 @@ import net.minecraft.tags.TagKey;
  import net.minecraft.world.entity.Entity;
  import net.minecraft.world.entity.EntityFluidInteraction;
  import net.minecraft.world.level.material.Fluid;
@@ -1744,24 +1738,31 @@ index ca06625..6ca0c13 100644
  import net.minecraft.world.phys.Vec3;
  import org.spongepowered.asm.mixin.Final;
  import org.spongepowered.asm.mixin.Mixin;
-@@ -51,17 +49,9 @@ public abstract class EntityMixin {
-     @Inject(method = "isEyeInFluid", at = @At("RETURN"), cancellable = true)
-     private void aeronautics$eyeInLevitite(final TagKey<Fluid> fluidTag,
-                                             final CallbackInfoReturnable<Boolean> cir) {
--        if (cir.getReturnValue() || !FluidTags.WATER.equals(fluidTag)) {
--            return;
--        }
--
--        final Entity entity = (Entity) (Object) this;
--        final double eyeY = entity.getEyeY();
--        final BlockPos eyePos = BlockPos.containing(entity.getX(), eyeY, entity.getZ());
+@@ -54,14 +53,23 @@ public abstract class EntityMixin {
+         if (cir.getReturnValue() || !FluidTags.WATER.equals(fluidTag)) {
+             return;
+         }
++        if (fluidInteraction.isEyeInFluid(AeroTags.FluidTags.LEVITITE_BLEND)) {
++            cir.setReturnValue(true);
++            return;
++        }
+
++        // Vanilla skips tracking if a neighboring chunk is missing. Never wait for an
++        // unfinished chunk here: structure generation also checks eyes while saving mobs.
+         final Entity entity = (Entity) (Object) this;
++        final var chunk = entity.level().getChunkSource().getChunkNow(entity.getBlockX() >> 4, entity.getBlockZ() >> 4);
++        if (chunk == null) {
++            return;
++        }
+         final double eyeY = entity.getEyeY();
+         final BlockPos eyePos = BlockPos.containing(entity.getX(), eyeY, entity.getZ());
 -        final FluidState fluidState = entity.level().getFluidState(eyePos);
 -        if (fluidState.is(AeroTags.FluidTags.LEVITITE_BLEND)
 -                && eyeY < eyePos.getY() + fluidState.getHeight(entity.level(), eyePos)) {
 -            // Vanilla uses this query both for drowning and for the HUD air meter.
-+        // Structure generation can query a zombie's eyes while saving it into its own unfinished chunk.
-+        if (!cir.getReturnValue() && FluidTags.WATER.equals(fluidTag)
-+                && fluidInteraction.isEyeInFluid(AeroTags.FluidTags.LEVITITE_BLEND)) {
++        final var fluid = chunk.getFluidState(eyePos);
++        if (fluid.is(AeroTags.FluidTags.LEVITITE_BLEND)
++                && eyeY <= eyePos.getY() + fluid.getHeightForCamera(chunk, eyePos)) {
              cir.setReturnValue(true);
          }
      }

@@ -16,6 +16,8 @@ import dev.eriksonn.aeronautics.content.blocks.propeller.bearing.propeller_beari
 import dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBlock;
 import dev.eriksonn.aeronautics.content.blocks.propeller.small.BasePropellerBlockEntity;
 import dev.eriksonn.aeronautics.index.AeroBlocks;
+import dev.eriksonn.aeronautics.index.AeroTags;
+import dev.eriksonn.aeronautics.service.AeroLevititeService;
 import dev.ryanhcode.offroad.index.OffroadBlocks;
 import dev.ryanhcode.sable.api.physics.mass.MassTracker;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -74,6 +76,40 @@ public final class TetoGameTests {
         if (level.hasChunkAt(pos)) throw helper.assertionException("Expected an unloaded chunk");
         zombie.isEyeInFluid(FluidTags.WATER);
         if (level.hasChunkAt(pos)) throw helper.assertionException("Eye query loaded a chunk during world generation");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void levititeEyesAtChunkEdge(final GameTestHelper helper) {
+        final var level = helper.getLevel();
+        var edge = level.getChunkAt(helper.absolutePos(BlockPos.ZERO));
+        while (true) {
+            final var next = level.getChunkSource().getChunkNow(edge.getPos().x() + 1, edge.getPos().z());
+            if (next == null) break;
+            edge = next;
+        }
+        final var eyes = edge.getPos().getBlockAt(15, level.getMaxY() - 3, 8);
+        final var zombie = new Zombie(level) {
+            void refreshFluids() {
+                updateFluidInteraction();
+            }
+        };
+        zombie.setPos(Vec3.atCenterOf(eyes).subtract(0, zombie.getEyeHeight(), 0));
+        // Bypass placement and flow updates: the fixture itself must not load the neighbor.
+        final var section = edge.getSection(edge.getSectionIndex(eyes.getY()));
+        final var source = AeroLevititeService.INSTANCE.getFluid().defaultFluidState().createLegacyBlock();
+        final var previous = section.setBlockState(15, eyes.getY() & 15, 8, source);
+        try {
+            if (level.hasChunkAt(eyes.east())) throw helper.assertionException("Expected unloaded neighbor");
+            zombie.refreshFluids();
+            if (zombie.isEyeInFluid(AeroTags.FluidTags.LEVITITE_BLEND)) {
+                throw helper.assertionException("Expected vanilla fluid tracking to skip the chunk edge");
+            }
+            if (!zombie.isEyeInFluid(FluidTags.WATER)) throw helper.assertionException("Missed Levitite at chunk edge");
+            if (level.hasChunkAt(eyes.east())) throw helper.assertionException("Eye query loaded neighbor");
+        } finally {
+            section.setBlockState(15, eyes.getY() & 15, 8, previous);
+        }
         helper.succeed();
     }
 
