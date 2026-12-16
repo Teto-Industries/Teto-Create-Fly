@@ -117,6 +117,19 @@ public class CombinedTankWrapper implements SidedFluidInventory {
         handler.setStack(slot, stack);
     }
 
+    // Match insert's delegation: flat slots don't expose child limits or sided policies.
+    @Override
+    public int countSpace(FluidStack stack, int maxAmount, @Nullable Direction side) {
+        int remaining = maxAmount;
+        for (FluidInventory handler : itemHandler) {
+            remaining -= handler.countSpace(stack, remaining, side);
+            if (remaining <= 0) {
+                return maxAmount;
+            }
+        }
+        return maxAmount - remaining;
+    }
+
     @Override
     public int insert(FluidStack stack, int maxAmount, Direction side) {
         int remaining = maxAmount;

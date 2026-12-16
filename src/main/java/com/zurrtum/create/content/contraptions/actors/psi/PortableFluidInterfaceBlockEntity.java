@@ -97,6 +97,11 @@ public class PortableFluidInterfaceBlockEntity extends PortableStorageInterfaceB
         }
 
         @Override
+        public int countSpace(FluidStack stack, int maxAmount, @Nullable Direction side) {
+            return wrapped.countSpace(stack, maxAmount, side);
+        }
+
+        @Override
         public int insert(FluidStack stack, int maxAmount, Direction side) {
             int insert = wrapped.insert(stack, maxAmount, side);
             if (insert != 0) {

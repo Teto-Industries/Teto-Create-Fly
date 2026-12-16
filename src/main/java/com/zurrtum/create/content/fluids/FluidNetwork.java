@@ -32,6 +32,7 @@ public class FluidNetwork {
     Set<Pair<BlockFace, PipeConnection>> frontier;
     Set<BlockPos> visited;
     FluidStack fluid;
+    FluidStack pending = FluidStack.EMPTY;
     List<Pair<BlockFace, FlowSource>> targets;
     Map<BlockPos, WeakReference<FluidTransportBehaviour>> cache;
 
@@ -158,11 +159,11 @@ public class FluidNetwork {
         //		drawDebugOutlines();
 
         FluidInventory source = sourceSupplier.get();
-        if (source == null) {
+        if (source != null) {
+            keepPortableFluidInterfaceEngaged(source);
+        } else if (pending.isEmpty()) {
             return;
         }
-
-        keepPortableFluidInterfaceEngaged(source);
 
         if (targets.isEmpty()) {
             return;
@@ -182,9 +183,16 @@ public class FluidNetwork {
         distribute(source);
     }
 
-    void distribute(FluidInventory source) {
+    void distribute(@Nullable FluidInventory source) {
         Direction inlet = start.getFace().getOpposite();
-        int amount = source.count(fluid, transferSpeed, inlet);
+        // Drain the inlet's outstanding balance before touching the external source again.
+        if (!pending.isEmpty()) {
+            if (!FluidStack.areFluidsAndComponentsEqualIgnoreCapacity(pending, fluid)) {
+                return;
+            }
+            source = null;
+        }
+        int amount = source == null ? Math.min(transferSpeed, pending.getAmount()) : source.count(fluid, transferSpeed, inlet);
         if (amount == 0) {
             return;
         }
@@ -205,13 +213,28 @@ public class FluidNetwork {
                     continue;
                 }
                 Direction outlet = pair.getFirst().getFace().getOpposite();
-                // A moving source can disappear after discovery. A preview is
-                // not payment: only offer what was actually withdrawn.
                 int space = Math.min(toTransfer, targetHandlerProvider.countSpace(fluid, toTransfer, outlet));
-                int drawn = space > 0 ? source.extract(fluid, space, inlet) : 0;
-                int fill = drawn > 0 ? targetHandlerProvider.insert(fluid, drawn, outlet) : 0;
-                if (fill < drawn) {
-                    source.insert(fluid, drawn - fill, inlet);
+                if (space <= 0) {
+                    iterator.remove();
+                    continue;
+                }
+                int fill;
+                if (source == null) {
+                    fill = targetHandlerProvider.insert(fluid, space, outlet);
+                    pending.decrement(fill);
+                } else {
+                    // A moving intake may disappear after preview. Only deliver actual withdrawals.
+                    int drawn = source.extract(fluid, space, inlet);
+                    fill = drawn > 0 ? targetHandlerProvider.insert(fluid, drawn, outlet) : 0;
+                    if (fill < drawn) {
+                        int rejected = drawn - fill;
+                        int refunded = source.insert(fluid, rejected, inlet);
+                        if (refunded < rejected) {
+                            // Directional sources cannot always take a refund. Retry before drawing again.
+                            pending = fluid.copyWithAmount(rejected - refunded);
+                            return;
+                        }
+                    }
                 }
                 amount -= fill;
                 if (fill < toTransfer) {

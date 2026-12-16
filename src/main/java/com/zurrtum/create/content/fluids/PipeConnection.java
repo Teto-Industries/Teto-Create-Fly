@@ -37,6 +37,7 @@ public class PipeConnection {
 
     // Layer III
     Optional<FluidNetwork> network; // not serialized
+    private FluidStack pending = FluidStack.EMPTY;
 
     public PipeConnection(Direction side) {
         this.side = side;
@@ -118,7 +119,7 @@ public class PipeConnection {
                 }
                 if (tryStartingNewFlow(
                     inbound,
-                    inbound ? flowSource.provideFluid(extractionPredicate) : internalFluid
+                    inbound ? inletFluid(flowSource, extractionPredicate) : internalFluid
                 )) {
                     return true;
                 }
@@ -128,7 +129,7 @@ public class PipeConnection {
 
         // Manage existing flow
         Flow flow = this.flow.get();
-        FluidStack provided = flow.inbound ? flowSource.provideFluid(extractionPredicate) : internalFluid;
+        FluidStack provided = flow.inbound ? inletFluid(flowSource, extractionPredicate) : internalFluid;
         if (!hasPressure() || provided.isEmpty() || !FluidStack.areFluidsAndComponentsEqualIgnoreCapacity(
             provided,
             flow.fluid
@@ -142,14 +143,14 @@ public class PipeConnection {
             boolean inbound = !flow.inbound;
             if (inbound && !provided.isEmpty() || !inbound && !internalFluid.isEmpty()) {
                 FluidPropagator.resetAffectedFluidNetworks(world, pos, side);
-                tryStartingNewFlow(inbound, inbound ? flowSource.provideFluid(extractionPredicate) : internalFluid);
+                tryStartingNewFlow(inbound, inbound ? inletFluid(flowSource, extractionPredicate) : internalFluid);
                 return true;
             }
         }
 
         flowSource.whileFlowPresent(world, flow.inbound);
 
-        if (!flowSource.isEndpoint()) {
+        if (pending.isEmpty() && !flowSource.isEndpoint()) {
             return false;
         }
         if (!flow.inbound) {
@@ -161,9 +162,20 @@ public class PipeConnection {
         if (!hasNetwork()) {
             network = Optional.of(new FluidNetwork(world, new BlockFace(pos, side), flowSource::provideHandler));
         }
-        network.get().tick();
+        // The network is disposable; the inlet owns any rejected fluid until it is delivered.
+        FluidNetwork active = network.get();
+        int before = pending.getAmount();
+        active.pending = pending;
+        active.tick();
+        pending = active.pending;
+        return before != pending.getAmount();
+    }
 
-        return false;
+    private FluidStack inletFluid(FlowSource source, Predicate<FluidStack> filter) {
+        if (pending.isEmpty()) {
+            return source.provideFluid(filter);
+        }
+        return filter.test(pending) ? pending.copyWithAmount(1) : FluidStack.EMPTY;
     }
 
     private boolean tryStartingNewFlow(boolean inbound, FluidStack providedFluid) {
@@ -241,6 +253,9 @@ public class PipeConnection {
             view.store("OpenEnd", OpenEndedPipe.codec(blockEntityPos), openEndedPipe);
         }
 
+        if (!clientPacket && !pending.isEmpty()) {
+            view.store("PendingFluid", FluidStack.CODEC, pending);
+        }
         flow.ifPresent(flow -> {
             ValueOutput flowData = view.child("Flow");
             if (!flow.fluid.isEmpty()) {
@@ -259,6 +274,9 @@ public class PipeConnection {
     }
 
     public void read(ValueInput view, BlockPos blockEntityPos, boolean clientPacket) {
+        if (!clientPacket) {
+            pending = view.read("PendingFluid", FluidStack.CODEC).orElse(FluidStack.EMPTY);
+        }
         view.read("Pressure", CreateCodecs.FLOAT_LIST_CODEC).ifPresentOrElse(
             list -> {
                 pressure = Couple.create(list.getFirst(), list.getLast());

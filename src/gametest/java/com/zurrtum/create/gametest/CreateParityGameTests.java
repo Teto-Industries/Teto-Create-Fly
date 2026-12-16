@@ -561,6 +561,12 @@ public final class CreateParityGameTests {
     }
 
     @GameTest
+    public void extractionOnlyPipeConservesPartialFill(GameTestHelper helper) {
+        DetachedPipeTest.checkPartialFill(helper);
+        helper.succeed();
+    }
+
+    @GameTest
     public void networkOnlyDeliversWithdrawnFluid(GameTestHelper helper) {
         DetachedPipeTest.checkShortDraw(helper);
         helper.succeed();
