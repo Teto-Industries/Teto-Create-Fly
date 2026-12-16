@@ -50,6 +50,11 @@ public final class VertibirdTests {
         });
     }
 
+    @GameTest(maxTicks = 260)
+    public void poweredTakeoff(GameTestHelper helper) {
+        VertibirdFlight.run(helper);
+    }
+
     static void verifyImport(ServerLevel level, BlockPos origin, StructureTemplate template) {
         // LastKnownPosition names the old plot until the placed link saves its new address.
         var source = new BlockPos(20481023, 124, 20483075);

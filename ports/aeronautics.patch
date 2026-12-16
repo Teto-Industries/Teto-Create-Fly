@@ -3699,6 +3699,27 @@ index cae9ba0..61a6fe3 100644
 +        }
 +    }
  }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/modulating_receiver/ModulatingLinkedReceiverBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/modulating_receiver/ModulatingLinkedReceiverBlockEntity.java
+index 3778615..b71a986 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/modulating_receiver/ModulatingLinkedReceiverBlockEntity.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/modulating_receiver/ModulatingLinkedReceiverBlockEntity.java
+@@ -102,6 +102,16 @@ public class ModulatingLinkedReceiverBlockEntity extends AbstractLinkedReceiverB
+         super.write(compound, registries, clientPacket);
+     }
+
++    @Override
++    protected void read(final net.minecraft.world.level.storage.ValueInput input, final boolean clientPacket) {
++        super.read(input, clientPacket);
++        // NeoForge schematics predate the port's simulated_legacy_data envelope.
++        if (!clientPacket && input.read("simulated_legacy_data", CompoundTag.CODEC).isEmpty()) {
++            this.minRange = input.getIntOr("MinRange", 8);
++            this.maxRange = input.getIntOr("MaxRange", 64);
++        }
++    }
++
+     @Override
+     protected void read(final CompoundTag compound, final HolderLookup.Provider registries, final boolean clientPacket) {
+         this.distanceToClosest = compound.getDoubleOr("DistanceToClosest", 0);
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
 index 5f83112..9c68078 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
