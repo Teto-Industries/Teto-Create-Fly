@@ -1160,10 +1160,10 @@ index 0000000..a72f022
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/sticker/StickerBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/sticker/StickerBlockEntityMixin.java
 new file mode 100644
-index 0000000..a83fef9
+index 0000000..ec5c9ca
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/sticker/StickerBlockEntityMixin.java
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,174 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.sticker;
 +
 +import com.zurrtum.create.AllClientHandle;
@@ -1196,6 +1196,7 @@ index 0000000..a83fef9
 +public abstract class StickerBlockEntityMixin extends SmartBlockEntity implements StickerBlockEntityExtension {
 +    @Unique private @Nullable FixedConstraintHandle sable$handle;
 +    @Unique private @Nullable StickerAttachment sable$attachment;
++    @Unique private @Nullable Direction sable$rejectedFacing;
 +    @Unique private boolean sable$attached;
 +    @Unique private boolean sable$wasAttached;
 +
@@ -1226,11 +1227,11 @@ index 0000000..a83fef9
 +            return;
 +        }
 +        final Direction facing = getBlockState().getValue(StickerBlock.FACING);
-+        if (sable$attachment != null && !SuperGlueEntity.isValidFace(server, sable$attachment.target(), facing.getOpposite())) {
-+            sable$removeConstraint();
-+        }
-+        if (sable$handle != null && sable$handle.isValid()) {
++        if (sable$rejectedFacing == facing) {
 +            return;
++        }
++        if (sable$rejectedFacing != null || (sable$attachment != null && sable$attachment.facing() != facing)) {
++            sable$removeConstraint();
 +        }
 +        final ServerSubLevel source = (ServerSubLevel) Sable.HELPER.getContaining(server, worldPosition);
 +        if (sable$attachment == null) {
@@ -1240,7 +1241,30 @@ index 0000000..a83fef9
 +            }
 +        }
 +        final ServerSubLevel target = (ServerSubLevel) Sable.HELPER.getContaining(server, sable$attachment.target());
-+        if (source == target) {
++        if (target == null && sable$attachment.targetId() != null) {
++            // The target plot can load later than the terrain chunk. Never treat its address as terrain.
++            if (sable$handle != null) {
++                sable$releaseHandle();
++                notifyUpdate();
++            }
++            return;
++        }
++        if (source == target || !sable$attachment.matches(target)) {
++            // A fresh probe next tick could grab the replacement in the same slot. Require a new extension or turn.
++            sable$rejectedFacing = facing;
++            sable$attachment = null;
++            sable$releaseHandle();
++            notifyUpdate();
++            return;
++        }
++        if (!SuperGlueEntity.isValidFace(server, sable$attachment.target(), sable$attachment.targetFace())) {
++            sable$removeConstraint();
++            return;
++        }
++        if (sable$handle != null && sable$handle.isValid()) {
++            return;
++        }
++        if (!sable$attachment.anchorsMeet(source, target)) {
 +            sable$removeConstraint();
 +            return;
 +        }
@@ -1252,8 +1276,24 @@ index 0000000..a83fef9
 +    }
 +
 +    @Override
++    public void setBlockState(final BlockState state) {
++        final BlockState previous = getBlockState();
++        super.setBlockState(state);
++        if (level instanceof ServerLevel && (!isBlockStateExtended()
++                || previous.getValue(StickerBlock.FACING) != state.getValue(StickerBlock.FACING))) {
++            sable$removeConstraint();
++        }
++    }
++
++    @Override
++    public @Nullable FixedConstraintHandle sable$getConstraint() {
++        return sable$handle;
++    }
++
++    @Override
 +    public void sable$removeConstraint() {
-+        if (sable$attachment != null) {
++        if (sable$attachment != null || sable$rejectedFacing != null) {
++            sable$rejectedFacing = null;
 +            sable$releaseHandle();
 +            sable$attachment = null;
 +            notifyUpdate();
@@ -1279,7 +1319,9 @@ index 0000000..a83fef9
 +    protected void write(final ValueOutput out, final boolean clientPacket) {
 +        super.write(out, clientPacket);
 +        if (clientPacket) {
-+            out.putBoolean("SableHasConstraint", sable$handle != null);
++            out.putBoolean("SableHasConstraint", sable$handle != null && sable$handle.isValid());
++        } else if (sable$rejectedFacing != null) {
++            out.store("SableRejectedFacing", Direction.CODEC, sable$rejectedFacing);
 +        } else if (sable$attachment != null) {
 +            sable$attachment.write(out.child(StickerAttachment.KEY), worldPosition);
 +        }
@@ -1291,6 +1333,7 @@ index 0000000..a83fef9
 +            sable$attached = in.getBooleanOr("SableHasConstraint", false);
 +        } else {
 +            sable$releaseHandle();
++            sable$rejectedFacing = in.read("SableRejectedFacing", Direction.CODEC).orElse(null);
 +            sable$attachment = in.child(StickerAttachment.KEY).map(tag -> StickerAttachment.read(tag, worldPosition)).orElse(null);
 +        }
 +    }
@@ -3148,10 +3191,10 @@ index 08fcc52..f5a06c0 100644
 
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/StickerAttachment.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/StickerAttachment.java
 new file mode 100644
-index 0000000..640562d
+index 0000000..030eaf8
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/StickerAttachment.java
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,155 @@
 +package dev.ryanhcode.sable.mixinhelpers.compatibility.create;
 +
 +import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
@@ -3161,6 +3204,7 @@ index 0000000..640562d
 +import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 +import net.minecraft.core.BlockPos;
 +import net.minecraft.core.Direction;
++import net.minecraft.core.UUIDUtil;
 +import net.minecraft.server.level.ServerLevel;
 +import net.minecraft.world.level.ClipContext;
 +import net.minecraft.world.level.storage.ValueInput;
@@ -3175,7 +3219,10 @@ index 0000000..640562d
 +import org.joml.Vector3d;
 +import org.joml.Vector3dc;
 +
-+public record StickerAttachment(BlockPos target, FixedConstraintConfiguration constraint) {
++import java.util.UUID;
++
++public record StickerAttachment(BlockPos target, @Nullable UUID targetId, Direction facing, Direction targetFace,
++                                FixedConstraintConfiguration constraint) {
 +    public static final String KEY = "SableConstraint";
 +    private static final double MIN_ALIGNMENT = Math.cos(Math.toRadians(30));
 +
@@ -3210,7 +3257,7 @@ index 0000000..640562d
 +        final BlockHitResult hit = level.clip(new ClipContext(from, offset(from, facing, 1.0 / 16),
 +                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
 +        final BlockPos pos = hit.getBlockPos();
-+        if (hit.getType() == HitResult.Type.MISS || !SuperGlueEntity.isValidFace(level, pos, facing.getOpposite())) {
++        if (hit.getType() == HitResult.Type.MISS || !SuperGlueEntity.isValidFace(level, pos, hit.getDirection())) {
 +            return null;
 +        }
 +        final ServerSubLevel other = (ServerSubLevel) Sable.HELPER.getContaining(level, pos);
@@ -3226,15 +3273,35 @@ index 0000000..640562d
 +        }
 +        // rotationTo also handles exactly parallel faces, where the cross product has zero length.
 +        final Quaterniond orientation = new Quaterniond().rotationTo(inward, normal).mul(b).premul(a.conjugate(new Quaterniond()));
-+        return new StickerAttachment(pos, new FixedConstraintConfiguration(JOMLConversion.toJOML(from),
-+                JOMLConversion.toJOML(hit.getLocation()), orientation));
++        return new StickerAttachment(pos, other == null ? null : other.getUniqueId(), facing, hit.getDirection(),
++                new FixedConstraintConfiguration(JOMLConversion.toJOML(from), JOMLConversion.toJOML(hit.getLocation()), orientation));
 +    }
 +
 +    private static Vector3d normal(final Direction direction) {
 +        return new Vector3d(direction.getStepX(), direction.getStepY(), direction.getStepZ());
 +    }
 +
++    public boolean matches(final @Nullable ServerSubLevel other) {
++        return other == null ? targetId == null : !other.isRemoved() && other.getUniqueId().equals(targetId);
++    }
++
++    public boolean anchorsMeet(final @Nullable ServerSubLevel source, final @Nullable ServerSubLevel other) {
++        final Vector3d from = new Vector3d(constraint.pos1());
++        final Vector3d to = new Vector3d(constraint.pos2());
++        if (source != null) source.logicalPose().transformPosition(from);
++        if (other != null) other.logicalPose().transformPosition(to);
++        // Allow one probe length of settling in addition to the 1/16-block probe itself.
++        return from.distanceSquared(to) <= 0.125 * 0.125;
++    }
++
 +    public void write(final ValueOutput out, final BlockPos source) {
++        out.store("Facing", Direction.CODEC, facing);
++        out.store("TargetFace", Direction.CODEC, targetFace);
++        if (targetId == null) {
++            out.putBoolean("Terrain", true);
++        } else {
++            out.store("TargetId", UUIDUtil.CODEC, targetId);
++        }
 +        writePos(out, "This", source);
 +        writePos(out, "", target);
 +        writeVector(out, "From", constraint.pos1());
@@ -3250,9 +3317,15 @@ index 0000000..640562d
 +        if (!source.equals(readPos(in, "This"))) {
 +            return null;
 +        }
++        final Direction facing = in.read("Facing", Direction.CODEC).orElse(null);
++        final Direction targetFace = in.read("TargetFace", Direction.CODEC).orElse(null);
++        final UUID targetId = in.read("TargetId", UUIDUtil.CODEC).orElse(null);
++        if (facing == null || targetFace == null || (targetId == null) != in.getBooleanOr("Terrain", false)) {
++            return null;
++        }
 +        final Quaterniond rotation = new Quaterniond(in.getDoubleOr("QuatX", 0), in.getDoubleOr("QuatY", 0),
 +                in.getDoubleOr("QuatZ", 0), in.getDoubleOr("QuatW", 1));
-+        return new StickerAttachment(readPos(in, ""), new FixedConstraintConfiguration(
++        return new StickerAttachment(readPos(in, ""), targetId, facing, targetFace, new FixedConstraintConfiguration(
 +                readVector(in, "From"), readVector(in, "To"), rotation));
 +    }
 +
@@ -3273,7 +3346,8 @@ index 0000000..640562d
 +    }
 +
 +    private static Vector3d readVector(final ValueInput in, final String key) {
-+        return new Vector3d(in.getDoubleOr(key + "X", 0), in.getDoubleOr(key + "Y", 0), in.getDoubleOr(key + "Z", 0));
++        return new Vector3d(in.getDoubleOr(key + "X", Double.NaN), in.getDoubleOr(key + "Y", Double.NaN),
++                in.getDoubleOr(key + "Z", Double.NaN));
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/block_breakers/SubLevelBlockBreakingUtility.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/block_breakers/SubLevelBlockBreakingUtility.java
@@ -3462,13 +3536,18 @@ index 0000000..62c3b81
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/StickerBlockEntityExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/StickerBlockEntityExtension.java
 new file mode 100644
-index 0000000..4e16d87
+index 0000000..315e7ff
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/StickerBlockEntityExtension.java
-@@ -0,0 +1,5 @@
+@@ -0,0 +1,10 @@
 +package dev.ryanhcode.sable.mixinterface.compatibility.create;
 +
++import dev.ryanhcode.sable.api.physics.constraint.FixedConstraintHandle;
++import org.jetbrains.annotations.Nullable;
++
 +public interface StickerBlockEntityExtension {
++    @Nullable FixedConstraintHandle sable$getConstraint();
++
 +    void sable$removeConstraint();
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/vmp/PlotTracker.java b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/vmp/PlotTracker.java

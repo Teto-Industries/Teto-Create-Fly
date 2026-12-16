@@ -178,7 +178,9 @@ public final class RestartProbe implements ModInitializer {
             throw new AssertionError("Swivel plate or body identity changed");
         }
         belt = new HangingBelt(BlockPos.of(Long.parseLong(record.get(7))));
-        if (!belt.check(level).equals(record.get(8))) throw new AssertionError("Suspended belt identity changed");
+        if (!belt.check(level).equals(record.get(8))) {
+            throw new AssertionError("Sticker target UUID or saved anchors changed across restart");
+        }
         belt.disassemble(level);
         bearing(level, anchoredBase).disassemble();
         if (!level.isEmptyBlock(ANCHORED)) throw new AssertionError("Terrain plate did not detach");
