@@ -1,6 +1,8 @@
 package com.zurrtum.create.content.schematics;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.world.level.block.state.StateHolder;
@@ -19,6 +21,9 @@ public final class SchematicBlockStates {
         // Structure DFU doesn't know about modded block entity payloads. Limit renames to
         // known block states: Name and Properties also occur in unrelated NBT (e.g. profiles).
         nbt.getListOrEmpty("blocks").compoundStream().forEach(block -> block.getCompound("nbt").ifPresent(data -> {
+            if (data.get("LastKnownPosition") instanceof LongTag packed) {
+                data.store("LastKnownPosition", BlockPos.CODEC, BlockPos.of(packed.longValue()));
+            }
             data.getCompound("Material").ifPresent(SchematicBlockStates::upgradeBlockState);
             data.getCompound("simulated_legacy_data").flatMap(legacy -> legacy.getCompound("Material"))
                 .ifPresent(SchematicBlockStates::upgradeBlockState);
