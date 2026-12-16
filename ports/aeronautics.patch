@@ -2601,100 +2601,367 @@ index 58ae01e..2b7f643 100644
                  level.removeBlock(pairedConnectorPos, isMoving);
              }
          }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlockEntity.java
+index 3866e0a..e252b0b 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlockEntity.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlockEntity.java
+@@ -54,7 +54,8 @@ public class DockingConnectorBlockEntity extends SmartBlockEntity implements Sim
+     public boolean powered;
+     public LerpedFloat extension = LerpedFloat.linear().chase(0, 0.1, LerpedFloat.Chaser.LINEAR);
+     public LerpedFloat feet = LerpedFloat.linear().chase(0, 0.15, LerpedFloat.Chaser.LINEAR);
+-    public DockingConnectorSoloInventory inventory;
++    public final DockingConnectorSoloInventory inventory;
++    public final DockingConnectorDuoInventory transfers = new DockingConnectorDuoInventory(this);
+     public DockingConnectorTank tank;
+     public DockingConnectorBattery battery;
+     public BlockPos otherConnectorPosition = null;
+@@ -70,7 +71,7 @@ public class DockingConnectorBlockEntity extends SmartBlockEntity implements Sim
+
+     public DockingConnectorBlockEntity(final BlockEntityType<?> type, final BlockPos pos, final BlockState state) {
+         super(type, pos, state);
+-        this.inventory = new DockingConnectorSoloInventory();
++        this.inventory = new DockingConnectorSoloInventory(this);
+         this.tank = new DockingConnectorTank(this);
+         this.battery = new DockingConnectorBattery(
+                 SimConfigService.INSTANCE.server().blocks.dockingConnectorFECapacity.get(),
+@@ -81,7 +82,7 @@ public class DockingConnectorBlockEntity extends SmartBlockEntity implements Sim
+
+     @Nullable
+     public DockingConnectorBlockEntity getOtherConnector() {
+-        if (this.otherConnectorPosition == null)
++        if (this.otherConnectorPosition == null || this.level == null || !this.level.hasChunkAt(this.otherConnectorPosition))
+             return null;
+
+         return this.level.getBlockEntity(this.otherConnectorPosition) instanceof final DockingConnectorBlockEntity be ? be : null;
+@@ -137,7 +138,8 @@ public class DockingConnectorBlockEntity extends SmartBlockEntity implements Sim
+         }
+
+         if (this.otherConnectorPosition != null && !this.level.isClientSide()) {
+-            if (!(this.level.getBlockEntity(this.otherConnectorPosition) instanceof final DockingConnectorBlockEntity be && Objects.equals(be.otherConnectorPosition, this.getBlockPos()))) {
++            var other = this.getOtherConnector();
++            if (other == null || !Objects.equals(other.otherConnectorPosition, this.getBlockPos())) {
+                 this.unDock();
+                 this.state = DockingConnectorState.EXTENDED;
+                 this.sendData();
+@@ -326,6 +328,21 @@ public class DockingConnectorBlockEntity extends SmartBlockEntity implements Sim
+         }
+     }
+
++    boolean isLive() {
++        return this.level != null && !this.isRemoved() && this.level.hasChunkAt(this.worldPosition)
++                && this.level.getBlockEntity(this.worldPosition) == this;
++    }
++
++    @Nullable
++    DockingConnectorBlockEntity lockedPeer() {
++        var other = this.tank.peer;
++        if (other == null || other == this || other.tank.peer != this || other.level != this.level
++                || !this.isLocked() || !other.isLocked() || !this.isLive() || !other.isLive()
++                || !other.worldPosition.equals(this.otherConnectorPosition)
++                || !this.worldPosition.equals(other.otherConnectorPosition)) return null;
++        return other;
++    }
++
+     public boolean isLocked() {
+         return this.state == DockingConnectorState.LOCKED;
+     }
+@@ -451,7 +468,7 @@ public class DockingConnectorBlockEntity extends SmartBlockEntity implements Sim
+         }
+
+         tag.put("Inventory", this.inventory.write(registries));
+-        tag.put("Tank", this.tank.write());
++        tag.put("Tank", this.tank.write(registries));
+         tag.put("Battery", this.battery.write());
+         super.write(tag, registries, clientPacket);
+     }
+@@ -478,7 +495,7 @@ public class DockingConnectorBlockEntity extends SmartBlockEntity implements Sim
+         }
+
+         this.inventory.read(registries, tag.getCompoundOrEmpty("Inventory"));
+-        this.tank.read(tag.getCompoundOrEmpty("Tank"));
++        this.tank.read(tag.getCompoundOrEmpty("Tank"), registries);
+         this.battery.read(tag.getCompoundOrEmpty("Battery"));
+         super.read(tag, registries, clientPacket);
+     }
+@@ -495,6 +512,12 @@ public class DockingConnectorBlockEntity extends SmartBlockEntity implements Sim
+
+     @Override
+     public void remove() {
++        var other = this.tank.peer;
++        this.tank.disconnect();
++        this.otherConnectorPosition = null;
++        this.otherConnectorSubLevelId = null;
++        this.battery.disconnect();
++        if (other != null && other.tank.peer == this && other.isLive()) other.unDock();
+         super.remove();
+         this.removeConstraint();
+         if (this.level == null || !this.level.isClientSide()) {
+@@ -595,7 +618,8 @@ public class DockingConnectorBlockEntity extends SmartBlockEntity implements Sim
+         public void step(final ServerSubLevelContainer container, final DockingConnectorBlockEntity connector, final double lerpFactor) {
+             final BlockPos pos = connector.getBlockPos();
+
+-            if (connector.level.getBlockEntity(this.otherConnectorPos) instanceof final DockingConnectorBlockEntity other) {
++            if (connector.level.hasChunkAt(this.otherConnectorPos)
++                    && connector.level.getBlockEntity(this.otherConnectorPos) instanceof final DockingConnectorBlockEntity other) {
+
+                 final ServerSubLevel thisSubLevel = (ServerSubLevel) Sable.HELPER.getContaining(connector.level, pos);
+                 final ServerSubLevel otherSubLevel = (ServerSubLevel) Sable.HELPER.getContaining(connector.level, this.otherConnectorPos);
+@@ -621,16 +645,8 @@ public class DockingConnectorBlockEntity extends SmartBlockEntity implements Sim
+         }
+     }
+
+-    // if any other mod caches this i am going to kill them with my mind
+     public AbstractContainer getInventory() {
+-        final DockingConnectorBlockEntity other = this.getOtherConnector();
+-        if (other != null) {
+-            this.inventory.dock();
+-            return new DockingConnectorDuoInventory(this, other);
+-        } else {
+-            this.inventory.unDock();
+-            return this.inventory;
+-        }
++        return this.inventory;
+     }
+
+     public enum DockingConnectorState {
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorDuoInventory.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorDuoInventory.java
-index bbacaf9..87cfe53 100644
+index bbacaf9..31defc9 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorDuoInventory.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorDuoInventory.java
-@@ -13,22 +13,36 @@ import java.util.List;
- import java.util.Set;
+@@ -1,117 +1,40 @@
+ package dev.simulated_team.simulated.content.blocks.docking_connector;
 
- public class DockingConnectorDuoInventory implements AbstractContainer {
-+    private final DockingConnectorBlockEntity source;
-+    private final DockingConnectorBlockEntity destination;
-     private final DockingConnectorSoloInventory ourInventory;
-     private final DockingConnectorSoloInventory theirInventory;
+-import dev.simulated_team.simulated.multiloader.inventory.AbstractContainer;
+-import dev.simulated_team.simulated.multiloader.inventory.ContainerSlot;
+-import dev.simulated_team.simulated.multiloader.inventory.ItemInfoWrapper;
+-import net.minecraft.core.HolderLookup;
+-import net.minecraft.nbt.CompoundTag;
++import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
++import net.fabricmc.fabric.api.transfer.v1.item.base.SingleStackStorage;
++import net.fabricmc.fabric.api.transfer.v1.transaction.TransactionContext;
+ import net.minecraft.world.item.ItemStack;
+-import org.apache.commons.lang3.NotImplementedException;
+-import org.jetbrains.annotations.NotNull;
 
-     public DockingConnectorDuoInventory(final DockingConnectorBlockEntity ourConnector, final DockingConnectorBlockEntity theirConnector) {
-+        this.source = ourConnector;
-+        this.destination = theirConnector;
-         this.ourInventory = ourConnector.inventory;
-         this.theirInventory = theirConnector.inventory;
+-import java.util.List;
+-import java.util.Set;
++/** A single local output view. The input is an operation, never an addressable slot. */
++public final class DockingConnectorDuoInventory extends SingleStackStorage {
++    private final DockingConnectorBlockEntity owner;
+
+-public class DockingConnectorDuoInventory implements AbstractContainer {
+-    private final DockingConnectorSoloInventory ourInventory;
+-    private final DockingConnectorSoloInventory theirInventory;
+-
+-    public DockingConnectorDuoInventory(final DockingConnectorBlockEntity ourConnector, final DockingConnectorBlockEntity theirConnector) {
+-        this.ourInventory = ourConnector.inventory;
+-        this.theirInventory = theirConnector.inventory;
++    public DockingConnectorDuoInventory(DockingConnectorBlockEntity owner) {
++        this.owner = owner;
      }
 
-+    private boolean connected() {
-+        return this.source.isLocked() && this.source.getOtherConnector() == this.destination
-+                && this.destination.getOtherConnector() == this.source;
-+    }
-+
-+    @Override
-+    public boolean canPlaceItem(int slot, ItemStack stack) {
-+        return slot == 0 && this.connected();
-+    }
-+
      @Override
-     public int insertGeneral(final ItemInfoWrapper info, final int amountToInsert, final boolean simulate) {
+-    public int insertGeneral(final ItemInfoWrapper info, final int amountToInsert, final boolean simulate) {
 -        return this.theirInventory.insertGeneral(info, amountToInsert, simulate);
-+        return this.connected() ? this.theirInventory.insertGeneral(info, amountToInsert, simulate) : 0;
++    public long insert(ItemVariant resource, long amount, TransactionContext transaction) {
++        var peer = owner.lockedPeer();
++        return peer == null ? 0 : peer.transfers.receive(resource, amount, transaction);
+     }
+
+-    @Override
+-    public ItemStack insertSlot(final ItemStack stack, final int slot, final boolean simulate) {
+-        if (slot == 0) {
+-            return this.theirInventory.insertSlot(stack, 0, simulate);
+-        }
+-        return stack;
+-    }
+-
+-    @Override
+-    public int extractGeneral(final ItemInfoWrapper info, final int amountToExtract, final boolean simulate) {
+-        return this.ourInventory.extractGeneral(info, amountToExtract, simulate);
+-    }
+-
+-    @Override
+-    public ItemStack extractSlot(final int index, final int amountToExtract, final boolean simulate) {
+-        if (index == 1) {
+-            return this.ourInventory.extractSlot(0, amountToExtract, simulate);
+-        }
+-        return ItemStack.EMPTY;
+-    }
+-
+-    @Override
+-    public int getContainerSize() {
+-        return 2;
+-    }
+-
+-    @Override
+-    public int getMaxStackSize() {
+-        return 64;
+-    }
+-
+-    @Override
+-    public @NotNull ItemStack getItem(final int slot) {
+-        return switch (slot) {
+-            case 0 -> this.theirInventory.getItem(0);
+-            case 1 -> this.ourInventory.getItem(0);
+-            default -> ItemStack.EMPTY;
+-        };
+-    }
+-
+-    @Override
+-    public void setItem(final int slot, @NotNull final ItemStack stack) {
+-        switch (slot) {
+-            case 0 -> this.theirInventory.setItem(0, stack);
+-            case 1 -> this.ourInventory.setItem(0, stack);
+-        }
+-    }
+-
+-    @Override
+-    public void clearContent() {
+-
+-    }
+-
+-    @Override
+-    public void setChanged() {
+-        this.ourInventory.setChanged();
+-        this.theirInventory.setChanged();
+-    }
+-
+-    @Override
+-    public CompoundTag write(final HolderLookup.Provider provider) {
+-        throw new NotImplementedException();
+-    }
+-
+-    @Override
+-    public void read(final HolderLookup.Provider provider, final CompoundTag nbt) {
+-        throw new NotImplementedException();
++    private long receive(ItemVariant resource, long amount, TransactionContext transaction) {
++        return super.insert(resource, amount, transaction);
+     }
+
+-    // these methods are icky and are prone to give incorrect answers bleh
+     @Override
+-    public boolean isEmpty() {
+-        return this.ourInventory.isEmpty() && this.theirInventory.isEmpty();
++    protected ItemStack getStack() {
++        return owner.isLive() ? owner.inventory.getItem(0) : ItemStack.EMPTY;
      }
 
      @Override
-     public ItemStack insertSlot(final ItemStack stack, final int slot, final boolean simulate) {
--        if (slot == 0) {
-+        if (slot == 0 && this.connected()) {
-             return this.theirInventory.insertSlot(stack, 0, simulate);
-         }
-         return stack;
+-    public List<ContainerSlot> getInventoryAsList() {
+-        return List.of(this.ourInventory.slot, this.theirInventory.slot);
++    protected void setStack(ItemStack stack) {
++        owner.inventory.slot.setStackSilently(stack);
+     }
+
+     @Override
+-    public Set<ContainerSlot> getPopulatedSlots() {
+-        if (this.theirInventory.isEmpty()) {
+-            return Set.of();
+-        } else {
+-            return Set.of(this.ourInventory.slot);
+-        }
++    protected void onFinalCommit() {
++        owner.inventory.setChanged();
+     }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorSoloInventory.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorSoloInventory.java
-index d4d99fe..e6bf01a 100644
+index d4d99fe..54d470d 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorSoloInventory.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorSoloInventory.java
-@@ -2,6 +2,7 @@ package dev.simulated_team.simulated.content.blocks.docking_connector;
+@@ -2,23 +2,28 @@ package dev.simulated_team.simulated.content.blocks.docking_connector;
 
  import dev.simulated_team.simulated.multiloader.inventory.ItemInfoWrapper;
  import dev.simulated_team.simulated.multiloader.inventory.SingleSlotContainer;
 +import net.minecraft.world.item.ItemStack;
 
- public class DockingConnectorSoloInventory extends SingleSlotContainer {
-     private boolean allowsInsertion = false;
-@@ -17,6 +18,12 @@ public class DockingConnectorSoloInventory extends SingleSlotContainer {
-         this.allowsInsertion = false;
+-public class DockingConnectorSoloInventory extends SingleSlotContainer {
+-    private boolean allowsInsertion = false;
+-    public DockingConnectorSoloInventory() {
++public final class DockingConnectorSoloInventory extends SingleSlotContainer {
++    private final DockingConnectorBlockEntity owner;
++
++    public DockingConnectorSoloInventory(DockingConnectorBlockEntity owner) {
+         super(64);
++        this.owner = owner;
      }
 
-+    // A cached solo view is always local output, never a path into the opposite dock.
+-    public void dock() {
+-        this.allowsInsertion = true;
++    @Override
++    public void setChanged() {
++        owner.setChanged();
+     }
+
+-    public void unDock() {
+-        this.allowsInsertion = false;
 +    @Override
 +    public boolean canPlaceItem(int slot, ItemStack stack) {
 +        return false;
-+    }
-+
+     }
+
      @Override
      public boolean canInsertItem(final ItemInfoWrapper info) {
-         return this.allowsInsertion;
+-        return this.allowsInsertion;
++        return false;
+     }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorTank.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorTank.java
-index 0afb169..4cb0529 100644
+index 0afb169..3421fe0 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorTank.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorTank.java
-@@ -1,9 +1,7 @@
+@@ -1,86 +1,40 @@
  package dev.simulated_team.simulated.content.blocks.docking_connector;
 
 -import dev.simulated_team.simulated.multiloader.tanks.CFluidType;
  import dev.simulated_team.simulated.multiloader.tanks.SingleTank;
  import net.minecraft.core.BlockPos;
 -import com.mojang.datafixers.util.Pair;
- import net.minecraft.world.level.Level;
+-import net.minecraft.world.level.Level;
  import org.jetbrains.annotations.Nullable;
 
-@@ -12,7 +10,6 @@ public class DockingConnectorTank extends SingleTank {
-     private final DockingConnectorBlockEntity blockEntity;
-     private BlockPos connectedPos;
-     private DockingConnectorTank connectedTank;
--    private boolean inserting = false;
+-public class DockingConnectorTank extends SingleTank {
++public final class DockingConnectorTank extends SingleTank {
++    private final DockingConnectorBlockEntity owner;
 
-     public DockingConnectorTank(final DockingConnectorBlockEntity blockEntity) {
-         super(1000);
-@@ -43,44 +40,7 @@ public class DockingConnectorTank extends SingleTank {
+-    private final DockingConnectorBlockEntity blockEntity;
+-    private BlockPos connectedPos;
+-    private DockingConnectorTank connectedTank;
+-    private boolean inserting = false;
++    @Nullable DockingConnectorBlockEntity peer;
+
+-    public DockingConnectorTank(final DockingConnectorBlockEntity blockEntity) {
+-        super(1000);
+-        this.blockEntity = blockEntity;
+-    }
+-
+-    public void connect(final BlockPos pos, final DockingConnectorTank other) {
+-        this.connectedPos = pos;
+-        this.connectedTank = other;
++    public void connect(BlockPos pos, DockingConnectorTank other) {
++        peer = other.owner;
      }
 
-     @Override
+     public void disconnect() {
+-        this.connectedPos = null;
+-        this.connectedTank = null;
+-    }
+-
+-    private boolean canInteract() {
+-        final Level level = this.blockEntity.getLevel();
+-        if (level == null) {
+-            return false;
+-        }
+-
+-        if (this.connectedPos == null || !(level.getBlockEntity(this.connectedPos) instanceof final DockingConnectorBlockEntity other)) {
+-            return false;
+-        }
+-
+-        return this.connectedTank == other.tank;
++        peer = null;
+     }
+
+-    @Override
 -    public long insert(final CFluidType insertedType, final long maxAmount, final boolean simulate, final Runnable beforeApply) {
 -        if (!this.canInteract()) {
 -            return 0;
@@ -2709,24 +2976,32 @@ index 0afb169..4cb0529 100644
 -            applyInsert(this.connectedTank, insertedType, v);
 -        }
 -        return v;
--    }
--
--    @Override
++    public DockingConnectorTank(DockingConnectorBlockEntity owner) {
++        super(1000);
++        this.owner = owner;
+     }
+
+     @Override
 -    public long extract(final CFluidType extractedType, final long maxAmount, final boolean simulate, @Nullable final Runnable beforeApply) {
 -        this.inserting = false;
 -        return super.extract(extractedType, maxAmount, simulate, beforeApply);
--    }
--
--    @Override
++    public boolean isAvailable() {
++        return owner.isLive();
+     }
+
+     @Override
 -    public Pair<CFluidType, Long> createSnapshot() {
 -        if (this.inserting && this.canInteract()) {
 -            return Pair.of(this.connectedTank.type, this.connectedTank.amount);
 -        } else {
 -            return super.createSnapshot();
 -        }
--    }
--
--    @Override
++    public @Nullable SingleTank insertionTarget() {
++        var peer = owner.lockedPeer();
++        return peer == null ? null : peer.tank;
+     }
+
+     @Override
 -    public void readSnapshot(final CFluidType type, final long amount) {
 -        if (this.inserting && this.canInteract()) {
 -            this.connectedTank.type = type;
@@ -2734,8 +3009,8 @@ index 0afb169..4cb0529 100644
 -        } else {
 -            super.readSnapshot(type, amount);
 -        }
-+    public @Nullable SingleTank insertionTarget() {
-+        return this.canInteract() ? this.connectedTank : null;
++    public void onFinalCommit() {
++        owner.setChanged();
      }
  }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/PairedDockingConnectorBlock.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/PairedDockingConnectorBlock.java
@@ -4628,30 +4903,93 @@ index a8aacf5..b5e635e 100644
          ClientTickEvents.END_CLIENT_TICK.register(SimulatedCommonClientEvents::postClientTick);
          // 心跳：渲染线程每 tick 推进一次。一旦停滞超过阈值，看门狗会把线程栈落盘 ——
          // "卡死但日志里什么都没有"的情况就不再无从下手。
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/fabric/service/FabricSimInventoryService.java b/simulated/src/main/java/dev/simulated_team/simulated/fabric/service/FabricSimInventoryService.java
+index 098a4ee..e69dfd8 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/fabric/service/FabricSimInventoryService.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/fabric/service/FabricSimInventoryService.java
+@@ -4,7 +4,7 @@ import com.tterrag.registrate.util.nullness.NonNullConsumer;
+ import com.zurrtum.create.content.contraptions.MountedStorageManager;
+ import dev.simulated_team.simulated.fabric.transfer.FabricInventoryLoaderWrapper;
+ import dev.simulated_team.simulated.fabric.transfer.SingleBatteryStorage;
+-import dev.simulated_team.simulated.fabric.transfer.SingleTankStorage;
++import dev.simulated_team.simulated.content.blocks.docking_connector.DockingConnectorBlockEntity;
+ import dev.simulated_team.simulated.multiloader.energy.SingleBattery;
+ import dev.simulated_team.simulated.multiloader.inventory.AbstractContainer;
+ import dev.simulated_team.simulated.multiloader.inventory.InventoryLoaderWrapper;
+@@ -52,6 +52,7 @@ public final class FabricSimInventoryService implements SimInventoryService {
+     public <T extends BlockEntity> NonNullConsumer<BlockEntityType<T>> registerInventory(
+             final BiFunction<T, Direction, AbstractContainer> getter) {
+         return type -> ItemStorage.SIDED.registerForBlockEntity((blockEntity, direction) -> {
++            if (blockEntity instanceof DockingConnectorBlockEntity connector) return connector.transfers;
+             final AbstractContainer inventory = getter.apply(blockEntity, direction);
+             return inventory == null ? null : ContainerStorage.of(inventory, direction);
+         }, type);
+@@ -62,7 +63,7 @@ public final class FabricSimInventoryService implements SimInventoryService {
+             final BiFunction<T, Direction, SingleTank> getter) {
+         return type -> FluidStorage.SIDED.registerForBlockEntity((blockEntity, direction) -> {
+             final SingleTank tank = getter.apply(blockEntity, direction);
+-            return tank == null ? null : new SingleTankStorage(tank);
++            return tank == null ? null : tank.storage;
+         }, type);
+     }
+
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/fabric/transfer/SingleTankStorage.java b/simulated/src/main/java/dev/simulated_team/simulated/fabric/transfer/SingleTankStorage.java
-index a93b72d..af58131 100644
+index a93b72d..1010de9 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/fabric/transfer/SingleTankStorage.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/fabric/transfer/SingleTankStorage.java
-@@ -21,11 +21,16 @@ public final class SingleTankStorage extends SnapshotParticipant<SingleTankStora
+@@ -21,19 +21,26 @@ public final class SingleTankStorage extends SnapshotParticipant<SingleTankStora
 
      @Override
      public long insert(final FluidVariant resource, final long maxAmount, final TransactionContext transaction) {
+-        final CFluidType type = new CFluidType(resource.getFluid(), null);
+-        final long inserted = SingleTank.calculateInsert(this.tank, type, maxAmount);
++        if (resource.isBlank() || maxAmount <= 0) return 0;
 +        // A docking connector inserts into the other end but extracts from its own buffer.
 +        // Resolve on every operation: a pipe may keep this Storage across undock/redock.
 +        final SingleTank target = this.tank.insertionTarget();
 +        if (target == null) return 0;
-         final CFluidType type = new CFluidType(resource.getFluid(), null);
--        final long inserted = SingleTank.calculateInsert(this.tank, type, maxAmount);
++        final CFluidType type = new CFluidType(resource);
 +        final long inserted = SingleTank.calculateInsert(target, type, maxAmount);
          if (inserted > 0) {
 -            this.updateSnapshots(transaction);
 -            SingleTank.applyInsert(this.tank, type, inserted);
 +            // Enlist the actual destination so abort never restores the source or a new peer.
-+            (target == this.tank ? this : new SingleTankStorage(target)).updateSnapshots(transaction);
++            target.storage.updateSnapshots(transaction);
 +            SingleTank.applyInsert(target, type, inserted);
          }
          return inserted;
      }
+
+     @Override
+     public long extract(final FluidVariant resource, final long maxAmount, final TransactionContext transaction) {
++        if (!this.tank.isAvailable() || resource.isBlank() || maxAmount <= 0) return 0;
+         final long extracted = SingleTank.calculateExtract(
+-                this.tank, new CFluidType(resource.getFluid(), null), maxAmount);
++                this.tank, new CFluidType(resource), maxAmount);
+         if (extracted > 0) {
+             this.updateSnapshots(transaction);
+             SingleTank.applyExtract(this.tank, extracted);
+@@ -48,7 +55,7 @@ public final class SingleTankStorage extends SnapshotParticipant<SingleTankStora
+
+     @Override
+     public FluidVariant getResource() {
+-        return this.isResourceBlank() ? FluidVariant.blank() : FluidVariant.of(this.tank.type.fluid);
++        return this.isResourceBlank() ? FluidVariant.blank() : this.tank.type.variant();
+     }
+
+     @Override
+@@ -76,6 +83,11 @@ public final class SingleTankStorage extends SnapshotParticipant<SingleTankStora
+         this.tank.readSnapshot(snapshot.type(), snapshot.amount());
+     }
+
++    @Override
++    protected void onFinalCommit() {
++        this.tank.onFinalCommit();
++    }
++
+     record Snapshot(CFluidType type, long amount) {
+     }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java b/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java
 index fe3290b..67cc5d8 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java
@@ -5530,11 +5868,196 @@ index 45adfc1..d3547e2 100644
 
      @Inject(
              method = "supportsVisualization",
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/multiloader/inventory/ContainerSlot.java b/simulated/src/main/java/dev/simulated_team/simulated/multiloader/inventory/ContainerSlot.java
+index 10421e3..590f7f3 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/multiloader/inventory/ContainerSlot.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/multiloader/inventory/ContainerSlot.java
+@@ -2,6 +2,7 @@ package dev.simulated_team.simulated.multiloader.inventory;
+
+ import net.minecraft.core.HolderLookup;
+ import net.minecraft.nbt.CompoundTag;
++import net.minecraft.nbt.NbtOps;
+ import net.minecraft.world.entity.SlotAccess;
+ import net.minecraft.world.item.Item;
+ import net.minecraft.world.item.ItemStack;
+@@ -116,10 +117,14 @@ public class ContainerSlot implements NBTSerializable, SlotAccess {
+     public void setStack(final ItemStack stack) {
+         this.parent.onStackItemChange(this, this.getStack(), stack);
+
++        this.setStackSilently(stack);
++        this.parent.setChanged();
++    }
++
++    // Fabric publishes changes only after the outer transaction commits.
++    public void setStackSilently(final ItemStack stack) {
+         this.stack = stack;
+         this.type = stack.getItem();
+-
+-        this.parent.setChanged();
+     }
+
+     public int getIndex() {
+@@ -163,7 +168,7 @@ public class ContainerSlot implements NBTSerializable, SlotAccess {
+
+         slotTag.putInt("index", this.getIndex());
+         if (!this.getStack().isEmpty()) {
+-            slotTag.put("item", new CompoundTag());
++            slotTag.store("item", ItemStack.CODEC, provider.createSerializationContext(NbtOps.INSTANCE), this.stack);
+         }
+
+         return slotTag;
+@@ -171,12 +176,7 @@ public class ContainerSlot implements NBTSerializable, SlotAccess {
+
+     @Override
+     public void read(final HolderLookup.Provider provider, final CompoundTag nbt) {
+-        this.stack = ItemStack.EMPTY;
+-
+-        if (nbt.contains("item")) {
+-            this.stack = ItemStack.EMPTY;
+-        }
+-
+-        this.type = this.stack.getItem();
++        this.setStackSilently(nbt.read("item", ItemStack.OPTIONAL_CODEC, provider.createSerializationContext(NbtOps.INSTANCE))
++                .orElse(ItemStack.EMPTY));
+     }
+ }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/multiloader/tanks/CFluidType.java b/simulated/src/main/java/dev/simulated_team/simulated/multiloader/tanks/CFluidType.java
+index 5ef0024..d612b1e 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/multiloader/tanks/CFluidType.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/multiloader/tanks/CFluidType.java
+@@ -1,88 +1,44 @@
+ package dev.simulated_team.simulated.multiloader.tanks;
+
+-import com.mojang.datafixers.util.Pair;
+-import com.mojang.serialization.Codec;
+-import com.mojang.serialization.DataResult;
+-import dev.simulated_team.simulated.Simulated;
+-import net.minecraft.core.component.DataComponentMap;
++import net.fabricmc.fabric.api.transfer.v1.fluid.FluidVariant;
++import net.minecraft.core.HolderLookup;
++import net.minecraft.core.component.DataComponentPatch;
+ import net.minecraft.core.registries.BuiltInRegistries;
+ import net.minecraft.nbt.CompoundTag;
+ import net.minecraft.nbt.NbtOps;
+-import net.minecraft.nbt.Tag;
+ import net.minecraft.resources.Identifier;
+ import net.minecraft.world.level.material.Fluid;
+ import net.minecraft.world.level.material.Fluids;
+-import org.jetbrains.annotations.Nullable;
+
+-/**
+- * A loader-independent representation of a fluid
+- */
+-public class CFluidType {
++public record CFluidType(Fluid fluid, DataComponentPatch components) {
++    public static final CFluidType BLANK = new CFluidType(Fluids.EMPTY, DataComponentPatch.EMPTY);
+
+-    public final Fluid fluid;
+-    DataComponentMap data;
+-
+-    public CFluidType(final Identifier type, @Nullable final DataComponentMap data) {
+-        // Old Ponder structures can contain an empty or since-removed fluid id. Treat it as an
+-        // empty tank; allowing null here crashes Fabric's StorageView as soon as an adjacent
+-        // Create pipe asks whether the tank is empty.
+-        this.fluid = BuiltInRegistries.FLUID.getOptional(type).orElse(Fluids.EMPTY);
+-        this.data = data;
+-    }
+-
+-    public CFluidType(final Fluid type, @Nullable final DataComponentMap data) {
+-        this.fluid = type == null ? Fluids.EMPTY : type;
+-        this.data = data;
++    public CFluidType(FluidVariant variant) {
++        this(variant.getFluid(), variant.getComponentsPatch());
+     }
+
+     public boolean isBlank() {
+-        return this.equals(BLANK);
++        return fluid == Fluids.EMPTY;
+     }
+
+-    public static final CFluidType BLANK = new CFluidType(Fluids.EMPTY, null);
+-
+-    public CompoundTag write() {
+-        final CompoundTag tag = new CompoundTag();
+-        tag.putString("Fluid", BuiltInRegistries.FLUID.getKey(this.fluid).toString());
+-        if (this.data != null) {
+-            final Codec<DataComponentMap> codec = DataComponentMap.CODEC;
+-            final DataResult<Tag> result = codec.encodeStart(NbtOps.INSTANCE, this.data);
+-
+-            if (result.isError()) {
+-                Simulated.LOGGER.warn(result.error().get().message());
+-            } else {
+-                tag.put("data", result.result().get());
+-            }
+-        }
+-        return tag;
++    public FluidVariant variant() {
++        return FluidVariant.of(fluid, components);
+     }
+
+-    public static CFluidType read(final CompoundTag tag) {
+-        DataComponentMap map = null;
+-        if (tag.contains("data")) {
+-            final DataResult<Pair<DataComponentMap, Tag>> result = DataComponentMap.CODEC.decode(NbtOps.INSTANCE, tag.getCompoundOrEmpty("data"));
+-            if (result.isError()) {
+-                Simulated.LOGGER.warn(result.error().get().message());
+-            } else {
+-                map = result.result().get().getFirst();
+-            }
++    public CompoundTag write(HolderLookup.Provider registries) {
++        var tag = new CompoundTag();
++        tag.putString("Fluid", BuiltInRegistries.FLUID.getKey(fluid).toString());
++        if (!components.isEmpty()) {
++            tag.store("data", DataComponentPatch.CODEC, registries.createSerializationContext(NbtOps.INSTANCE), components);
+         }
+-
+-        return new CFluidType(Identifier.parse(tag.getStringOr("Fluid", "")), map);
++        return tag;
+     }
+
+-    @Override
+-    public boolean equals(final Object obj) {
+-        if (this == obj) {
+-            return true;
+-        }
+-
+-        if (obj instanceof final CFluidType other) {
+-            // both haves tag, or both no haves tag
+-            if ((this.data == null) == (other.data == null)) {
+-                return this.fluid.isSame(other.fluid) && (this.data == null || this.data.equals(other.data));
+-            }
+-        }
+-        return false;
++    public static CFluidType read(CompoundTag tag, HolderLookup.Provider registries) {
++        var id = Identifier.tryParse(tag.getStringOr("Fluid", ""));
++        var fluid = id == null ? Fluids.EMPTY : BuiltInRegistries.FLUID.getOptional(id).orElse(Fluids.EMPTY);
++        if (fluid == Fluids.EMPTY) return BLANK;
++        return new CFluidType(fluid, tag.read("data", DataComponentPatch.CODEC,
++                registries.createSerializationContext(NbtOps.INSTANCE)).orElse(DataComponentPatch.EMPTY));
+     }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/multiloader/tanks/SingleTank.java b/simulated/src/main/java/dev/simulated_team/simulated/multiloader/tanks/SingleTank.java
-index 0113c63..8a73453 100644
+index 0113c63..f2683a3 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/multiloader/tanks/SingleTank.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/multiloader/tanks/SingleTank.java
-@@ -17,6 +17,10 @@ public class SingleTank {
+@@ -1,6 +1,8 @@
+ package dev.simulated_team.simulated.multiloader.tanks;
+
++import dev.simulated_team.simulated.fabric.transfer.SingleTankStorage;
+ import dev.simulated_team.simulated.service.SimFluidService;
++import net.minecraft.core.HolderLookup;
+ import net.minecraft.nbt.CompoundTag;
+ import com.mojang.datafixers.util.Pair;
+ import org.jetbrains.annotations.Nullable;
+@@ -9,6 +11,7 @@ import org.jetbrains.annotations.Nullable;
+  * A loader-independent container for tank information to be wrapped by fabric and forge specific implementations
+  */
+ public class SingleTank {
++    public final SingleTankStorage storage = new SingleTankStorage(this);
+     public long amount;
+     public final long capacity;
+     public CFluidType type = CFluidType.BLANK;
+@@ -17,6 +20,17 @@ public class SingleTank {
          this.capacity = SimFluidService.INSTANCE.mbToLoaderUnits(capacity);
      }
 
@@ -5542,10 +6065,17 @@ index 0113c63..8a73453 100644
 +        return this;
 +    }
 +
++    public boolean isAvailable() {
++        return true;
++    }
++
++    public void onFinalCommit() {
++    }
++
      // helper methods
      public static long calculateInsert(final SingleTank tank, final CFluidType insertedType, final long maxAmount) {
          if (insertedType.equals(tank.type) || tank.type.isBlank()) {
-@@ -54,11 +58,13 @@ public class SingleTank {
+@@ -54,11 +68,13 @@ public class SingleTank {
       * @return The amount actually inserted
       */
      public long insert(final CFluidType insertedType, final long maxAmount, final boolean simulate, @Nullable final Runnable beforeApply) {
@@ -5562,6 +6092,27 @@ index 0113c63..8a73453 100644
          }
          return v;
      }
+@@ -89,15 +105,15 @@ public class SingleTank {
+         return this.extract(insertedType, maxAmount, simulate, null);
+     }
+
+-    public void read(final CompoundTag tag) {
+-        this.amount = tag.getIntOr("Amount", 0);
+-        this.type = CFluidType.read(tag.getCompoundOrEmpty("Variant"));
++    public void read(final CompoundTag tag, HolderLookup.Provider registries) {
++        this.amount = tag.getLongOr("Amount", 0);
++        this.type = CFluidType.read(tag.getCompoundOrEmpty("Variant"), registries);
+     }
+
+-    public CompoundTag write() {
++    public CompoundTag write(HolderLookup.Provider registries) {
+         final CompoundTag tag = new CompoundTag();
+         tag.putLong("Amount", this.amount);
+-        tag.put("Variant", this.type.write());
++        tag.put("Variant", this.type.write(registries));
+         return tag;
+     }
+
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureAltitudeSensorPacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureAltitudeSensorPacket.java
 index 830bde5..2ba081b 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureAltitudeSensorPacket.java

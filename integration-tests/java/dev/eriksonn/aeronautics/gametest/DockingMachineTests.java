@@ -13,8 +13,17 @@ import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.simulated_team.simulated.content.blocks.docking_connector.DockingConnectorBlockEntity;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.fabricmc.fabric.api.transfer.v1.fluid.FluidStorage;
+import net.fabricmc.fabric.api.transfer.v1.fluid.FluidVariant;
+import net.fabricmc.fabric.api.transfer.v1.item.ItemStorage;
+import net.fabricmc.fabric.api.transfer.v1.item.ItemVariant;
+import net.fabricmc.fabric.api.transfer.v1.storage.Storage;
+import net.fabricmc.fabric.api.transfer.v1.transaction.Transaction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponentPatch;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -60,6 +69,8 @@ public final class DockingMachineTests {
             });
             helper.runAfterDelay(50, () -> {
                 rig.checkLink(true);
+                var cached = rig.verifyTransactions();
+                helper.runAfterDelay(132, () -> rig.checkDisconnected(cached));
                 rig.load(16, 2 * BUCKET);
             });
             helper.runAfterDelay(166, () -> {
@@ -118,6 +129,79 @@ public final class DockingMachineTests {
             }
             checkDrive(plot.offset(3, 2, 4), plot.offset(4, 3, 6));
             checkDrive(SHORE.offset(9, 2, 5), SHORE.offset(9, 3, 6));
+        }
+
+        Storage<ItemVariant> verifyTransactions() {
+            var from = plot.offset(5, 3, 5);
+            var to = SHORE.offset(8, 3, 5);
+            var receiver = connector(to);
+            var chunk = level.getChunkAt(to);
+            var water = FluidVariant.of(Fluids.WATER, DataComponentPatch.builder()
+                    .set(DataComponents.CUSTOM_NAME, Component.literal("Test water")).build());
+            var input = FluidStorage.SIDED.find(level, from, Direction.WEST);
+            var output = FluidStorage.SIDED.find(level, to, Direction.EAST);
+            var items = ItemStorage.SIDED.find(level, from, Direction.WEST);
+            var gold = ItemVariant.of(Items.GOLD_INGOT);
+            chunk.tryMarkSaved();
+            try {
+                try (var outer = Transaction.openOuter()) {
+                    try (var nested = outer.openNested()) {
+                        var second = FluidStorage.SIDED.find(level, from, Direction.WEST);
+                        if (input.insert(water, 20000, nested) != 20000 || second.insert(water, 20000, nested) != 20000
+                                || output.extract(water, 1000, nested) != 1000 || receiver.tank.amount != 39000) {
+                            throw helper.assertionException("Nested transfer did not reach peer");
+                        }
+                        nested.commit();
+                    }
+                }
+                if (receiver.tank.amount != 0 || !receiver.tank.type.isBlank() || chunk.isUnsaved()) {
+                    throw helper.assertionException("Aborted transfer left " + receiver.tank.amount + " or dirtied peer");
+                }
+                try (var tx = Transaction.openOuter()) {
+                    if (input.insert(water, 1, tx) != 1) throw helper.assertionException("No fluid transfer");
+                    tx.commit();
+                }
+                if (!chunk.tryMarkSaved()) throw helper.assertionException("Fluid did not dirty receiver");
+                try (var tx = Transaction.openOuter()) {
+                    if (items.insert(gold, 1, tx) != 1 || items.extract(gold, 1, tx) != 0
+                            || items.nonEmptyViews().iterator().hasNext() || chunk.isUnsaved()) {
+                        throw helper.assertionException("Remote input visible as local cargo or dirty before commit");
+                    }
+                    tx.commit();
+                }
+                if (!chunk.isUnsaved()) throw helper.assertionException("Item did not dirty receiver");
+                var fluidTag = receiver.tank.write(level.registryAccess());
+                receiver.tank.read(fluidTag, level.registryAccess());
+                var saved = receiver.inventory.write(level.registryAccess());
+                receiver.inventory.clearContent();
+                receiver.inventory.read(level.registryAccess(), saved);
+                try (var tx = Transaction.openOuter()) {
+                    var local = ItemStorage.SIDED.find(level, to, Direction.EAST);
+                    if (output.extract(FluidVariant.of(Fluids.WATER), 1, tx) != 0
+                            || local.extract(gold, 1, tx) != 1 || output.extract(water, 1, tx) != 1) {
+                        throw helper.assertionException("Receiver lost committed cargo");
+                    }
+                    tx.commit();
+                }
+                return items;
+            } finally {
+                chunk.markUnsaved();
+            }
+        }
+
+        void checkDisconnected(Storage<ItemVariant> cached) {
+            checkLink(false);
+            var remote = connector(SHORE.offset(8, 3, 5)).inventory;
+            var gold = ItemVariant.of(Items.GOLD_INGOT);
+            remote.setItem(0, new ItemStack(Items.GOLD_INGOT));
+            try (var tx = Transaction.openOuter()) {
+                if (cached.extract(gold, 1, tx) != 0 || cached.insert(gold, 1, tx) != 0
+                        || cached.nonEmptyViews().iterator().hasNext()) {
+                    throw helper.assertionException("Cached storage still sees disconnected peer");
+                }
+            } finally {
+                remote.clearContent();
+            }
         }
 
         void checkDrive(BlockPos beltPos, BlockPos pumpPos) {
