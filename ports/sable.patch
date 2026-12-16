@@ -1455,6 +1455,89 @@ index 0000000..152a07b
 +                .pivot(0.5f, 0.375f, 0.5625f).rotationYXZ(yaw, angle, 0).setChanged();
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/hose_pulley/HosePulleyBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/hose_pulley/HosePulleyBlockEntityMixin.java
+new file mode 100644
+index 0000000..57c1ea1
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/hose_pulley/HosePulleyBlockEntityMixin.java
+@@ -0,0 +1,32 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.hose_pulley;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.content.fluids.hosePulley.HosePulleyBlockEntity;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(HosePulleyBlockEntity.class)
++abstract class HosePulleyBlockEntityMixin {
++    @WrapOperation(method = {"onSpeedChanged", "tick", "lazyTick"}, at = @At(value = "INVOKE", target =
++            "Lnet/minecraft/world/level/Level;getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;"))
++    private BlockState sable$hoseCollision(Level level, BlockPos tip, Operation<BlockState> original) {
++        var local = original.call(level, tip);
++        if (!local.canBeReplaced()) return local;
++
++        var pulley = (HosePulleyBlockEntity) (Object) this;
++        var plot = Sable.HELPER.getContaining(level, pulley.getBlockPos());
++        BlockState obstacle = Sable.HELPER.runIncludingSubLevels(level, Vec3.atCenterOf(tip), false, plot,
++                (body, pos) -> {
++                    if (!level.isLoaded(pos)) return null;
++                    var state = original.call(level, pos);
++                    return state.canBeReplaced() ? null : state;
++                });
++        return obstacle == null ? local : obstacle;
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/hose_pulley/HosePulleyFluidHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/hose_pulley/HosePulleyFluidHandlerMixin.java
+new file mode 100644
+index 0000000..80ea1a8
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/hose_pulley/HosePulleyFluidHandlerMixin.java
+@@ -0,0 +1,39 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.hose_pulley;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.sugar.Share;
++import com.llamalad7.mixinextras.sugar.ref.LocalRef;
++import com.zurrtum.create.content.fluids.hosePulley.HosePulleyFluidHandler;
++import com.zurrtum.create.content.fluids.transfer.FluidDrainingBehaviour;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Final;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(HosePulleyFluidHandler.class)
++abstract class HosePulleyFluidHandlerMixin {
++    @Shadow @Final private FluidDrainingBehaviour drainer;
++    @Unique private BlockPos sable$lastValidPos;
++
++    // Fly reads the supplier for both pullNext calls and getDrainableFluid. Resolve once
++    // for the whole attempt, without redirecting the fill path in markDirty/canInsert.
++    @ModifyExpressionValue(method = "getStack", at = @At(value = "INVOKE", target = "Ljava/util/function/Supplier;get()Ljava/lang/Object;"))
++    private Object sable$drainRoot(Object local, @Share("root") LocalRef<BlockPos> root) {
++        if (root.get() != null) return root.get();
++        var tip = (BlockPos) local;
++        var level = drainer.getLevel();
++        var plot = Sable.HELPER.getContaining(level, drainer.getPos());
++        BlockPos wet = Sable.HELPER.runIncludingSubLevels(level, Vec3.atCenterOf(tip), true, plot,
++                (body, pos) -> level.isLoaded(pos) && !level.getFluidState(pos).isEmpty() ? pos : null);
++        // Keep the search anchored within 1.5 blocks, but forget it immediately on dry ground.
++        if (wet == null || sable$lastValidPos == null || sable$lastValidPos.distSqr(wet) > 2.25) {
++            sable$lastValidPos = wet;
++        }
++        root.set(sable$lastValidPos == null ? tip : sable$lastValidPos);
++        return root.get();
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/redstone_contacts/AllBlockEntityTypesMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/redstone_contacts/AllBlockEntityTypesMixin.java
 new file mode 100644
 index 0000000..d7f982f
@@ -7544,7 +7627,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..11b3196 100644
+index 039132e..752d048 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -7605,11 +7688,13 @@ index 039132e..11b3196 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +111,31 @@
+@@ -96,10 +111,33 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
 +    "compatibility.create.fluid_handling.OpenEndedPipeMixin",
++    "compatibility.create.hose_pulley.HosePulleyBlockEntityMixin",
++    "compatibility.create.hose_pulley.HosePulleyFluidHandlerMixin",
 +    "compatibility.create.contraptions.AbstractContraptionEntityMixin",
 +    "compatibility.create.harvester.HarvesterBlockMixin",
 +    "compatibility.create.harvester.HarvesterBlockEntityMixin",
@@ -7637,7 +7722,7 @@ index 039132e..11b3196 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +225,7 @@
+@@ -189,6 +227,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -7645,7 +7730,7 @@ index 039132e..11b3196 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +240,7 @@
+@@ -203,6 +242,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -7653,7 +7738,7 @@ index 039132e..11b3196 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +250,8 @@
+@@ -212,6 +252,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
