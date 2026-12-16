@@ -1,154 +1,38 @@
-# Create Fly + Aeronautics comparison plan
-
-**Status: comparison checklist, not verified parity.** A row describes a comparison to make, not a feature claim. A clean boot, a matching item name or a Ponder scene does not establish parity.
+# Gameplay parity · Alpha 7 (`da6c3215`)
 
 ## Reference builds
 
-Use distinct instances, clients and saves. Compare *behavior* across Minecraft versions, not save files or packet bytes. Links point to the publishers' version records (including file names, hashes, dependencies and change logs) or source snapshots.
-
-| ID | Isolated reference | What it answers |
-|---|---|---|
-| C | Minecraft 1.21.1 NeoForge, [Create 6.0.9](https://api.modrinth.com/v2/version/n7NADxiG), [source project](https://github.com/Creators-of-Create/Create) | Intended Create mechanics at Fly's nominal version, including 6.0.9 collision, gantry, schematic, railway and deployer fixes. |
-| C+ | 1.21.1 NeoForge 21.1.228, Java 21, [Create 6.0.10](https://api.modrinth.com/v2/version/UjX6dr61) alone | Control for version changes before adding physics. Do **not** substitute C for this dependency. |
-| A | C+ with [Sable 2.0.0 NeoForge](https://api.modrinth.com/v2/version/NGuyFOeE) and [Create Aeronautics bundled 1.3.0](https://api.modrinth.com/v2/version/w7zlLnea) (Simulated, Offroad, Aeronautics) | Original moving-world and control behavior. [1.3.0 project properties](https://github.com/Creators-of-Aeronautics/Simulated-Project/blob/236a4312f5af032af3964a4e0245d8b29e0ac347/gradle.properties) specify Create build 6.0.10-280, Ponder 1.0.81, Flywheel 1.0.6, Sable `[2.0.0,3.0.0)`. This is a source snapshot, not an assertion of binary identity. |
-| F | 26.3 Fabric, Java 25, [Create Fly 26.3-6.0.9-3](https://api.modrinth.com/v2/version/uVANN3XY), [upstream source](https://github.com/ZurrTum/Create-Fly/tree/580caaa4fbaaf33b753ea3d042960c672403d12d) | Same-platform port control. Compare to C, allowing documented Minecraft/loader differences. README's `-2` example and the port's [older -1 dependency](https://api.modrinth.com/v2/version/vx36LTf6) are not this release. |
-| L | Local Fly without physics, starting at [4d0655d0](https://github.com/sleroq/Create-Fly/tree/4d0655d08ed3f8832ea085cc19c81b7396debe39); initial `gradle.properties`: loader 0.20.1, Fabric API 0.165.2+26.3 (compile-only) | Compare F → L for local changes, including experimental minecarts, late tracking and deployer loss. Distinguish client/full and dedicated server artifacts by digest, not by mod ID (`create`) or version. |
-| P | L + [Sable port 3.0.0](https://github.com/LyXith/sable-port/tree/113035f369cf737b4c8a8c2262c609939d5dab22) + [Aeronautics port 1.3.0](https://github.com/LyXith/create-aeronautics-fly/tree/943753a38209dde0f24eaeacc89240772d9e5581), then the candidate revisions | Compare L → L + Sable → P to isolate regressions, A → P for intended physics, and old P → candidate for release risk. The port's `gradle.properties` lists loader 0.19.5, API 0.161.0+26.3, config port 26.3.1 and Energy 5.0.0; check actual resolved metadata, not just README or bundled `libs/`. Do not install standalone and nested copies together. |
-
-Use [1.3.1](https://api.modrinth.com/v2/version/Vzp221Un), [1.3.2](https://api.modrinth.com/v2/version/44pLdPGg), [1.3.3](https://api.modrinth.com/v2/version/demX2roU) and [Sable 2.0.6](https://api.modrinth.com/v2/version/fg9dTRz9) as separate **later-fix leads**, not silently upgraded oracles. In particular retest swivel reload, honey glue lag, envelope dyes, shader effects and invalid interactions. Consult [Simulated issues](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues), [Sable issues](https://github.com/ryanhcode/sable/issues), [Create issues](https://github.com/Creators-of-Create/Create/issues) and [Fly issues](https://github.com/ZurrTum/Create-Fly/issues) for reproductions; confirm on the pinned build before classifying a defect as inherited.
-
-## Shared Create target
-
-Target [Create 6.0.10](https://github.com/Creators-of-Create/Create/releases/tag/mc1.21.1-6.0.10) behavior for both Fly alone and the physics stack. [Aeronautics 1.3.3 source](https://github.com/Creators-of-Aeronautics/Simulated-Project/blob/1080f2a98658bd4444586c5b8fd2d7776eadb4ab/gradle.properties) also uses Create 6.0.10-280. Keep A as the 1.3.0 control; compare 1.3.3 separately. Do not mix NeoForge jars into Fabric or change the advertised Create version just to satisfy an addon.
-
-Audit the release notes against Fly before porting code. Mark each difference already present, needs port, or not applicable with evidence. Start with enchanted mounted storage (#9788), belt unload (#9882), postboxes (#8759) and double-counted stock (#9627), then collision, seat packets (#7919), reach and rendering. Include stock keeper sync modes, modifier keys, seat and plough tags. Run each case on Fly alone and with physics. Record actual changes in [the fix list](fixes.md).
-
-### First pass against the [Create diff](https://github.com/Creators-of-Create/Create/compare/mc1.21.1-6.0.9...mc1.21.1-6.0.10)
-
-- **Already passing on Fly:** registry-aware mounted barrel serialization (#9788), pending belt insertion on repeated saves (#9882), symmetric double-chest identity (#9627), immutable seat packet (#7919), partial spout supply (#9621). These are focused cases in `CreateParityGameTests`, not full chunk unload or network trials.
-- **Present in source, not fully exercised:** seat and plough tags, stock keeper search sync, deployer enchantment modifiers, mixer speed guard, train limits, crank angular speed, gearshift tolerance, lectern eye distance and filter clearing. Check behavior before copying more code.
-- **Changed:** see [tracked fixes](fixes.md) for smart chute contents, postbox replacement and clipboard closure. Modifier keys and reach changes are backported. **Open:** physical remapping, train relocation and curved track trials, collision and login performance, rendering, recipe and compatibility review.
-- **[Simulated 1.3.0 → 1.3.3](https://github.com/Creators-of-Aeronautics/Simulated-Project/compare/236a4312f5af032af3964a4e0245d8b29e0ac347...1080f2a98658bd4444586c5b8fd2d7776eadb4ab):** Backported swivel restoration, typed settings, loaded-target guards, honey glue explosion exclusion and Offroad minimum friction. Levitite effects remain unverified; the port disables its shader manager. Review [Sable storage changes](https://github.com/ryanhcode/sable/compare/b7226222caf4eace63a708bdcd73ef36c971137d...ad8b4d377741fbd923f4d863b2cf9e462daff9a6) separately before changing saves.
-
-## Reference observations
-
-On desktop, Java 21, seed 42, Create 6.0.10 alone (NeoForge 21.1.228) and with Aeronautics 1.3.3 / Sable 2.0.6 (21.1.247): a vertical motor at −256, two meshing cogs and a shaft produced +256 RPM, zero after removing the motor, then −64 after replacing it at +64. Both Fabric configurations matched. The official flat preset logged a missing layers warning. See `~/develop/teto-references/comparison.txt` for timing, commands and inputs.
-
-At −256 RPM an upward reversed andesite propeller lifted an off-axis ingot 6.48–8.75 blocks over 20 ticks on the reference. Fabric measured +9.241. The non-reversed control fell 1.625 blocks on both. These samples did not control altitude and timing. A repeat with the [airflow fixture](../integration-tests/reference/airflow) put both motors at Y=80 and scheduled five drops at Y=83 after 80 ticks of warmup. At item age 20 the first lift was 8.7517465 on NeoForge and 8.7517471 on Fabric. Subsequent lifts were 8.7517505 vs 8.7517510. Both controls fell 1.625. No force adjustment needed.
-
-Reproduce only in disposable seed-42 worlds. Place the fixture under `datapacks/airflow` before startup (26.3: replace the pack_format field with min_format and max_format both 121). Run `forceload add 0 0`, wait for the chunk, then `function teto:airflow`. After 200 live ticks compare `data get storage teto:airflow results` and `data get block 12 81 12`. The latter caught missing stress despite matching motion. Desktop logs: `teto-references/airflow.hHrVI8C8`, `teto-flight/airflow.G0fOhy5a` before, `teto-flight/airflow.utYe8nzo` after.
-
-## Generate the checklist offline
-
-Run `scripts/inventory.py` with Python 3.9+ (standard library). Supply trusted local inputs; no downloads, build, extraction to disk or class loading. These commands start at the Fly root; `REF` is a directory of independently obtained, publisher-hash-checked releases. Use separate output files outside the source trees.
-
-```sh
-out=$(mktemp -d)
-python3 scripts/inventory.py . > "$out/local.json"
-python3 scripts/inventory.py .suite/aeronautics .suite/sable > "$out/ports.json"
-python3 scripts/inventory.py "$REF/create-1.21.1-6.0.9.jar" > "$out/C.json"
-python3 scripts/inventory.py "$REF/create-fly-26.3-6.0.9-3.jar" > "$out/F.json"
-python3 scripts/inventory.py --compare "$out/C.json" "$REF/create-fly-26.3-6.0.9-3.jar" > "$out/C-F.json"
-python3 scripts/inventory.py "$REF/create-aeronautics-bundled-1.21.1-1.3.0.jar" "$REF/sable-neoforge-1.21.1-2.0.0.jar" > "$out/addons.json"
-python3 scripts/inventory.py --compare "$out/addons.json" .suite/aeronautics .suite/sable > "$out/port-delta.json"
-```
-
-Repeat with each built jar set (including the server variant separately). `archives` records SHA-256 including nested jars; `counts` counts unique keys. `entries` maps logical keys to sorted lists so overlapping providers are visible. For example `data/recipe/create:…json`, `assets/blockstates/simulated:…json`, `assets/ponder/…`, `code/…` and metadata contain byte digests; `en_us/…` stores English text, `fabric/…` versions, `mixin/<side>/…` declaring configs. `--compare` lists removed, added and changed keys, candidate relative to reference; differences are review work, not an error exit. Compare individual modules to attribute duplicate paths. Changes in archive packaging alone are not entry deltas.
-
-Directory mode reads `src/{main,client,generated}/{java,resources}` in the root and direct modules, not build outputs, `_data`, dependencies, test sets or generated-at-runtime content. Jar mode includes embedded libraries. Code keys use paths without `.java`/`.class`, excluding `$` inner classes; source and bytecode hashes **will** differ. Review resource changes semantically (formatting, namespace moves, model vs item definitions, optional packs, generated data, loader integrations and server stripping). The inventory does not interpret registries, recipe conditions, native libraries or mixin application. Check actual loaded IDs and effective recipes/tags on each side; `en_us` and filenames are leads, not proof of registration.
-
-Static spot check of the starting source trees, **unique paths within the named namespace**, not counts of playable objects:
-
-| Namespace | blockstates | items | recipes | Ponder files |
-|---|---:|---:|---:|---:|
-| create | 643 | 693 | 1641 | 178 |
-| simulated | 95 | 86 | 73 | 36 |
-| aeronautics | 43 | 46 | 45 | 17 |
-| offroad | 3 | 7 | 7 | 4 |
-
-Expand each matrix ID below into one case per relevant inventory ID, variant and changed path. Cross-check Fly `src/main/java/com/zurrtum/create/All*.java` (especially movement, interaction, mounted storage, packets, schedules and data components), `content/`, client `AllKeys`, scene registrations and `assets/create/ponder`. In `.suite/aeronautics` use each module's `src/main/java` index, Ponder registrations, packet handlers, mixins, `src/generated/resources` and hand-written `data/` including physics properties. In `.suite/sable` trace `dev/ryanhcode/sable/{physics,sublevel,network,mixin}`. Add cases for runtime-only registrations even without assets. Require a disposition for every delta, including intentional additions and removals.
-
-## Comparison protocol
-
-1. Record run ID, source SHAs plus dirty diff, artifact hashes, dependency list, Java/loader/OS/CPU/GPU/native backend, settings, server configs, packs, seed, dimension, coordinates, chunk/view distances and experimental flags. Use the same supported settings and hardware. Rebuild a measured fixture per version from a block list, orientations, inventory and input timeline; save a pristine copy before each run.
-2. Record the reference **first**. Run the same script on candidate in singleplayer and dedicated with two clients (operator and late observer), survival and creative where applicable. For moving tests repeat on ground, stationary assembly, translating and turning assembly, across a chunk boundary, after reconnect and after save/reload. Repeat control tests with normal network and 150 ms RTT; measure latency separately from server processing.
-3. Capture tick-indexed inputs, accepted actions, inventory/component snapshots, RPM/stress, signals, pose in world and local coordinates, entity counts and logs; pair video/screenshots from matched cameras with server state. Freeze thresholds before candidate runs. Default gates: exact deterministic IDs/counts/state/order, scheduled edges within one server tick, no unexplained duplication, loss, crash, hang or desync. For random recipes compare declared probabilities and output bounds, not exact rolls.
-4. For free physics use five resets per build at identical mass, orientation, load and RPM. Compare direction, rest/contact state and median distance, speed and angle after 20 and 100 ticks. Proposed limits: 5% or 0.1 block, 0.01 block/tick, 2° respectively, whichever is larger. Report ranges; unstable reference or ambiguous differences need review, not a pass. Safety and conservation gates still apply when upstream fails.
-5. Keep a ledger: `case/variant | reference + candidate IDs | fixture + steps | expected trace | actual + delta | evidence paths | verdict | issue/owner`. Use untested, blocked, match, regression, inherited defect, intentional difference (rationale and approval), or fixed (before/after plus rerun). Reproduce on minimal profiles before full-pack triage. Rerun neighboring systems and both sides after fixes. Never average away an intermittent crash. Do not mark a family complete while variants or deltas are unreviewed.
+- **NeoForge 1.21.1, Java 21:** [Create 6.0.9](https://api.modrinth.com/v2/version/n7NADxiG) is the nominal control. Use [Create 6.0.10](https://api.modrinth.com/v2/version/UjX6dr61) alone (21.1.228), then with [Aeronautics bundle 1.3.0](https://api.modrinth.com/v2/version/w7zlLnea) and [Sable 2.0.0](https://api.modrinth.com/v2/version/NGuyFOeE).
+- **Later reference:** Create 6.0.10 + [Aeronautics 1.3.3](https://api.modrinth.com/v2/version/demX2roU) + [Sable 2.0.6](https://api.modrinth.com/v2/version/fg9dTRz9), NeoForge 21.1.247. The paired physics results below use this stack, not 1.3.0.
+- **Fabric 26.3, Java 25:** [Fly 6.0.9-3](https://api.modrinth.com/v2/version/uVANN3XY) (`580caaa4`) → Teto Create alone → add [Sable 3.0.0](https://github.com/LyXith/sable-port/tree/113035f369cf737b4c8a8c2262c609939d5dab22) → add [Aeronautics 1.3.0](https://github.com/LyXith/create-aeronautics-fly/tree/943753a38209dde0f24eaeacc89240772d9e5581). Apply the [local patches](../ports) for candidate tests.
 
 ## Behavior matrix
 
-The right column is what to compare against the measured reference, plus invariants. Use **C/F/L/P** for Create, **C+/A/P** for extensions and **F/L/P** for same-platform regressions. Use the previous deployed build for upgrades.
-
-### Create and Fly
-
-| ID / feature | Fixture and actions | Compare / gate |
+| Status | Fixture | Observed scope |
 |---|---|---|
-| C01 Content | Browse tabs, search viewer, craft, place, rotate, waterlog, wrench, break and pick each material, casing, palette, window, door, ladder, seat, sign and colored variant. | Registry and tag membership, state cycle, shape, drops, connected textures, names and unlocks. No missing models. |
-| C02 Generation | Inspect configured ore/stone features, structures, loot and trades in fresh chunks; cross old/new boundary. | Dimension, biome, height and loot rules; no generation exceptions. Do not require identical terrain across versions. |
-| C03 Power | Water wheels both sizes/flow directions, windmill sails, steam boiler with variable heat/water/tanks and engines, hand crank, valve and creative motor. | Starting threshold, direction, RPM, capacity, fuel/fluid cost, gauge and goggle readouts; stop on supply loss. |
-| C04 Networks | Shafts, encased gears, small/large cogs, gearbox, chain drives, clutch, gearshift, sequenced gearshift and speed controller. Split/join, reverse, conflict, overload by one consumer, unload source. | Signed ratios, stress totals, break/stall choice and recovery tick; no ghost source after reload. |
-| C05 Processing | Mill/crush, press/compact, mix with heat tiers, basin filter/overflow, mechanical and sequenced crafting, deploy, polish, cut, fan wash/smoke/blast/haunt. Interrupt mid-step. | Recipe selection, duration vs speed, intermediate components, byproducts, tool wear, fan obstruction, exact input accounting on restart. |
-| C06 Items | Sloped/reversed belts, brass and andesite funnels/tunnels, depots, chutes, vaults, hatches, filters, weighted splitting and mechanical arm between sided/full inventories. | Stack sizes, order, side restrictions, backpressure and recovery; reconcile 64 marked items including in-flight stacks. Retest Fly [370](https://github.com/ZurrTum/Create-Fly/issues/370) and [385](https://github.com/ZurrTum/Create-Fly/issues/385). |
-| C07 Fluids | Pump branched and reversed pipes, valves, smart pipes, open ends, hose pulley, tanks, spout, drain and portable interface; switch fluids and unload. | Direction, range, throughput, mixing rules and infinite-source threshold. Reconcile source, sink, containers, world and internal buffers in bucket equivalents. |
-| C08 Logistics | Stock links/ticker, packager/repackager, factory gauges, requester, shopping list/table cloth, package ports, postboxes, chain conveyors, frogports and train delivery. Split orders, wrong address, full destination, restart. | Stock/reservations, routing, package labels and order IDs, permissions, fulfillment once, no stranded duplicate requests. |
-| C09 Redstone | Contacts, links at range boundary, linked controller, observers, threshold switch, pulse devices, latch, lever, lamp, bell, display links, boards and nixies. | Pulse width, comparator levels 0/1/14/15, matching frequencies, text/format and disconnect reset. |
-| C10 Assembly | Glue/chassis, piston, pulley, gantry, mechanical/windmill/clockwork bearings, elevator contacts and doors. Test size limit ±1, immovable block, obstruction, reverse, stop and disassemble. | Selected positions and orientation, failure feedback, travel endpoints, snap/stall rules, restored block entities, fluids and glue. No partial move on rejection. |
-| C11 Actors | Moving drill, saw, harvester, plough, deployer use/attack modes, rollers, mounted storage and portable item/fluid interfaces. Remove target, fill storage and stop during action. | Matched work and cooldown, tool durability, deployer held stack plus drops, docking transfer and redstone disable. No loss on disassembly. |
-| C12 Minecarts | Roll loaded carts through powered/unpowered assembler from both ends at low/high speed, experimental changes off/on; couple, wrench, turn, unload and join after motion starts. | Stop/assembly position and trigger count, orientation on first tracking and after corner, riders, coupling and contents. Compare L fixes `bfe24c4a`, `6245ca70`, `05ec48a0`. |
-| C13 Trains | Lay, curve, cross and remove tracks; assemble bogeys/carriages, seat conductor, drive both directions, automate schedule/waits, block signal, route switch, portal, collision and recovery. | Graph connectivity, signal reservations, station stop and schedule index, passengers, cargo and railway saved data after restart. |
-| C14 Tools | Goggles, wrench, filters, clipboard, toolbox, extendo grip, backtank and diving kit, symmetry/build tools, equipment and food. Toggle hands, range, enchantments and empty charge. | Reach, tooltip, durability/air, inventory links, copied settings and permission boundaries. |
-| C15 Schematics | Capture, upload, mirror, rotate, preview, print instantly and via cannon with missing material; interrupt and resume; try legacy clipboard data on copies. | Bounds, transformed state and safe block entity data, material list and consumption, progress and cleared preview. |
-| F01 Presentation | Ponder all registered scenes, pause/scrub/replay, hover, change language, open recipe categories, cycle resource packs and reload. | Scene links, step order, text, animations, overlays, particles and positional sound; no stale scene or raw translation keys. |
-| F02 Platform | Full client and matching server, common-only server startup, mandatory dependencies only, then each supported viewer, CC, Sodium, Iris/shaders and full pack separately. | Entrypoints, mixin application, handshakes, recipe sync, available commands/configs and hooks. Log missing integrations explicitly; README lists TODOs and shader optimization differences. |
+| Verified at parity | Meshed cogs | Shaft +256 → 0 → −64 RPM on motor removal and reversal, with and without physics. |
+| Verified at parity | [Airflow](../integration-tests/reference/airflow) | −256 RPM, item age 20: first lift 8.7517465 vs 8.7517471 blocks; controls fell 1.625. Propeller stress 1,024 SU on both. |
+| Verified at parity | [Flight](../integration-tests/reference/flight) | 27 scripted wing and differential thrust samples matched. |
+| Verified at parity | [Offroad](../integration-tests/reference/offroad) | Four wheels at 64 RPM: 25.372 forward, zero drift in 40 ticks. Turn/brake differences below 0.000017 blocks and 0.000004°. |
+| Known different | Offroad drop start | Maximum center error 1.373 blocks; raising the road one block for a grounded start reduced center and nose errors below 6e−9 blocks. |
+| Partial | Machinery and flight | [Regression tests](fixes.md) cover moving tools, transfers, lift and VB-01 takeoff. Scripted translations and bytecode reviews are not paired factory runs or a piloted landing. Horizontal belt travel rounded to zero at multi-million-block coordinates. |
+| Partial | Rendering | RX 7700 XT suites passed. Iris disables Flywheel instancing; Voxy falls back in the End (`inIceCaves`). No sustained FPS claim. |
+| Still open | Gameplay | Physical key remapping, long rail routes, collision and recovery under load, two-player handoffs and sustained mobile production. |
+| Still open | Deployment | [Full-pack profiles and copied-world rollback](migration.md), authenticated joins and production-scale soak. |
 
-### Simulated, Aeronautics and Offroad
+## Repeat a comparison
 
-| ID / feature | Fixture and actions | Compare / gate |
-|---|---|---|
-| S01 Assembly | Physics assembler and diagram, honey/merging glue, adjacent structures, disconnected groups, paired moving and static blocks, over-limit assembly and split/rejoin. | Selection highlight vs actual moved set, glue bonds, plot/body count, pivot, mass, center of mass, failure atomicity and disassembled orientation. |
-| S02 Moving factory | Run C03–C11 on a moving platform. Cross world/body interface with redstone links, observers, fluid and item transfers, then move out of range. | Local vs world directions, same work per revolution, correct signal recipient and exactly one transfer, no updates to unrelated plots. |
-| S03 Constraints | Swivel bearing base/plate on world, same and separate bodies, springs and torsion springs. Change limits under load, disconnect and reload. | Anchor separation, angle, damping, return, limit clamp and constraint count. No orphan or doubled constraint. |
-| S04 Ropes | Place connectors, couple, reel winch both ways, ride, detach, break endpoint with tile drops on/off; unload one end. | Length, tension, rider pose, break/drop count and endpoint persistence. |
-| S05 Docking | Align and misalign paired connectors, fill one side, transfer marked stacks, fluid and energy where supported; undock during transfer. | Lock, allowed direction, capacity and exact balances. Record missing capability rather than assuming FE and Fabric Energy equivalent. |
-| S06 Drive | Portable engines, auger transmission, analog transmission, directional gearshift, accumulator, inductor and magnet. Vary load and signal 0–15. | RPM, stress, charge/discharge curves, polarity, saturation, stopping and retained settings. |
-| S07 Sensors | Altitude, velocity, gimbal, optical and laser sensors; rotate, reverse, cross threshold, insert opaque/waterlogged blocks. | Coordinate frame, range, occlusion, sign, analog output, display source and update tick. |
-| S08 Navigation | Nameplate, navigation table, compass links, diagram, End Sea data and generated structures. Rename, move, remove and revisit dimension. | Target identity, coordinates, dimension isolation, generated tags/loot and cleanup of stale markers. |
-| A01 Propulsion | Wooden, andesite and smart propellers, propeller and gyroscopic bearings, symmetric sails. Reverse shaft, adjust pitch, offset mass, obstruct airflow. | Thrust sign and curve, torque, angular response, stress, spin-down and entity push only with clear line of sight. |
-| A02 Buoyancy | Seal envelopes with encased shafts, vary colors, volume, burner heat, steam vent and payload; open hole, reseal and cool. | Airtight detection, hot-air volume, lift threshold, ascent/descent and cooling time, gusts and sound stopping. |
-| A03 Materials | Process End stone powder, blend, bucket, Levitite and pearlescent variants. Change orientation and load. | Recipe yields, placement, floating properties, gravity response, catalysis state and effects after reload. |
-| A04 Client | Aviator goggles, instruments, flight camera, rotating effects, music, mounted equipment rendering, shaders on/off. | Stable horizon/readouts, correct attachment and interpolation; no doubled effects, invisible controls or persistent audio. |
-| O01 Wheels | Wheel mounts and each tire size; drive, coast, brake from each input face, steer uphill, cross slabs, lose and regain ground contact. | Radius, traction, slip, suspension travel, turning radius, stopping distance and brake polarity. |
-| O02 Excavation | Borehead bearing and rockcutting wheel against solids, empty collision shapes, protected blocks and unloaded edge. | Contact set, break cadence, drops, stall/recovery and client stability. |
+Use separate seed-42 saves. Record hashes, settings, inputs and timing on the reference first. Check exclusions, mixin registration and stubs before inferring behavior. For the linked datapacks use format 121 on 26.3 (both `min_format` and `max_format`).
 
-### Interaction, authority and collision
+- **Airflow:** Run `forceload add 0 0`, wait for the chunk, then run `function teto:airflow`. After 200 ticks check `data get storage teto:airflow results` for motion and `data get block 12 81 12` for stress (1,024 SU).
+- **Flight:** Run `function teto:flight/start`. After 510 ticks run `data get storage teto:flight`.
+- **Offroad:** Run `function teto:offroad/controls/start`. After 160 ticks run `data get storage teto:offroad`.
 
-| ID / feature | Fixture and actions | Compare / gate |
-|---|---|---|
-| I01 Picking | Aim at face centers, edges and adjacent world/body blocks at rest, yaw 45°/90°, bank and translation; reach just inside/outside, through an opaque wall, both hands. | Outline, server hit body, local block, face and placed neighbor agree; one action per accepted input, zero changes on rejected hits. |
-| I02 Use | Place, mine, wrench, glue, open chest, edit filter/value box, scroll, sneak-use and swap held item while body moves. Two players edit together. | Correct local orientation, break progress, GUI source, inventory sync, priority and close on invalidation. Never edit the world block behind. |
-| I03 Steering | Hold/release steering wheel, handles and throttle, extremes, center and reversed mounting. Competing pilot, dismount, death, focus loss, GUI, disconnect and removal while held. | Capture owner, camera, wheel angle, analog output, goggles HUD and retained throttle vs momentary release. No stuck movement or stale owner after reference timeout. |
-| I04 Remote | Bind linked controller/typewriter, directional and modulating receivers, remap keyboard/mouse/scroll, simultaneous keys, chat, release, save to item and reconnect. | Frequency isolation, press/repeat/release ordering, comparator while used, saved key names, no world input while typing. Test conflicts with Fly tool menus and staff rotate mode. |
-| I05 Manipulation | Creative physics staff grab, rotate, scroll distance and release, rope attachment and plunger interaction. Change mode, slot, range or target mid-hold. | Valid held item, role and distance checked server-side; matching anchor and beam, constraint removed on cancel. No residual force or duplicated attachment. |
-| I06 Authority | Two clients, late join, chunk retrack, delayed input after unload, seat change or dimension transfer. | One authoritative result, no stale input applied to new body, observers converge within two tracking updates after motion stops. |
-| X01 Riders | Stand, walk, jump, crouch at rim, climb, ride seat and dismount on translating/rotating deck, lift and descending platform. | Local foot drift ≤0.1 block over 200 steady ticks without slip input, stable ground state, correct inherited motion, no false fall damage, rubber-banding or unsafe dismount. |
-| X02 Contacts | Sweep floor, wall, ceiling, corner, stairs, slab, fence, trapdoor, narrow gap and piston into player, mob, cart and loose stack. Repeat from both sides at low and maximum supported speed. | Contact face, stop/slide, suffocation/damage and push direction; zero solid pass-through, persistent embedding or duplicated drops. |
-| X03 Bodies | Body vs terrain, moving body vs body, spinning Create contraption vs body and constrained pair. Head-on, glancing, high angular speed, negative coordinates, chunk seams and large coordinates. | First contact tick, separation, rebound and sleep/wake. No tunneling, nonfinite pose, escalating energy at rest or stranded collision shape after removal. |
-| X04 Fluids and boundaries | Enter/exit water, sealed cabin vs leak, submerged interaction, unload neighboring chunks, world height and dimension change. | Water occlusion, air state, flow, targeting, collision lifetime and safe entity recovery. No plot coordinates exposed to players. |
+Compare the flight or Offroad logs from the repository root:
 
-## Crash, performance and world gates
+```sh
+python3 integration-tests/reference/flight/compare.py official.log fabric.log
+python3 integration-tests/reference/offroad/compare.py official.log fabric.log
+```
 
-These are proposed release checks, not benchmark results. Retain the failing fixture, both logs, crash report, mod list, native diagnostic and last inputs. For a stall capture several thread dumps with timestamps before terminating the disposable instance.
-
-| ID | Procedure | Acceptance |
-|---|---|---|
-| R01 Lifecycle | Ten cycles of boot, connect, assemble, ride, change dimension, disconnect, unload, reload resources/data, stop and restart. Include late observer, dependency-minimal and full-pack client/server. | Zero crash, watchdog, deadlock, unexpected disconnect, unresolved registry, failed required mixin, missing native backend or client-class load on server. Investigate every new recurring error. |
-| R02 Race cases | Repeat 50 times: remove bearing during motion, destroy GUI target, cross chunk while transferring, disconnect pilot during assembly, reload swivel/spring/dock, switch shaders during effects. | Zero uncaught exception, stuck input, duplicate constraint, leaked sound or missing inventory. Check logs even if client survives. |
-| B01 Tick cost | Fixed hardware, heap, distances and pre-generated route. Compare idle, 1/10/50 identical 100-block bodies asleep then moving, active factory/train, contact pile and two riders. Warm 2 min, sample 5 min, repeat three times alternating baseline and candidate. | Report per-run p50/p95/p99 MSPT, TPS, physics time, loaded chunks, bodies/constraints, bytes/s and longest pause. At agreed production load require p95 ≤50 ms and median of run p95s ≤110% of previous same-platform build. Report overload point separately. |
-| B02 Client | Replay fixed camera path, same resolution, frame cap and render distance, baseline renderer and each supported acceleration/shader mode separately. Same sampling as B01. | Compare p50/p95/p99 frame times, 1% lows, draw cost, memory and visible entities. p95 frame time ≤110% of matched baseline; do not compare shader fallback to accelerated path. |
-| B03 Retention | After warmup, repeat 20 spawn/assemble/track/remove/unload cycles then idle 2 min. Sample heap after comparable GC, native RSS, tickets, threads and pending packets. | Body, constraint and ticket counts return to initial idle values; no monotonic retained growth across three batches. Investigate >10% retained memory increase and any persistent backlog. |
-| W01 Same-build round trip | Save moving and stopped fixtures, loaded and unloaded, in multiple dimensions. Clean stop, reopen twice, then disassemble. | Exact logical registry IDs, state, owner, filters, components, cargo, redstone settings, rail graph, schedules, glue, anchor links and body count; pose within physics limits, no dangling references. |
-| W02 Upgrade rehearsal | Clone the last deployed world and run a no-upgrade control clone in parallel. Compare old Fly → new Fly, add Sable, then add suite, and previous suite → candidate separately. | Reconcile every missing/remapped ID, data fix, plot occupancy, sub-level region, ticket, train, player inventory and chunk count against control. Zero unexplained resets, losses, duplication, invalid entities or regeneration. Verify two clean restarts and W01. |
-| W03 Recovery | On disposable copies only test interrupted save, absent dependency and previous backup restore. | Detect refusal or corruption clearly; reject silent partial migration. Restore entire original snapshot and binaries, verify hashes before opening, then verify W01 on original version. |
-
-**Migration is not presumed supported.** Fly's [README](../README.md) warns of data loss with old saves. Stop the server, take and hash an immutable offline backup of the entire instance (all dimensions, region/entity/POI files, player data, data packs, mod saved data including Sable storage, configs, mods and versions). Verify a restore before testing. Compare logical records, not volatile file timestamps or raw region bytes. Inspect Fly `datafix/`, `AllSavedDataType`, `RailwaySavedData` and Sable `sublevel/storage` serializers; their presence does not establish conversion support. Never open production with a test build, remove storage mods from a live save, downgrade a rewritten world in place, or treat NeoForge 1.21.1 → Fabric 26.3 as a routine upgrade. Without a verified conversion path, use fresh worlds and manually reconstructed fixtures. Block rollout on unresolved data differences or an untested rollback.
+For release tests use lit, active 500–1,000+ block builds with fluids, two observers and Sodium + Iris. Compare tick and frame percentiles, memory, bandwidth and cleanup over repeated runs, not just averages.
