@@ -19,49 +19,45 @@ import java.util.List;
 public final class SailPhysicsTests {
     @GameTest(maxTicks = 100)
     public void createSailLiftReversesWithFacing(GameTestHelper helper) {
-        PhysicsTestChunk.run(helper, 4, release -> createSailLiftReversesWithFacing(helper, release));
+        PhysicsTestChunk.run(helper, 4, fixture -> createSailLiftReversesWithFacing(helper, fixture));
     }
 
-    private static void createSailLiftReversesWithFacing(GameTestHelper helper, Runnable release) {
+    private static void createSailLiftReversesWithFacing(GameTestHelper helper, PhysicsTestChunk fixture) {
         final BlockPos origin = new BlockPos(72, 90, 19);
         final BlockState sail = AllBlocks.SAIL.white().defaultBlockState();
         // Wool shares the sails' mass class. Create's own sail frame is also a SailBlock.
-        final ServerSubLevel control = launch(helper, origin, Blocks.WOOL.white().defaultBlockState());
-        final ServerSubLevel upright = launch(helper, origin.above(3), sail.setValue(BlockStateProperties.FACING, Direction.UP));
-        final ServerSubLevel inverted = launch(helper, origin.below(3), sail.setValue(BlockStateProperties.FACING, Direction.DOWN));
+        final ServerSubLevel control = launch(helper, fixture, origin, Blocks.WOOL.white().defaultBlockState());
+        final ServerSubLevel upright = launch(helper, fixture, origin.above(3), sail.setValue(BlockStateProperties.FACING, Direction.UP));
+        final ServerSubLevel inverted = launch(helper, fixture, origin.below(3), sail.setValue(BlockStateProperties.FACING, Direction.DOWN));
         helper.runAfterDelay(6, () -> {
-            try {
-                final double fall = heightChange(control, origin);
-                final double up = heightChange(upright, origin.above(3));
-                final double down = heightChange(inverted, origin.below(3));
-                if (!(fall < 0 && up > fall + 0.1 && down < fall - 0.1)) {
-                    throw helper.assertionException("Expected opposite sail lift: upright=" + up
-                            + ", wool=" + fall + ", inverted=" + down);
+            final double fall = heightChange(control, origin);
+            final double up = heightChange(upright, origin.above(3));
+            final double down = heightChange(inverted, origin.below(3));
+            if (!Double.isFinite(fall) || !Double.isFinite(up) || !Double.isFinite(down)
+                    || !(fall < 0 && up > fall + 0.1 && down < fall - 0.1)) {
+                throw helper.assertionException("Expected opposite sail lift: upright=" + up
+                        + ", wool=" + fall + ", inverted=" + down);
+            }
+            for (final ServerSubLevel wing : List.of(upright, inverted)) {
+                final double center = wing.getMassTracker().getCenterOfMass().y() - wing.getPlot().getCenterBlock().getY();
+                if (!Double.isFinite(center) || Math.abs(center - 0.5) > 1e-6) {
+                    throw helper.assertionException("Sail mass follows the offset collision shape: y=" + center);
                 }
-                for (final ServerSubLevel wing : List.of(upright, inverted)) {
-                    final double center = wing.getMassTracker().getCenterOfMass().y() - wing.getPlot().getCenterBlock().getY();
-                    if (Math.abs(center - 0.5) > 1e-6) {
-                        throw helper.assertionException("Sail mass follows the offset collision shape: y=" + center);
-                    }
-                }
-            } finally {
-                control.markRemoved();
-                upright.markRemoved();
-                inverted.markRemoved();
-                release.run();
             }
             helper.succeed();
         });
     }
 
-    private static ServerSubLevel launch(final GameTestHelper helper, final BlockPos center, final BlockState state) {
+    private static ServerSubLevel launch(GameTestHelper helper, PhysicsTestChunk fixture,
+                                         BlockPos center, BlockState state) {
         final var level = helper.getLevel();
+        fixture.clearOnCleanup(center.west(), center.east());
         final var span = List.of(center.west(), center, center.east());
         for (final BlockPos pos : span) {
             level.setBlockAndUpdate(pos, state);
         }
-        final ServerSubLevel body = SubLevelAssemblyHelper.assembleBlocks(level, center, span,
-                new BoundingBox3i(center.west(), center.east()));
+        final ServerSubLevel body = fixture.track(SubLevelAssemblyHelper.assembleBlocks(level, center, span,
+                new BoundingBox3i(center.west(), center.east())));
         RigidBodyHandle.of(body).addLinearAndAngularVelocity(new Vector3d(0, 0, 20), new Vector3d());
         return body;
     }

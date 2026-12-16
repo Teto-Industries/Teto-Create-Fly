@@ -10,49 +10,56 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.List;
 
 public final class ContactPhysicsTests {
     @GameTest(maxTicks = 110)
     public void redstoneContactsFollowMovingPlot(GameTestHelper helper) {
-        PhysicsTestChunk.run(helper, 7, release -> redstoneContactsFollowMovingPlot(helper, release));
+        PhysicsTestChunk.run(helper, 7, fixture -> checkPair(helper, fixture, new BlockPos(118, 70, 24), false));
     }
 
-    private static void redstoneContactsFollowMovingPlot(GameTestHelper helper, Runnable release) {
+    @GameTest(maxTicks = 110)
+    public void movingContactRestoresLegacyTerrainTicker(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 17, fixture -> checkPair(helper, fixture, new BlockPos(278, 70, 24), true));
+    }
+
+    private static void checkPair(GameTestHelper helper, PhysicsTestChunk fixture, BlockPos pad, boolean legacy) {
         final var level = helper.getLevel();
-        final BlockPos pad = new BlockPos(118, 70, 24);
         final BlockPos source = pad.above();
+        fixture.clearOnCleanup(pad, source.east(2));
         final var contact = AllBlocks.REDSTONE_CONTACT.defaultBlockState();
         level.setBlockAndUpdate(source, contact.setValue(RedstoneContactBlock.FACING, Direction.DOWN));
-        final var body = SubLevelAssemblyHelper.assembleBlocks(level, source,
-                List.of(source), new BoundingBox3i(source, source));
+        final var body = fixture.track(SubLevelAssemblyHelper.assembleBlocks(level, source,
+                List.of(source), new BoundingBox3i(source, source)));
         final BlockPos plot = body.getPlot().getCenterBlock();
 
         // The contacts never share a block grid, even during placement.
         level.setBlockAndUpdate(pad, contact.setValue(RedstoneContactBlock.FACING, Direction.UP));
         level.setBlockAndUpdate(pad.east(2), Blocks.STONE.defaultBlockState());
-        helper.runAfterDelay(8, () -> {
-            try {
-                checkPower(helper, pad, true);
-                checkPower(helper, plot, true);
-                final var pose = body.logicalPose();
-                pose.position().add(2, 0, 0);
-                SubLevelPhysicsSystem.get(level).getPipeline().teleport(body, pose.position(), pose.orientation());
-                body.updateLastPose();
-                body.updateBoundingBox();
-            } catch (RuntimeException | Error failure) {
-                body.markRemoved();
-                throw failure;
+        final var chunk = level.getChunkAt(pad);
+        if (legacy) {
+            level.removeBlockEntity(pad);
+            // Level.getBlockEntity would itself create and register the missing ticker.
+            if (chunk.getBlockEntity(pad, LevelChunk.EntityCreationType.CHECK) != null) {
+                throw helper.assertionException("Legacy contact still has a block entity");
             }
+        }
+        helper.runAfterDelay(8, () -> {
+            if (chunk.getBlockEntity(pad, LevelChunk.EntityCreationType.CHECK) == null) {
+                throw helper.assertionException("Terrain contact has no ticker after pairing");
+            }
+            checkPower(helper, pad, true);
+            checkPower(helper, plot, true);
+            final var pose = body.logicalPose();
+            pose.position().add(2, 0, 0);
+            SubLevelPhysicsSystem.get(level).getPipeline().teleport(body, pose.position(), pose.orientation());
+            body.updateLastPose();
+            body.updateBoundingBox();
             helper.runAfterDelay(5, () -> {
-                try {
-                    checkPower(helper, pad, false);
-                    checkPower(helper, plot, false);
-                } finally {
-                    body.markRemoved();
-                    release.run();
-                }
+                checkPower(helper, pad, false);
+                checkPower(helper, plot, false);
                 helper.succeed();
             });
         });

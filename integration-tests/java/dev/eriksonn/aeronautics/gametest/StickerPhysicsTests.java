@@ -30,15 +30,17 @@ import java.util.List;
 public final class StickerPhysicsTests {
     @GameTest(maxTicks = 60, skyAccess = true)
     public void ceilingStickerHoldsAndReleasesFallingPlot(final GameTestHelper helper) {
+        final var fixture = PhysicsTestChunk.listen(helper);
         final ServerLevel level = helper.getLevel();
         final BlockPos load = helper.absolutePos(new BlockPos(2, 4, 2));
         final BlockPos ceiling = load.above();
         final BlockPos power = ceiling.east();
+        fixture.clearOnCleanup(load.below(), power);
         level.setBlockAndUpdate(load.below(), Blocks.STONE.defaultBlockState());
         level.setBlockAndUpdate(load, Blocks.STONE.defaultBlockState());
         level.setBlockAndUpdate(ceiling, AllBlocks.STICKER.defaultBlockState().setValue(StickerBlock.FACING, Direction.DOWN));
         final StickerBlockEntity sticker = (StickerBlockEntity) level.getBlockEntity(ceiling);
-        final ServerSubLevel body = SubLevelAssemblyHelper.assembleBlocks(level, load, List.of(load), new BoundingBox3i(load, load));
+        final ServerSubLevel body = fixture.track(SubLevelAssemblyHelper.assembleBlocks(level, load, List.of(load), new BoundingBox3i(load, load)));
         final double initialY = body.logicalPose().position().y();
         level.setBlockAndUpdate(power, Blocks.REDSTONE_BLOCK.defaultBlockState());
         helper.runAfterDelay(5, () -> {
@@ -49,21 +51,16 @@ public final class StickerPhysicsTests {
             final double drop = initialY - body.logicalPose().position().y();
             if (!sticker.isBlockStateExtended() || !Double.isFinite(drop) || Math.abs(drop) > 0.1
                     || !sticker.getUpdateTag(level.registryAccess()).getBooleanOr("SableHasConstraint", false)) {
-                body.markRemoved();
                 throw helper.assertionException("Ceiling sticker did not hold the unsupported plot: drop=" + drop);
             }
             // Stickers toggle on rising edges; losing power alone must not release the load.
             level.setBlockAndUpdate(power, Blocks.REDSTONE_BLOCK.defaultBlockState());
         });
         helper.runAfterDelay(35, () -> {
-            try {
-                final double drop = initialY - body.logicalPose().position().y();
-                if (sticker.isBlockStateExtended() || !Double.isFinite(drop) || drop < 1.5
-                        || sticker.getUpdateTag(level.registryAccess()).getBooleanOr("SableHasConstraint", false)) {
-                    throw helper.assertionException("Retracted sticker did not release the plot: drop=" + drop);
-                }
-            } finally {
-                body.markRemoved();
+            final double drop = initialY - body.logicalPose().position().y();
+            if (sticker.isBlockStateExtended() || !Double.isFinite(drop) || drop < 1.5
+                    || sticker.getUpdateTag(level.registryAccess()).getBooleanOr("SableHasConstraint", false)) {
+                throw helper.assertionException("Retracted sticker did not release the plot: drop=" + drop);
             }
             helper.succeed();
         });

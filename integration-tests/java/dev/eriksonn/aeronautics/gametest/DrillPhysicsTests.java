@@ -42,14 +42,15 @@ import java.util.function.BiConsumer;
 public final class DrillPhysicsTests {
     @GameTest(maxTicks = 180)
     public void mountedCuttersBreakTerrain(GameTestHelper helper) {
-        PhysicsTestChunk.run(helper, 5, release -> mountedCuttersBreakTerrain(helper, release));
+        PhysicsTestChunk.run(helper, 5, fixture -> mountedCuttersBreakTerrain(helper, fixture));
     }
 
-    private static void mountedCuttersBreakTerrain(GameTestHelper helper, Runnable release) {
+    private static void mountedCuttersBreakTerrain(GameTestHelper helper, PhysicsTestChunk fixture) {
         final var level = helper.getLevel();
         final var motor = new BlockPos(86, 70, 24);
         final var drill = motor.east();
         final var saw = drill.south();
+        fixture.clearOnCleanup(motor, drill.east(2).south());
         final var drive = AllBlocks.CREATIVE_MOTOR.defaultBlockState().setValue(BlockStateProperties.FACING, Direction.EAST);
         level.setBlockAndUpdate(motor, drive);
         level.setBlockAndUpdate(motor.south(), drive);
@@ -57,10 +58,11 @@ public final class DrillPhysicsTests {
                 .setValue(BlockStateProperties.FACING, Direction.EAST));
         level.setBlockAndUpdate(saw, AllBlocks.MECHANICAL_SAW.defaultBlockState()
                 .setValue(BlockStateProperties.FACING, Direction.EAST));
-        final var body = SubLevelAssemblyHelper.assembleBlocks(level, motor, List.of(motor, motor.south(), drill, saw),
-                new BoundingBox3i(motor, saw));
+        final var body = fixture.track(SubLevelAssemblyHelper.assembleBlocks(level, motor, List.of(motor, motor.south(), drill, saw),
+                new BoundingBox3i(motor, saw)));
         final var staff = PhysicsStaffServerHandler.get(level);
         staff.toggleLock(body.getUniqueId());
+        fixture.onCleanup(() -> staff.toggleLock(body.getUniqueId()));
         final var plotMotor = body.getPlot().getCenterBlock();
         ((CreativeMotorBlockEntity) level.getBlockEntity(plotMotor)).generatedSpeed.setValue(256);
         ((CreativeMotorBlockEntity) level.getBlockEntity(plotMotor.south())).generatedSpeed.setValue(256);
@@ -71,69 +73,59 @@ public final class DrillPhysicsTests {
         level.setBlockAndUpdate(drill.east(2), Blocks.STONE.defaultBlockState());
         level.setBlockAndUpdate(saw.east(), Blocks.OAK_LOG.defaultBlockState());
         helper.runAfterDelay(80, () -> {
-            try {
-                final var drillEntity = (DrillBlockEntity) level.getBlockEntity(plotMotor.east());
-                final var sawEntity = (SawBlockEntity) level.getBlockEntity(plotMotor.east().south());
-                if (body.isRemoved() || drillEntity == null || sawEntity == null
-                        || Math.abs(drillEntity.getSpeed()) != 256 || Math.abs(sawEntity.getSpeed()) != 256) {
-                    throw helper.assertionException("The assembled drill and saw must still be driven at 256 RPM");
-                }
-                if (!level.isEmptyBlock(drill.east()) || !level.isEmptyBlock(saw.east())
-                        || !level.getBlockState(drill.east(2)).is(Blocks.STONE)
-                        || !level.getBlockState(plotMotor.east(2)).is(Blocks.STONE)) {
-                    throw helper.assertionException("Expected only the contacted wall layer to break: drill="
-                            + level.getBlockState(drill.east()) + ", saw=" + level.getBlockState(saw.east())
-                            + ", backstop=" + level.getBlockState(drill.east(2))
-                            + ", structure=" + level.getBlockState(plotMotor.east(2)));
-                }
-                helper.succeed();
-            } finally {
-                staff.toggleLock(body.getUniqueId());
-                body.markRemoved();
-                release.run();
+            final var drillEntity = (DrillBlockEntity) level.getBlockEntity(plotMotor.east());
+            final var sawEntity = (SawBlockEntity) level.getBlockEntity(plotMotor.east().south());
+            if (body.isRemoved() || drillEntity == null || sawEntity == null
+                    || Math.abs(drillEntity.getSpeed()) != 256 || Math.abs(sawEntity.getSpeed()) != 256) {
+                throw helper.assertionException("The assembled drill and saw must still be driven at 256 RPM");
             }
+            if (!level.isEmptyBlock(drill.east()) || !level.isEmptyBlock(saw.east())
+                    || !level.getBlockState(drill.east(2)).is(Blocks.STONE)
+                    || !level.getBlockState(plotMotor.east(2)).is(Blocks.STONE)) {
+                throw helper.assertionException("Expected only the contacted wall layer to break: drill="
+                        + level.getBlockState(drill.east()) + ", saw=" + level.getBlockState(saw.east())
+                        + ", backstop=" + level.getBlockState(drill.east(2))
+                        + ", structure=" + level.getBlockState(plotMotor.east(2)));
+            }
+            helper.succeed();
         });
     }
 
     @GameTest(maxTicks = 120)
     public void drillLosesDepartingPlotDuringGravelWait(GameTestHelper helper) {
-        PhysicsTestChunk.run(helper, 8, release -> {
+        PhysicsTestChunk.run(helper, 8, fixture -> {
             var level = helper.getLevel();
             var stone = new BlockPos(134, 70, 24);
+            fixture.clearOnCleanup(stone, stone.above());
             level.setBlockAndUpdate(stone, Blocks.STONE.defaultBlockState());
             level.setBlockAndUpdate(stone.above(), Blocks.GRAVEL.defaultBlockState());
-            var body = SubLevelAssemblyHelper.assembleBlocks(level, stone, List.of(stone, stone.above()),
-                    new BoundingBox3i(stone, stone.above()));
-            try {
-                var target = body.getPlot().getCenterBlock();
-                var cart = new MountedContraption();
-                cart.anchor = stone.west();
-                cart.bounds = new AABB(BlockPos.ZERO);
-                var entity = OrientedContraptionEntity.create(level, cart, Direction.SOUTH);
-                entity.setPos(Vec3.atBottomCenterOf(cart.anchor));
-                var drill = new DrillMovementBehaviour();
-                var state = AllBlocks.MECHANICAL_DRILL.defaultBlockState().setValue(BlockStateProperties.FACING, Direction.EAST);
-                var context = new MovementContext(level, new StructureBlockInfo(BlockPos.ZERO, state, null), cart);
-                context.motion = context.relativeMotion = new Vec3(1, 0, 0);
-                context.position = Vec3.atCenterOf(cart.anchor).add(drill.getActiveAreaOffset(context));
-                drill.startMoving(context);
-                drill.visitNewPosition(context, stone);
-                for (int i = 0; i < 20 && !context.data.contains("WaitingTicks"); i++) drill.tick(context);
-                if (!context.stall || !context.data.contains("LastPos") || !level.isEmptyBlock(target.above())) {
-                    throw helper.assertionException("Drill never entered gravel wait: " + context.data);
-                }
-                drill.tick(context);
-                body.logicalPose().position().add(5, 0, 0);
-                body.updateBoundingBox();
-                for (int i = 0; i < 30; i++) drill.tick(context);
-                if (context.stall || context.data.contains("LastPos") || context.data.contains("WaitingTicks")
-                        || context.data.contains("ProjectedPos") || context.data.contains("BreakingPos")
-                        || context.data.contains("Progress") || !level.getBlockState(target).is(Blocks.STONE)) {
-                    throw helper.assertionException("Drill retained a departed gravel target: " + context.data);
-                }
-            } finally {
-                body.markRemoved();
-                release.run();
+            var body = fixture.track(SubLevelAssemblyHelper.assembleBlocks(level, stone, List.of(stone, stone.above()),
+                    new BoundingBox3i(stone, stone.above())));
+            var target = body.getPlot().getCenterBlock();
+            var cart = new MountedContraption();
+            cart.anchor = stone.west();
+            cart.bounds = new AABB(BlockPos.ZERO);
+            var entity = OrientedContraptionEntity.create(level, cart, Direction.SOUTH);
+            entity.setPos(Vec3.atBottomCenterOf(cart.anchor));
+            var drill = new DrillMovementBehaviour();
+            var state = AllBlocks.MECHANICAL_DRILL.defaultBlockState().setValue(BlockStateProperties.FACING, Direction.EAST);
+            var context = new MovementContext(level, new StructureBlockInfo(BlockPos.ZERO, state, null), cart);
+            context.motion = context.relativeMotion = new Vec3(1, 0, 0);
+            context.position = Vec3.atCenterOf(cart.anchor).add(drill.getActiveAreaOffset(context));
+            drill.startMoving(context);
+            drill.visitNewPosition(context, stone);
+            for (int i = 0; i < 20 && !context.data.contains("WaitingTicks"); i++) drill.tick(context);
+            if (!context.stall || !context.data.contains("LastPos") || !level.isEmptyBlock(target.above())) {
+                throw helper.assertionException("Drill never entered gravel wait: " + context.data);
+            }
+            drill.tick(context);
+            body.logicalPose().position().add(5, 0, 0);
+            body.updateBoundingBox();
+            for (int i = 0; i < 30; i++) drill.tick(context);
+            if (context.stall || context.data.contains("LastPos") || context.data.contains("WaitingTicks")
+                    || context.data.contains("ProjectedPos") || context.data.contains("BreakingPos")
+                    || context.data.contains("Progress") || !level.getBlockState(target).is(Blocks.STONE)) {
+                throw helper.assertionException("Drill retained a departed gravel target: " + context.data);
             }
             helper.succeed();
         });
@@ -294,20 +286,16 @@ public final class DrillPhysicsTests {
 
     private static void withCutter(GameTestHelper helper, int chunk, boolean saw,
                                    BiConsumer<ServerSubLevel, BlockPos> check) {
-        PhysicsTestChunk.run(helper, chunk, release -> {
+        PhysicsTestChunk.run(helper, chunk, fixture -> {
             var level = helper.getLevel();
             var origin = new BlockPos(16 * chunk + 6, 70, 24);
+            fixture.clearOnCleanup(origin.north(), origin.east().south().above());
             var cutter = saw ? AllBlocks.MECHANICAL_SAW : AllBlocks.MECHANICAL_DRILL;
             level.setBlockAndUpdate(origin, cutter.defaultBlockState().setValue(BlockStateProperties.FACING, Direction.EAST));
-            var body = SubLevelAssemblyHelper.assembleBlocks(level, origin, List.of(origin), new BoundingBox3i(origin, origin));
-            try {
-                // Let Create validate the empty kinetic network before supplying test RPM.
-                ((KineticBlockEntity) level.getBlockEntity(body.getPlot().getCenterBlock())).tick();
-                check.accept(body, origin);
-            } finally {
-                body.markRemoved();
-                release.run();
-            }
+            var body = fixture.track(SubLevelAssemblyHelper.assembleBlocks(level, origin, List.of(origin), new BoundingBox3i(origin, origin)));
+            // Let Create validate the empty kinetic network before supplying test RPM.
+            ((KineticBlockEntity) level.getBlockEntity(body.getPlot().getCenterBlock())).tick();
+            check.accept(body, origin);
             helper.succeed();
         });
     }

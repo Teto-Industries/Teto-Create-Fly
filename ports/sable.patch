@@ -3443,10 +3443,10 @@ index 0000000..32be9ab
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/redstone_contact/RedstoneContactBlockEntity.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/redstone_contact/RedstoneContactBlockEntity.java
 new file mode 100644
-index 0000000..62c3b81
+index 0000000..e147c61
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/redstone_contact/RedstoneContactBlockEntity.java
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,99 @@
 +package dev.ryanhcode.sable.mixinhelpers.compatibility.create.redstone_contact;
 +
 +import com.zurrtum.create.AllBlocks;
@@ -3459,6 +3459,7 @@ index 0000000..62c3b81
 +import net.minecraft.core.BlockPos;
 +import net.minecraft.world.level.block.entity.BlockEntityType;
 +import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.level.chunk.LevelChunk;
 +import net.minecraft.world.phys.AABB;
 +import net.minecraft.world.phys.Vec3;
 +import org.joml.Vector3d;
@@ -3503,27 +3504,38 @@ index 0000000..62c3b81
 +            owner.logicalPose().transformNormal(worldNormal);
 +        }
 +
-+        return Sable.HELPER.findIncludingSubLevels(level, target, true, owner, (candidate, pos) -> {
-+            // Compare both normals in the candidate's frame, including contraptions mounted there.
++        final boolean matched = Sable.HELPER.findIncludingSubLevels(level, target, true, owner, (candidate, pos) -> {
++            final BlockState other = level.getBlockState(pos);
++            if (!isContact(other)) return false;
 +            final Vector3d normal = candidate == null ? worldNormal
 +                    : candidate.logicalPose().transformNormalInverse(worldNormal, new Vector3d());
-+            final BlockState other = level.getBlockState(pos);
-+            if (isContact(other) && normal.dot(JOMLConversion.atLowerCornerOf(other.getValue(FACING).getUnitVec3i())) < -0.99) {
-+                return true;
++            if (normal.dot(JOMLConversion.atLowerCornerOf(other.getValue(FACING).getUnitVec3i())) >= -0.99) return false;
++
++            // Saves predating contact tickers have only a block state. IMMEDIATE promotes pending
++            // data or creates and registers the missing counterpart, including its server ticker.
++            if (candidate != owner && other.is(AllBlocks.REDSTONE_CONTACT)) {
++                level.getChunkAt(pos).getBlockEntity(pos, LevelChunk.EntityCreationType.IMMEDIATE);
 +            }
-+            final Vector3d point = candidate == null ? worldTarget
-+                    : candidate.logicalPose().transformPositionInverse(worldTarget, new Vector3d());
-+            return hasContraptionContact(JOMLConversion.toMojang(point), normal);
++            return true;
 +        });
++        return matched || hasContraptionContact(worldTarget, worldNormal);
 +    }
 +
-+    private boolean hasContraptionContact(final Vec3 point, final Vector3d normal) {
-+        final AABB bounds = new AABB(point, point).inflate(0.5);
++    private boolean hasContraptionContact(final Vector3d worldTarget, final Vector3d worldNormal) {
++        // Sable's entity getter already searches every intersecting plot. Query once, then
++        // convert into each returned contraption's parent frame before its local transform.
++        final Vec3 center = JOMLConversion.toMojang(worldTarget);
++        final AABB bounds = new AABB(center, center).inflate(0.5);
 +        for (final var entity : level.getEntitiesOfClass(AbstractContraptionEntity.class, bounds)) {
++            final var parent = Sable.HELPER.getContaining(entity);
++            final Vec3 point = parent == null ? center
++                    : JOMLConversion.toMojang(parent.logicalPose().transformPositionInverse(worldTarget, new Vector3d()));
 +            final BlockPos local = BlockPos.containing(entity.toLocalVector(point, 1));
 +            final var block = entity.getContraption().getBlocks().get(local);
 +            if (block == null || !isContact(block.state())) continue;
 +
++            final Vector3d normal = parent == null ? worldNormal
++                    : parent.logicalPose().transformNormalInverse(worldNormal, new Vector3d());
 +            final Vec3 facing = Vec3.atLowerCornerOf(block.state().getValue(FACING).getUnitVec3i());
 +            if (normal.dot(JOMLConversion.toJOML(entity.applyRotation(facing, 1))) < -0.95) return true;
 +        }

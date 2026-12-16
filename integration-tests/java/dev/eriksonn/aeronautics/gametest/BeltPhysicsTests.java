@@ -15,6 +15,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import org.joml.Vector3d;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -22,45 +23,48 @@ import java.util.List;
 public final class BeltPhysicsTests {
     @GameTest(maxTicks = 240)
     public void treadsStartAndReverse(GameTestHelper helper) {
-        PhysicsTestChunk.run(helper, 1, release -> treadsStartAndReverse(helper, release));
+        PhysicsTestChunk.run(helper, 1, fixture -> checkTreads(helper, fixture, new BlockPos(22, 71, 20), Direction.EAST));
     }
 
-    private static void treadsStartAndReverse(GameTestHelper helper, Runnable release) {
+    @GameTest(maxTicks = 240)
+    public void treadsStartAndReverseAlongZ(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 18, fixture -> checkTreads(helper, fixture, new BlockPos(292, 71, 22), Direction.SOUTH));
+    }
+
+    private static void checkTreads(GameTestHelper helper, PhysicsTestChunk fixture, BlockPos motor, Direction run) {
         var level = helper.getLevel();
-        var floor = new BlockPos(20, 70, 20);
-        for (var pos : BlockPos.betweenClosed(floor.offset(-4, 0, -2), floor.offset(9, 0, 7))) {
+        var shaft = run == Direction.EAST ? Direction.SOUTH : Direction.EAST;
+        var min = motor.below().relative(run, -6).relative(shaft, -2);
+        var max = motor.below().relative(run, 7).relative(shaft, 7);
+        fixture.clearOnCleanup(min, max.above());
+        for (var pos : BlockPos.betweenClosed(min, max)) {
             level.setBlockAndUpdate(pos.immutable(), Blocks.STONE.defaultBlockState());
         }
-        var motor = floor.offset(2, 1, 0);
-        placeMotor(level, motor, Direction.SOUTH);
+        placeMotor(level, motor, shaft);
         var parts = new ArrayList<BlockPos>();
         parts.add(motor);
-        for (int i = 1; i <= 3; i++) parts.addAll(belt(level, motor.south(i), Direction.EAST, 3));
-        var body = SubLevelAssemblyHelper.assembleBlocks(level, motor, parts,
-                new BoundingBox3i(motor, motor.offset(2, 0, 3)));
+        for (int i = 1; i <= 3; i++) parts.addAll(belt(level, motor.relative(shaft, i), run, 3));
+        var body = fixture.track(SubLevelAssemblyHelper.assembleBlocks(level, motor, parts,
+                new BoundingBox3i(motor, motor.relative(run, 2).relative(shaft, 3))));
         var drive = body.getPlot().getCenterBlock();
         var source = (CreativeMotorBlockEntity) level.getBlockEntity(drive);
-        var tread = (BeltBlockEntity) level.getBlockEntity(drive.south(2).east());
+        var tread = (BeltBlockEntity) level.getBlockEntity(drive.relative(shaft, 2).relative(run));
         var pose = body.logicalPose();
+        // Positive drive speed moves the treads toward -X or +Z, respectively.
+        int sign = run == Direction.EAST ? -1 : 1;
         helper.runAfterDelay(20, () -> {
-            double rest = pose.position().x();
+            var rest = new Vector3d(pose.position());
             helper.runAfterDelay(60, () -> {
-                if (tread.getSpeed() != 0 || Math.abs(pose.position().x() - rest) > 0.05) {
-                    throw helper.assertionException("Stopped treads drifted or still powered: " + tread.getSpeed() + ", rest=" + rest + ", pose=" + pose);
-                }
+                checkRest(helper, tread, rest.distance(pose.position()));
                 source.generatedSpeed.setValue(48);
                 helper.runAfterDelay(30, () -> {
-                    double turn = pose.position().x();
-                    checkTravel(helper, tread, 48, rest - turn);
+                    var turn = new Vector3d(pose.position());
+                    checkTravel(helper, tread, 48, sign * (run == Direction.EAST ? turn.x - rest.x : turn.z - rest.z));
                     source.generatedSpeed.setValue(-48);
                     helper.runAfterDelay(42, () -> {
-                        try {
-                            checkTravel(helper, tread, -48, pose.position().x() - turn);
-                            helper.succeed();
-                        } finally {
-                            body.markRemoved();
-                            release.run();
-                        }
+                        var end = pose.position();
+                        checkTravel(helper, tread, -48, sign * (run == Direction.EAST ? turn.x - end.x() : turn.z - end.z()));
+                        helper.succeed();
                     });
                 });
             });
@@ -69,35 +73,43 @@ public final class BeltPhysicsTests {
 
     @GameTest(maxTicks = 200)
     public void conveyorStartsUnderRestingCargo(GameTestHelper helper) {
-        PhysicsTestChunk.run(helper, 2, release -> conveyorStartsUnderRestingCargo(helper, release));
+        PhysicsTestChunk.run(helper, 2, fixture -> conveyorStartsUnderRestingCargo(helper, fixture));
     }
 
-    private static void conveyorStartsUnderRestingCargo(GameTestHelper helper, Runnable release) {
+    private static void conveyorStartsUnderRestingCargo(GameTestHelper helper, PhysicsTestChunk fixture) {
         var level = helper.getLevel();
         var start = new BlockPos(38, 70, 20);
+        fixture.clearOnCleanup(start.west(), start.south(4).above());
         placeMotor(level, start.west(), Direction.EAST);
         belt(level, start, Direction.SOUTH, 5);
         var cargo = start.above().south();
         level.setBlockAndUpdate(cargo, Blocks.STONE.defaultBlockState());
-        var body = SubLevelAssemblyHelper.assembleBlocks(level, cargo, List.of(cargo), new BoundingBox3i(cargo, cargo));
-        helper.runAfterDelay(80, () -> {
-            double rest = body.logicalPose().position().z();
-            ((CreativeMotorBlockEntity) level.getBlockEntity(start.west())).generatedSpeed.setValue(48);
-            helper.runAfterDelay(22, () -> {
-                try {
-                    checkTravel(helper, (BeltBlockEntity) level.getBlockEntity(start.south()), 48,
-                            body.logicalPose().position().z() - rest);
+        var body = fixture.track(SubLevelAssemblyHelper.assembleBlocks(level, cargo, List.of(cargo),
+                new BoundingBox3i(cargo, cargo)));
+        var belt = (BeltBlockEntity) level.getBlockEntity(start.south());
+        var pose = body.logicalPose();
+        helper.runAfterDelay(20, () -> {
+            var settled = new Vector3d(pose.position());
+            helper.runAfterDelay(60, () -> {
+                checkRest(helper, belt, settled.distance(pose.position()));
+                double rest = pose.position().z();
+                ((CreativeMotorBlockEntity) level.getBlockEntity(start.west())).generatedSpeed.setValue(48);
+                helper.runAfterDelay(22, () -> {
+                    checkTravel(helper, belt, 48, pose.position().z() - rest);
                     helper.succeed();
-                } finally {
-                    body.markRemoved();
-                    release.run();
-                }
+                });
             });
         });
     }
 
+    private static void checkRest(GameTestHelper helper, BeltBlockEntity belt, double drift) {
+        if (belt.getSpeed() != 0 || !Double.isFinite(drift) || drift > 0.05) {
+            throw helper.assertionException("Expected stationary body at 0 RPM, got drift=" + drift + " at " + belt.getSpeed());
+        }
+    }
+
     private static void checkTravel(GameTestHelper helper, BeltBlockEntity belt, int rpm, double travel) {
-        if (belt.getSpeed() != rpm || !(travel > 1.5)) {
+        if (belt.getSpeed() != rpm || !Double.isFinite(travel) || travel <= 1.5) {
             throw helper.assertionException("Expected >1.5 blocks at " + rpm + " RPM, got " + travel + " at " + belt.getSpeed());
         }
     }
