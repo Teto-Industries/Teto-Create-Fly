@@ -1,16 +1,23 @@
 package com.zurrtum.create.content.contraptions.actors.harvester;
 
+import com.mojang.authlib.GameProfile;
 import com.zurrtum.create.AllBlockTags;
 import com.zurrtum.create.api.behaviour.movement.MovementBehaviour;
+import com.zurrtum.create.api.entity.FakePlayerHandler;
 import com.zurrtum.create.catnip.math.VecHelper;
 import com.zurrtum.create.content.contraptions.behaviour.MovementContext;
 import com.zurrtum.create.foundation.item.ItemHelper;
 import com.zurrtum.create.foundation.utility.BlockHelper;
 import com.zurrtum.create.infrastructure.config.AllConfigs;
+import com.zurrtum.create.infrastructure.player.FakePlayerEntity;
+import net.fabricmc.fabric.api.entity.FakePlayer;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -23,7 +30,12 @@ import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.phys.Vec3;
 import org.apache.commons.lang3.mutable.MutableBoolean;
 
+import java.lang.ref.WeakReference;
+import java.util.UUID;
+
 public class HarvesterMovementBehaviour extends MovementBehaviour {
+    private static final GameProfile HARVESTER = new GameProfile(UUID.fromString("a18c3fa2-25ff-4349-a755-62f09b26caeb"), "Harvester");
+    private static WeakReference<ServerPlayer> fallbackPlayer = new WeakReference<>(null);
     private static final ResourceKey<Block> RICH_SOIL =
         ResourceKey.create(Registries.BLOCK, Identifier.parse("farmersdelight:rich_soil"));
 
@@ -42,8 +54,7 @@ public class HarvesterMovementBehaviour extends MovementBehaviour {
 
     @Override
     public void visitNewPosition(MovementContext context, BlockPos pos) {
-        Level world = context.world;
-        if (world.isClientSide()) {
+        if (!(context.world instanceof ServerLevel world)) {
             return;
         }
 
@@ -60,6 +71,18 @@ public class HarvesterMovementBehaviour extends MovementBehaviour {
             } else {
                 return;
             }
+        }
+
+        // Unowned automation must ask at the resolved crop address, not the actor's position.
+        ServerPlayer player = harvestPlayer(world);
+        if (!world.mayInteract(player, pos)) {
+            return;
+        }
+        var blockEntity = stateVisited.hasBlockEntity() ? world.getBlockEntity(pos) : null;
+        if (FakePlayerHandler.FABRIC && (!PlayerBlockBreakEvents.BEFORE.invoker()
+            .beforeBlockBreak(world, player, pos, stateVisited, blockEntity) || world.getBlockState(pos) != stateVisited)) {
+            PlayerBlockBreakEvents.CANCELED.invoker().onBlockBreakCanceled(world, player, pos, stateVisited, blockEntity);
+            return;
         }
 
         ItemStack item = ItemStack.EMPTY;
@@ -86,6 +109,28 @@ public class HarvesterMovementBehaviour extends MovementBehaviour {
 
         BlockState cutCrop = cutCrop(world, pos, stateVisited);
         world.setBlockAndUpdate(pos, cutCrop.canSurvive(world, pos) ? cutCrop : Blocks.AIR.defaultBlockState());
+        if (FakePlayerHandler.FABRIC) {
+            PlayerBlockBreakEvents.AFTER.invoker().afterBlockBreak(world, player, pos, stateVisited, blockEntity);
+        }
+    }
+
+    private static ServerPlayer harvestPlayer(ServerLevel world) {
+        if (FakePlayerHandler.FABRIC) {
+            return FabricPlayer.get(world);
+        }
+        ServerPlayer player = fallbackPlayer.get();
+        if (player == null || player.level() != world) {
+            player = new FakePlayerEntity(world, HARVESTER);
+            fallbackPlayer = new WeakReference<>(player);
+        }
+        return player;
+    }
+
+    // Avoid resolving FakePlayer as a ServerPlayer during verification without the optional module.
+    private static class FabricPlayer {
+        static ServerPlayer get(ServerLevel world) {
+            return FakePlayer.get(world, HARVESTER);
+        }
     }
 
     public boolean isValidCrop(Level world, BlockPos pos, BlockState state) {

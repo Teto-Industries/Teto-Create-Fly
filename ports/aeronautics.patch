@@ -4019,23 +4019,56 @@ index 1242778..d71c4ca 100644
      }
  }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/entities/diagram/DiagramEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/entities/diagram/DiagramEntity.java
-index 823e81d..aebfd97 100644
+index 823e81d..ff5d210 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/entities/diagram/DiagramEntity.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/entities/diagram/DiagramEntity.java
-@@ -214,7 +214,12 @@ public class DiagramEntity extends HangingEntity implements ISyncPersistentData,
+@@ -208,14 +208,20 @@ public class DiagramEntity extends HangingEntity implements ISyncPersistentData,
+
+     @Override
+     protected void readAdditionalSaveData(final ValueInput input) {
+-        this.setDirectionRaw(Direction.from3DDataValue(input.getByteOr("Facing", (byte) Direction.SOUTH.get3DDataValue())));
+-        this.verticalOrientation = Direction.from3DDataValue(input.getByteOr("Orientation", (byte) Direction.DOWN.get3DDataValue()));
++        final Direction facing = Direction.from3DDataValue(input.getByteOr("Facing", (byte) Direction.SOUTH.get3DDataValue()));
++        final Direction orientation = Direction.from3DDataValue(input.getByteOr("Orientation", (byte) Direction.DOWN.get3DDataValue()));
+         this.size = input.getIntOr("Size", 1);
 
          this.config = input.read("Config", DiagramConfig.CODEC).orElseGet(() -> DiagramConfig.makeDefault(this));
 
 -        super.readAdditionalSaveData(input);
+-        this.updateFacingWithBoundingBox(this.getDirection(), this.verticalOrientation);
 +        // Structure placement translated Pos, but pre-26.3 TileX/Y/Z still name the source world.
-+        if (input.getInt("TileX").isPresent() && input.getInt("TileY").isPresent() && input.getInt("TileZ").isPresent()) {
++        if (input.getInt("TileX").isPresent() && input.getInt("TileY").isPresent() && input.getInt("TileZ").isPresent()
++                && input.read("block_pos", BlockPos.CODEC).isEmpty()) {
 +            this.pos = this.blockPosition();
 +        } else {
 +            super.readAdditionalSaveData(input);
 +        }
-         this.updateFacingWithBoundingBox(this.getDirection(), this.verticalOrientation);
++        this.updateFacingWithBoundingBox(facing, orientation);
      }
 
+     /**
+@@ -243,8 +249,10 @@ public class DiagramEntity extends HangingEntity implements ISyncPersistentData,
+
+     protected void updateFacingWithBoundingBox(final Direction facing, final Direction verticalOrientation) {
+         Objects.requireNonNull(facing);
++        // setDirectionRaw can synchronously recalculate a size-2 diagram's bounds.
++        this.verticalOrientation = facing.getAxis().isVertical() && verticalOrientation.getAxis().isVertical()
++                ? Direction.NORTH : verticalOrientation;
+         this.setDirectionRaw(facing);
+-        this.verticalOrientation = verticalOrientation;
+         if (facing.getAxis()
+                 .isHorizontal()) {
+             this.setXRot(0.0F);
+@@ -252,8 +260,7 @@ public class DiagramEntity extends HangingEntity implements ISyncPersistentData,
+         } else {
+             this.setXRot(-90 * facing.getAxisDirection()
+                     .getStep());
+-            this.setYRot(verticalOrientation.getAxis()
+-                    .isHorizontal() ? 180 + verticalOrientation.toYRot() : 0);
++            this.setYRot(180 + this.verticalOrientation.toYRot());
+         }
+
+         this.xRotO = this.getXRot();
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/entities/honey_glue/HoneyGlueEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/entities/honey_glue/HoneyGlueEntity.java
 index 7b5b331..b2798be 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/entities/honey_glue/HoneyGlueEntity.java

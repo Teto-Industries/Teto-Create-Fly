@@ -968,10 +968,10 @@ index 0000000..422d919
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/AbstractContraptionEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/AbstractContraptionEntityMixin.java
 new file mode 100644
-index 0000000..f5711a4
+index 0000000..7213aa0
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/AbstractContraptionEntityMixin.java
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,191 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.contraptions;
 +
 +import com.zurrtum.create.content.contraptions.AbstractContraptionEntity;
@@ -996,6 +996,7 @@ index 0000000..f5711a4
 +import net.minecraft.world.entity.EntityType;
 +import net.minecraft.world.level.BlockGetter;
 +import net.minecraft.world.level.Level;
++import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
 +import net.minecraft.world.phys.Vec3;
 +import org.joml.Matrix3d;
 +import org.joml.Quaterniond;
@@ -1019,7 +1020,7 @@ index 0000000..f5711a4
 +
 +    @Unique private final Vector3d sable$position = new Vector3d();
 +    @Unique private final Map<BlockPos, LiftProviderContext> sable$lift = new Object2ObjectOpenHashMap<>();
-+    @Unique private final FloatingClusterContainer sable$floating = new FloatingClusterContainer();
++    @Unique private FloatingClusterContainer sable$floating;
 +    @Unique private BoundingBox3i sable$bounds;
 +    @Unique private MassTracker sable$mass;
 +    @Unique private boolean sable$built;
@@ -1030,21 +1031,30 @@ index 0000000..f5711a4
 +        super(type, level);
 +    }
 +
-+    // Create persists its initialized flag. Restored entities still need a new physics registration.
-+    @Inject(method = "tick", at = @At(value = "INVOKE", target =
-+            "Lcom/zurrtum/create/content/contraptions/Contraption;tickStorage(Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity;)V"))
++    @Inject(method = "setBlock", at = @At("HEAD"))
++    private void sable$invalidateGeometry(BlockPos pos, StructureBlockInfo info, CallbackInfo ci) {
++        var previous = contraption.getBlocks().get(pos);
++        if (previous == null || previous.state() != info.state()) sable$built = false;
++    }
++
++    // Reconcile after actor updates so both halves of a moving door share one voxel upload.
++    // Restored entities also get a registration even when Create's initialized flag was saved.
++    @Inject(method = "tick", at = @At("RETURN"))
 +    private void sable$registerContraption(CallbackInfo ci) {
-+        if (sable$pipeline != null || !(level() instanceof ServerLevel server) || isRemoved()) return;
++        if (!(level() instanceof ServerLevel server) || isRemoved()) return;
++        ServerLevelPlot plot = Sable.HELPER.getContaining(this) instanceof ServerSubLevel parent ? parent.getPlot() : null;
++        if (sable$built && (sable$mass == null || sable$plot == plot)) return;
++
++        // Rapier fixes the parent and voxel sections at add time; detach before replacing either.
++        sable$unregisterContraption();
 +        if (!sable$built) {
 +            sable$buildProperties();
 +            sable$built = true;
 +        }
 +        if (sable$mass == null) return;
 +
-+        if (Sable.HELPER.getContaining(this) instanceof ServerSubLevel parent) {
-+            sable$plot = parent.getPlot();
-+            sable$plot.addContraption(this);
-+        }
++        sable$plot = plot;
++        if (plot != null) plot.addContraption(this);
 +        sable$pipeline = SubLevelPhysicsSystem.require(server).getPipeline();
 +        sable$pipeline.add(this);
 +    }
@@ -1052,6 +1062,12 @@ index 0000000..f5711a4
 +    // Entity.setRemoved is final in 26.3; its callback also runs on chunk unload.
 +    @Override
 +    public void onRemoval(RemovalReason reason) {
++        sable$unregisterContraption();
++        super.onRemoval(reason);
++    }
++
++    @Unique
++    private void sable$unregisterContraption() {
 +        if (sable$plot != null) {
 +            sable$plot.removeContraption(this);
 +            sable$plot = null;
@@ -1060,11 +1076,14 @@ index 0000000..f5711a4
 +            sable$pipeline.remove(this);
 +            sable$pipeline = null;
 +        }
-+        super.onRemoval(reason);
 +    }
 +
 +    @Unique
 +    private void sable$buildProperties() {
++        sable$bounds = null;
++        sable$mass = null;
++        sable$lift.clear();
++        sable$floating = new FloatingClusterContainer();
 +        for (var entry : contraption.getBlocks().entrySet()) {
 +            var state = entry.getValue().state();
 +            if (state.isAir()) continue;
@@ -1213,15 +1232,13 @@ index 0000000..f332e0e
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/fluid_handling/OpenEndedPipeMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/fluid_handling/OpenEndedPipeMixin.java
 new file mode 100644
-index 0000000..104f7f1
+index 0000000..64728cd
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/fluid_handling/OpenEndedPipeMixin.java
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,28 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.fluid_handling;
 +
 +import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
-+import com.llamalad7.mixinextras.sugar.Share;
-+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 +import com.zurrtum.create.content.fluids.OpenEndedPipe;
 +import dev.ryanhcode.sable.Sable;
 +import net.minecraft.core.BlockPos;
@@ -1240,22 +1257,19 @@ index 0000000..104f7f1
 +    // Never redirect discharge: placing fluid from the plot must stay local.
 +    @ModifyExpressionValue(method = "removeFluidFromSpace", at = @At(value = "FIELD", target =
 +            "Lcom/zurrtum/create/content/fluids/OpenEndedPipe;outputPos:Lnet/minecraft/core/BlockPos;"))
-+    private BlockPos sable$intake(BlockPos outlet, @Share("intake") LocalRef<BlockPos> resolved) {
-+        if (resolved.get() == null) {
-+            var center = Vec3.atCenterOf(outlet);
-+            BlockPos hit = Sable.HELPER.runIncludingSubLevels(world, center, true, Sable.HELPER.getContaining(world, center),
-+                    (body, pos) -> world.isLoaded(pos) && !world.isEmptyBlock(pos) ? pos : null);
-+            resolved.set(hit == null ? outlet : hit);
-+        }
-+        return resolved.get();
++    private BlockPos sable$intake(BlockPos outlet) {
++        var center = Vec3.atCenterOf(outlet);
++        BlockPos hit = Sable.HELPER.runIncludingSubLevels(world, center, true, Sable.HELPER.getContaining(world, center),
++                (body, pos) -> world.isLoaded(pos) && !world.isEmptyBlock(pos) ? pos : null);
++        return hit == null ? outlet : hit;
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockEntityMixin.java
 new file mode 100644
-index 0000000..9e32220
+index 0000000..b9bc0b4
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockEntityMixin.java
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,52 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.harvester;
 +
 +import com.zurrtum.create.catnip.animation.LerpedFloat;
@@ -1287,11 +1301,12 @@ index 0000000..9e32220
 +    public void sable$tick(ServerSubLevel subLevel) {
 +        var center = Vec3.atCenterOf(getBlockPos());
 +        var blade = HullHarvester.INSTANCE;
-+        BlockPos target = Sable.HELPER.runIncludingSubLevels(level, center, false, subLevel, (plot, pos) ->
-+                level.hasChunkAt(pos) && blade.isValidCrop(level, pos, level.getBlockState(pos)) ? pos : null);
-+        // Remember empty cells too. The world fallback lets Create cut non-crops such as cane.
-+        if (target == null) target = BlockPos.containing(subLevel.logicalPose().transformPosition(center));
-+        if (target.equals(sable$previousPos) || !level.hasChunkAt(target)) return;
++        BlockPos target = HullHarvester.findTarget(blade, level, center, subLevel, false, sable$previousPos);
++        if (target == null) {
++            sable$previousPos = null;
++            return;
++        }
++        if (target.equals(sable$previousPos)) return;
 +        sable$previousPos = target;
 +        blade.harvest(this, target);
 +    }
@@ -1339,10 +1354,10 @@ index 0000000..a1821e8
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterMovementBehaviourMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterMovementBehaviourMixin.java
 new file mode 100644
-index 0000000..f011a3c
+index 0000000..2fc395c
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterMovementBehaviourMixin.java
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,27 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.harvester;
 +
 +import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
@@ -1358,17 +1373,16 @@ index 0000000..f011a3c
 +@Mixin(HarvesterMovementBehaviour.class)
 +abstract class HarvesterMovementBehaviourMixin {
 +    @WrapMethod(method = "visitNewPosition")
-+    private void sable$checkAllPositions(MovementContext context, BlockPos pos, Operation<Void> original) {
++    private void sable$visitBladeTarget(MovementContext context, BlockPos pos, Operation<Void> original) {
 +        if ((Object) this instanceof HullHarvester || context.world.isClientSide()) {
 +            original.call(context, pos);
 +            return;
 +        }
 +        var entity = context.contraption.entity;
 +        var source = entity == null ? Sable.HELPER.getContaining(context.world, pos) : Sable.HELPER.getContaining(entity);
-+        Sable.HELPER.runIncludingSubLevels(context.world, Vec3.atCenterOf(pos), true, source, (plot, target) -> {
-+            if (context.world.hasChunkAt(target)) original.call(context, target);
-+            return null;
-+        });
++        var point = context.position != null ? context.position : Vec3.atCenterOf(pos);
++        var target = HullHarvester.findTarget((HarvesterMovementBehaviour) (Object) this, context.world, point, source, true, null);
++        if (target != null) original.call(context, target);
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterRendererMixin.java
@@ -3863,24 +3877,42 @@ index 0000000..53a3983
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/harvester/HullHarvester.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/harvester/HullHarvester.java
 new file mode 100644
-index 0000000..786901a
+index 0000000..bff1b4d
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/harvester/HullHarvester.java
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,46 @@
 +package dev.ryanhcode.sable.mixinhelpers.compatibility.create.harvester;
 +
++import com.zurrtum.create.AllBlockTags;
 +import com.zurrtum.create.content.contraptions.actors.harvester.HarvesterMovementBehaviour;
 +import com.zurrtum.create.content.contraptions.behaviour.MovementContext;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.sublevel.SubLevel;
 +import net.minecraft.core.BlockPos;
 +import net.minecraft.world.entity.item.ItemEntity;
 +import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.level.Level;
 +import net.minecraft.world.level.block.entity.BlockEntity;
 +import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
 +import net.minecraft.world.phys.Vec3;
++import org.jetbrains.annotations.Nullable;
 +
 +/** A hull-mounted blade has no Create contraption or mounted storage. */
 +public final class HullHarvester extends HarvesterMovementBehaviour {
 +    public static final HullHarvester INSTANCE = new HullHarvester();
++
++    // A contraption can cut its own grid; a hull cannot. Then prefer terrain to overlapping plots.
++    // Resolve before calling Create so even a denied break consumes the visit.
++    public static @Nullable BlockPos findTarget(HarvesterMovementBehaviour blade, Level level, Vec3 point,
++                                                @Nullable SubLevel source, boolean checkSource, @Nullable BlockPos previous) {
++        return Sable.HELPER.runIncludingSubLevels(level, point, checkSource, source, (plot, pos) -> {
++            if (pos.equals(previous)) return pos;
++            if (!level.hasChunkAt(pos)) return null;
++            var state = level.getBlockState(pos);
++            if (state.isAir() || state.is(AllBlockTags.NON_HARVESTABLE)) return null;
++            return blade.isValidCrop(level, pos, state) || blade.isValidOther(level, pos, state) ? pos : null;
++        });
++    }
 +
 +    public void harvest(BlockEntity blade, BlockPos target) {
 +        var info = new StructureBlockInfo(blade.getBlockPos(), blade.getBlockState(), null);

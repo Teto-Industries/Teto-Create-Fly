@@ -179,11 +179,15 @@ public class FluidNetwork {
             target.setSecond(endpoint);
         }
 
-        int amount = source.count(fluid, transferSpeed, start.getFace().getOpposite());
+        distribute(source);
+    }
+
+    void distribute(FluidInventory source) {
+        Direction inlet = start.getFace().getOpposite();
+        int amount = source.count(fluid, transferSpeed, inlet);
         if (amount == 0) {
             return;
         }
-        int transferredAmount = amount;
         List<Pair<BlockFace, FlowSource>> availableOutputs = new ArrayList<>(targets);
         while (!availableOutputs.isEmpty() && amount > 0) {
             int dividedTransfer = amount / availableOutputs.size();
@@ -200,19 +204,20 @@ public class FluidNetwork {
                     iterator.remove();
                     continue;
                 }
-                int fill = targetHandlerProvider.insert(fluid, toTransfer, pair.getFirst().getFace().getOpposite());
-                if (fill == toTransfer) {
-                    amount -= fill;
-                } else {
+                Direction outlet = pair.getFirst().getFace().getOpposite();
+                // A moving source can disappear after discovery. A preview is
+                // not payment: only offer what was actually withdrawn.
+                int space = Math.min(toTransfer, targetHandlerProvider.countSpace(fluid, toTransfer, outlet));
+                int drawn = space > 0 ? source.extract(fluid, space, inlet) : 0;
+                int fill = drawn > 0 ? targetHandlerProvider.insert(fluid, drawn, outlet) : 0;
+                if (fill < drawn) {
+                    source.insert(fluid, drawn - fill, inlet);
+                }
+                amount -= fill;
+                if (fill < toTransfer) {
                     iterator.remove();
-                    if (fill != 0) {
-                        amount -= fill;
-                    }
                 }
             }
-        }
-        if (transferredAmount != amount) {
-            source.extract(fluid, transferredAmount - amount, start.getFace().getOpposite());
         }
     }
 

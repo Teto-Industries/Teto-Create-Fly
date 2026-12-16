@@ -108,6 +108,7 @@ import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LayeredCauldronBlock;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
@@ -555,6 +556,69 @@ public final class CreateParityGameTests {
         int second = inventory.extract(water, bucket);
         if (first != bucket || second != 0 || level.getFluidState(pos.below()).isSource()) {
             throw helper.assertionException("Single source gave " + first + " then " + second);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void networkOnlyDeliversWithdrawnFluid(GameTestHelper helper) {
+        DetachedPipeTest.checkShortDraw(helper);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void openPipeInspectionAndPartialDraw(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 2, 1));
+        level.setBlockAndUpdate(pos, AllBlocks.FLUID_PIPE.defaultBlockState());
+        var pipe = new OpenEndedPipe(new BlockFace(pos, Direction.DOWN));
+        pipe.manageSource(level, level.getBlockEntity(pos));
+        var inventory = pipe.provideHandler();
+        int bucket = BucketFluidInventory.CAPACITY;
+        var water = new FluidStack(Fluids.WATER, bucket);
+        var intake = pos.below();
+        for (var state : List.of(Blocks.WATER.defaultBlockState(),
+                Blocks.WATER_CAULDRON.defaultBlockState().setValue(LayeredCauldronBlock.LEVEL, 3),
+                Blocks.OAK_SLAB.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED, true))) {
+            level.setBlockAndUpdate(intake, state);
+            for (int i = 0; i < 3; i++) {
+                if (inventory.countAny().getAmount() != bucket || inventory.countAny(81).getAmount() != 81
+                        || inventory.countAny(42, Direction.UP).getAmount() != 42 || inventory.count(water) != bucket
+                        || inventory.count(stack -> true).getAmount() != bucket || inventory.getStack(1).isEmpty()
+                        || pipe.provideFluid(stack -> true).isEmpty() || inventory.extractAny(0).getAmount() != 0
+                        || inventory.extract(new FluidStack(Fluids.LAVA, bucket)) != 0
+                        || !inventory.getStack(0).isEmpty() || level.getBlockState(intake) != state) {
+                    throw helper.assertionException("Inspection consumed or misreported " + state);
+                }
+            }
+            if (inventory.extractAny(81).getAmount() != 81 || level.getBlockState(intake) == state
+                    || inventory.countAny().getAmount() != bucket - 81 || inventory.extract(water) != bucket - 81
+                    || !inventory.countAny().isEmpty()) {
+                throw helper.assertionException("Partial intake failed conservation for " + state);
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void openPipePreservesSupportedInfiniteWater(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 2, 1));
+        var intake = pos.below();
+        level.setBlockAndUpdate(pos, AllBlocks.FLUID_PIPE.defaultBlockState());
+        level.setBlockAndUpdate(intake.below(), Blocks.STONE.defaultBlockState());
+        for (var cell : List.of(intake.west(), intake.east(), intake)) {
+            level.setBlockAndUpdate(cell, Blocks.WATER.defaultBlockState());
+        }
+        var pipe = new OpenEndedPipe(new BlockFace(pos, Direction.DOWN));
+        pipe.manageSource(level, level.getBlockEntity(pos));
+        var inventory = pipe.provideHandler();
+        int bucket = BucketFluidInventory.CAPACITY;
+        for (int i = 0; i < 3; i++) {
+            if (inventory.extractAny(bucket).getAmount() != bucket || !level.getFluidState(intake).isSource()
+                    || !inventory.getStack(0).isEmpty()) {
+                throw helper.assertionException("Supported infinite water failed on draw " + i);
+            }
         }
         helper.succeed();
     }

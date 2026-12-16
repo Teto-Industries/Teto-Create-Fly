@@ -36,6 +36,7 @@ import net.minecraft.world.phys.AABB;
 import org.jspecify.annotations.Nullable;
 
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED;
 
@@ -108,19 +109,25 @@ public class OpenEndedPipe extends FlowSource {
         return true;
     }
 
+    @Override
+    public FluidStack provideFluid(Predicate<FluidStack> extractionPredicate) {
+        return fluidHandler.count(extractionPredicate, 1);
+    }
+
     private FluidStack removeFluidFromSpace(boolean simulate) {
         if (world == null) {
             return FluidStack.EMPTY;
         }
-        if (!world.isLoaded(outputPos)) {
+        BlockPos intake = outputPos;
+        if (!world.isLoaded(intake)) {
             return FluidStack.EMPTY;
         }
 
-        BlockState state = world.getBlockState(outputPos);
+        BlockState state = world.getBlockState(intake);
         FluidState fluidState = state.getFluidState();
         boolean waterlog = state.hasProperty(WATERLOGGED);
 
-        FluidStack drainBlock = VanillaFluidTargets.drainBlock(world, outputPos, state, simulate);
+        FluidStack drainBlock = VanillaFluidTargets.drainBlock(world, intake, state, simulate);
         if (!drainBlock.isEmpty()) {
             if (!simulate && state.hasProperty(BlockStateProperties.LEVEL_HONEY) && drainBlock.getFluid() == AllFluids.HONEY) {
                 AdvancementBehaviour.tryAward(world, pos, AllAdvancements.HONEY_DRAIN);
@@ -135,6 +142,17 @@ public class OpenEndedPipe extends FlowSource {
             return FluidStack.EMPTY;
         }
 
+        // getNewLiquid inspects adjacent cells. At a chunk edge, preview and drain
+        // must both wait until the source regeneration check is safe.
+        int x = intake.getX();
+        int z = intake.getZ();
+        if (!waterlog && ((x & 15) == 0 && !world.hasChunk((x - 1) >> 4, z >> 4)
+                || (x & 15) == 15 && !world.hasChunk((x + 1) >> 4, z >> 4)
+                || (z & 15) == 0 && !world.hasChunk(x >> 4, (z - 1) >> 4)
+                || (z & 15) == 15 && !world.hasChunk(x >> 4, (z + 1) >> 4))) {
+            return FluidStack.EMPTY;
+        }
+
         FluidStack stack = new FluidStack(fluidState.getType(), BucketFluidInventory.CAPACITY);
 
         if (simulate) {
@@ -146,15 +164,17 @@ public class OpenEndedPipe extends FlowSource {
         }
 
         if (waterlog) {
-            world.setBlock(outputPos, state.setValue(WATERLOGGED, false), Block.UPDATE_ALL);
-            world.scheduleTick(outputPos, Fluids.WATER, 1);
+            if (!world.setBlock(intake, state.setValue(WATERLOGGED, false), Block.UPDATE_ALL)) {
+                return FluidStack.EMPTY;
+            }
+            world.scheduleTick(intake, Fluids.WATER, 1);
         } else {
             var newState = fluidState.createLegacyBlock().setValue(LiquidBlock.LEVEL, 14);
 
             var newFluidState = newState.getFluidState();
 
             if (newFluidState.getType() instanceof FlowingFluid flowing && world instanceof ServerLevel serverWorld) {
-                var potentiallyFilled = flowing.getNewLiquid(serverWorld, outputPos, newState);
+                var potentiallyFilled = flowing.getNewLiquid(serverWorld, intake, newState);
 
                 // Check if we'd immediately become the same fluid again.
                 if (potentiallyFilled.equals(fluidState)) {
@@ -163,7 +183,9 @@ public class OpenEndedPipe extends FlowSource {
                 }
             }
 
-            world.setBlock(outputPos, newState, Block.UPDATE_ALL);
+            if (!world.setBlock(intake, newState, Block.UPDATE_ALL)) {
+                return FluidStack.EMPTY;
+            }
         }
 
         return stack;
@@ -268,36 +290,114 @@ public class OpenEndedPipe extends FlowSource {
 
         @Override
         public FluidStack getStack(int slot) {
-            if (slot > 1) {
-                return FluidStack.EMPTY;
-            }
+            // Slot 1 is a view, not a second physical buffer. Reading a flow for
+            // discovery, filtering or iteration must never pick up a source.
             if (slot == 0) {
                 return stack;
             }
-            if (stack == FluidStack.EMPTY) {
-                stack = removeFluidFromSpace(false);
-                if (!stack.isEmpty()) {
-                    setMaxSize(stack, BucketFluidInventory.CAPACITY);
-                }
-                return stack;
-            }
-            return FluidStack.EMPTY;
+            return slot == 1 && stack.isEmpty() ? removeFluidFromSpace(true) : FluidStack.EMPTY;
         }
 
         @Override
-        public int count(FluidStack target, int maxAmount, Direction side) {
-            int amount = stack.getAmount();
-            if (amount == 0 || matches(stack, target)) {
-                if (amount >= maxAmount) {
-                    return maxAmount;
-                }
-                FluidStack worldFluid = removeFluidFromSpace(true);
-                if (matches(worldFluid, target)) {
-                    amount += worldFluid.getAmount();
-                }
-                return Math.min(amount, maxAmount);
+        public FluidStack countAny(int maxAmount) {
+            return countAny(maxAmount, null);
+        }
+
+        @Override
+        public FluidStack countAny(@Nullable Direction side) {
+            return countAny(Integer.MAX_VALUE, side);
+        }
+
+        @Override
+        public FluidStack countAny(int maxAmount, @Nullable Direction side) {
+            return count(fluid -> true, maxAmount, side);
+        }
+
+        @Override
+        public FluidStack count(Predicate<FluidStack> predicate, @Nullable Direction side) {
+            return count(predicate, Integer.MAX_VALUE, side);
+        }
+
+        @Override
+        public FluidStack count(Predicate<FluidStack> predicate, int limit, @Nullable Direction side) {
+            FluidStack available = stack.isEmpty() ? getStack(1) : stack;
+            if (limit <= 0 || available.isEmpty() || !predicate.test(available)) {
+                return FluidStack.EMPTY;
             }
-            return 0;
+            return onExtract(available.directCopy(Math.min(limit, available.getAmount())));
+        }
+
+        @Override
+        public int count(FluidStack target, int limit, @Nullable Direction side) {
+            FluidStack available = stack.isEmpty() ? getStack(1) : stack;
+            return matches(available, target) ? Math.min(limit, available.getAmount()) : 0;
+        }
+
+        @Override
+        public int extract(FluidStack target, int limit, @Nullable Direction side) {
+            return extract(fluid -> matches(fluid, target), limit, side).getAmount();
+        }
+
+        @Override
+        public FluidStack extractAny() {
+            return extractAny(Integer.MAX_VALUE);
+        }
+
+        @Override
+        public FluidStack extractAny(int limit) {
+            return extract(fluid -> true, limit);
+        }
+
+        @Override
+        public FluidStack extract(Predicate<FluidStack> predicate, @Nullable Direction side) {
+            return extract(predicate, Integer.MAX_VALUE, side);
+        }
+
+        @Override
+        public FluidStack extract(Predicate<FluidStack> predicate, int limit, @Nullable Direction side) {
+            return draw(count(predicate, limit, side));
+        }
+
+        @Override
+        public boolean preciseExtract(FluidStack target, @Nullable Direction side) {
+            return target.isEmpty() || !preciseExtract(fluid -> matches(fluid, target), target.getAmount(), side).isEmpty();
+        }
+
+        @Override
+        public FluidStack preciseExtract(Predicate<FluidStack> predicate, int limit, @Nullable Direction side) {
+            FluidStack request = count(predicate, limit, side);
+            return request.getAmount() == limit ? draw(request) : FluidStack.EMPTY;
+        }
+
+        @Override
+        public FluidStack removeStack(int slot) {
+            return removeStack(slot, Integer.MAX_VALUE);
+        }
+
+        @Override
+        public FluidStack removeStack(int slot, int amount) {
+            return slot == (stack.isEmpty() ? 1 : 0) ? extractAny(amount) : FluidStack.EMPTY;
+        }
+
+        private FluidStack draw(FluidStack request) {
+            if (request.isEmpty()) {
+                return FluidStack.EMPTY;
+            }
+            if (stack.isEmpty()) {
+                setStack(0, removeFluidFromSpace(false));
+            }
+            if (!matches(stack, request) || stack.getAmount() < request.getAmount()) {
+                return FluidStack.EMPTY;
+            }
+            stack.decrement(request.getAmount());
+            if (stack.isEmpty()) {
+                stack = FluidStack.EMPTY;
+            }
+            // A partial draw increases the buffer, but it isn't an insertion:
+            // don't fire discharge effects or spill the remainder back out.
+            wasPulling = true;
+            previousAmount = stack.getAmount();
+            return request;
         }
 
         @Override
@@ -314,22 +414,18 @@ public class OpenEndedPipe extends FlowSource {
             if (slot != 0 || !provideFluidToSpace(resource, true)) {
                 return false;
             }
-            if (!stack.isEmpty() && !matches(stack, resource)) {
-                stack = FluidStack.EMPTY;
-            }
-            return true;
+            return stack.isEmpty() || matches(stack, resource);
         }
 
         @Override
-        public boolean canExtract(int slot, FluidStack stack, Direction dir) {
-            return world != null && world.isLoaded(outputPos);
+        public boolean canExtract(int slot, FluidStack stack, @Nullable Direction dir) {
+            FluidStack available = getStack(slot);
+            return !available.isEmpty() && matches(available, stack);
         }
 
         @Override
         public void setStack(int slot, FluidStack stack) {
-            // Slot 1 exposes a freshly drawn bucket through the same buffer as slot 0.
-            // Extraction clears the slot it read, not necessarily slot 0.
-            if (slot != 0 && (slot != 1 || !stack.isEmpty())) {
+            if (slot != 0) {
                 return;
             }
             if (stack != FluidStack.EMPTY) {

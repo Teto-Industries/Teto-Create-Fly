@@ -20,14 +20,25 @@ public final class SchematicBlockStates {
         }
         // Structure DFU doesn't know about modded block entity payloads. Limit renames to
         // known block states: Name and Properties also occur in unrelated NBT (e.g. profiles).
-        nbt.getListOrEmpty("blocks").compoundStream().forEach(block -> block.getCompound("nbt").ifPresent(data -> {
-            if (data.get("LastKnownPosition") instanceof LongTag packed) {
-                data.store("LastKnownPosition", BlockPos.CODEC, BlockPos.of(packed.longValue()));
+        nbt.getListOrEmpty("blocks").compoundStream().forEach(block ->
+            block.getCompound("nbt").ifPresent(SchematicBlockStates::upgradeBlockEntity));
+    }
+
+    private static void upgradeBlockEntity(CompoundTag data) {
+        switch (data.getStringOr("id", "")) {
+            case "create:redstone_link", "simulated:directional_linked_receiver", "simulated:modulating_linked_receiver" -> {
+                if (data.get("LastKnownPosition") instanceof LongTag packed) {
+                    data.store("LastKnownPosition", BlockPos.CODEC, BlockPos.of(packed.longValue()));
+                }
             }
-            data.getCompound("Material").ifPresent(SchematicBlockStates::upgradeBlockState);
-            data.getCompound("simulated_legacy_data").flatMap(legacy -> legacy.getCompound("Material"))
-                .ifPresent(SchematicBlockStates::upgradeBlockState);
-        }));
+            case "create:copycat", "create:water_wheel", "create:large_water_wheel" ->
+                data.getCompound("Material").ifPresent(SchematicBlockStates::upgradeBlockState);
+            case "simulated:steering_wheel" -> {
+                data.getCompound("Material").ifPresent(SchematicBlockStates::upgradeBlockState);
+                data.getCompound("simulated_legacy_data").flatMap(legacy -> legacy.getCompound("Material"))
+                    .ifPresent(SchematicBlockStates::upgradeBlockState);
+            }
+        }
     }
 
     private static void upgradePalette(ListTag palette) {
@@ -41,7 +52,9 @@ public final class SchematicBlockStates {
         state.put(StateHolder.ID_TAG, state.remove(NbtUtils.LEGACY_BLOCK_STATE_ID_TAG));
         state.getCompound(NbtUtils.LEGACY_BLOCKSTATE_PROPERTY_TAG).ifPresent(properties -> {
             state.remove(NbtUtils.LEGACY_BLOCKSTATE_PROPERTY_TAG);
-            state.put(StateHolder.PROPERTIES_TAG, properties);
+            if (!state.contains(StateHolder.PROPERTIES_TAG)) {
+                state.put(StateHolder.PROPERTIES_TAG, properties);
+            }
         });
     }
 }

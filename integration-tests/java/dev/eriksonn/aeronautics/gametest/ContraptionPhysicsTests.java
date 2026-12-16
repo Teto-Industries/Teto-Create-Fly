@@ -1,6 +1,7 @@
 package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.content.contraptions.ControlledContraptionEntity;
 import com.zurrtum.create.content.contraptions.IControlContraption.RotationMode;
 import com.zurrtum.create.foundation.blockEntity.behaviour.scrollValue.ServerScrollValueBehaviour;
 import com.zurrtum.create.content.contraptions.bearing.MechanicalBearingBlockEntity;
@@ -11,7 +12,9 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 
@@ -70,15 +73,52 @@ public final class ContraptionPhysicsTests {
                         throw helper.assertionException("Wrong plot-local quarter turn: center=" + center + ", east=" + east);
                     }
                     rotor.setAngle(0);
-                    bearing.disassemble();
-                    helper.runAfterDelay(3, () -> {
-                        if (child.sable$isValid() || !plot.getContraptions().isEmpty()
-                                || !level.getBlockState(pivot.above().east()).equals(sail)
+                    checkLiveEdit(helper, rotor, child, () -> {
+                        if (plot.getContraptions().size() != 1 || !plot.getContraptions().contains(child)
                                 || !(Math.abs(original - body.getMassTracker().getMass()) < 1e-6)) {
-                            throw helper.assertionException("Bearing did not return both sails and release child mass");
+                            throw helper.assertionException("Edited rotor lost its parent or duplicated mass");
                         }
-                        helper.succeed();
+                        bearing.disassemble();
+                        helper.runAfterDelay(3, () -> {
+                            if (child.sable$isValid() || !plot.getContraptions().isEmpty()
+                                    || !level.getBlockState(pivot.above().east()).equals(sail)
+                                    || !(Math.abs(original - body.getMassTracker().getMass()) < 1e-6)) {
+                                throw helper.assertionException("Bearing did not return both sails and release child mass");
+                            }
+                            helper.succeed();
+                        });
                     });
+                });
+            });
+        });
+    }
+
+    private static void checkLiveEdit(GameTestHelper helper, ControlledContraptionEntity rotor,
+                                      KinematicContraption child, Runnable done) {
+        var tip = BlockPos.ZERO.east();
+        var saved = rotor.getContraption().getBlocks().get(tip);
+        var original = child.sable$getMassTracker();
+        // Use the same state-change path as a moving door, with a measurable change in bounds.
+        rotor.setBlock(tip, new StructureBlockInfo(tip, Blocks.AIR.defaultBlockState(), null));
+        helper.runAfterDelay(3, () -> {
+            var bounds = new BoundingBox3i();
+            child.sable$getLocalBounds(bounds);
+            var reduced = child.sable$getMassTracker();
+            if (bounds.maxX() != 0 || child.sable$liftProviders().size() != 1
+                    || !(Math.abs(2 * reduced.getMass() - original.getMass()) < 1e-6)) {
+                throw helper.assertionException("Removed sail still affects contraption physics");
+            }
+            helper.runAfterDelay(2, () -> {
+                if (child.sable$getMassTracker() != reduced) {
+                    throw helper.assertionException("Unchanged contraption rebuilt its physics");
+                }
+                rotor.setBlock(tip, saved);
+                helper.runAfterDelay(3, () -> {
+                    child.sable$getLocalBounds(bounds);
+                    if (bounds.maxX() != 1 || !child.sable$liftProviders().containsKey(tip)) {
+                        throw helper.assertionException("Restored sail missing from contraption physics");
+                    }
+                    done.run();
                 });
             });
         });

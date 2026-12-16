@@ -37,7 +37,8 @@ public final class RaftIntakeTests {
             var handler = intake.provideHandler();
             int bucket = BucketFluidInventory.CAPACITY;
             var request = new FluidStack(Fluids.WATER, bucket);
-            if (handler.count(request, bucket) != bucket || !level.getFluidState(water).isSource()) {
+            if (handler.countAny(81).getAmount() != 81 || handler.count(request, bucket) != bucket
+                    || !level.getFluidState(water).isSource() || !handler.getStack(0).isEmpty()) {
                 throw helper.assertionException("Preview must see one intact world source");
             }
             int taken = handler.extract(request, bucket);
@@ -48,7 +49,8 @@ public final class RaftIntakeTests {
             raft.logicalPose().position().add(3, 0, 0);
             raft.updateBoundingBox();
             level.setBlockAndUpdate(water, Blocks.WATER.defaultBlockState());
-            if (handler.extract(request, bucket) != 0 || !level.getFluidState(water).isSource()
+            if (!handler.countAny().isEmpty() || handler.count(request, bucket) != 0
+                    || handler.extract(request, bucket) != 0 || !level.getFluidState(water).isSource()
                     || !level.getBlockState(dry).is(Blocks.STONE) || !level.isEmptyBlock(plot.below())) {
                 throw helper.assertionException("Retained intake touched the old source or spilled on the plot");
             }
