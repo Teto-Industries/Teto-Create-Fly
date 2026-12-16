@@ -260,6 +260,45 @@ public final class MobileFactoryTests {
         });
     }
 
+    @GameTest(maxTicks = 120)
+    public void outOfRangeDisplayLinkDoesNotWriteToWorldOrigin(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 125, fixture -> {
+            var level = helper.getLevel();
+            var rig = platform(helper, fixture, 125);
+            var source = rig.plot();
+            level.setBlockAndUpdate(source, Blocks.TARGET.defaultBlockState());
+            level.setBlockAndUpdate(source.south(), AllBlocks.DISPLAY_LINK.defaultBlockState()
+                    .setValue(BlockStateProperties.FACING, Direction.SOUTH));
+            var link = (DisplayLinkBlockEntity) level.getBlockEntity(source.south());
+            var target = BlockPos.ZERO.south(4);
+            link.target(target);
+            link.activeSource = AllDisplaySources.REDSTONE_POWER;
+            rig.move();
+
+            var tube = AllBlocks.NIXIE_TUBE.pick(DyeColor.ORANGE).defaultBlockState();
+            for (var pos : List.of(BlockPos.ZERO, target)) {
+                var floor = level.getBlockState(pos.below());
+                var previous = level.getBlockState(pos);
+                fixture.onCleanup(() -> {
+                    level.setBlockAndUpdate(pos, previous);
+                    level.setBlockAndUpdate(pos.below(), floor);
+                });
+                level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+                level.setBlockAndUpdate(pos, tube);
+            }
+            level.setBlockAndUpdate(source, Blocks.TARGET.defaultBlockState().setValue(BlockStateProperties.POWER, 13));
+            link.updateGatheredData();
+            for (var pos : List.of(BlockPos.ZERO, target)) {
+                var text = ((NixieTubeBlockEntity) level.getBlockEntity(pos)).getFullText().getString();
+                if (!text.equals("0")) throw helper.assertionException("Out-of-range write to " + pos + ": " + text);
+            }
+            if (!link.getTargetPosition().equals(target)) {
+                throw helper.assertionException("Out-of-range link redirected to " + link.getTargetPosition());
+            }
+            helper.succeed();
+        });
+    }
+
     private static void checkDisplay(GameTestHelper helper, BlockPos source, BlockPos tube, int power) {
         var level = helper.getLevel();
         level.setBlockAndUpdate(source, Blocks.TARGET.defaultBlockState().setValue(BlockStateProperties.POWER, power));
