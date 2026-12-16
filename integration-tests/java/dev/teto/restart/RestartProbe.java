@@ -44,6 +44,7 @@ public final class RestartProbe implements ModInitializer {
     private BlockPos plot;
     private BlockPos movingBase;
     private BlockPos anchoredBase;
+    private HangingBelt belt;
 
     @Override
     public void onInitialize() {
@@ -78,6 +79,7 @@ public final class RestartProbe implements ModInitializer {
                     case "disassemble" -> disassemble(level);
                     case "verify" -> {
                         checkCargo(level, GOAL);
+                        HangingBelt.verify(level);
                         for (var base : new BlockPos[]{SWIVEL, MOVING}) {
                             if (bearing(level, base).isAssembled() || !level.getBlockState(base.above()).is(swivelBlock(base))) {
                                 throw new AssertionError("Swivel did not stay disassembled at " + base);
@@ -134,6 +136,8 @@ public final class RestartProbe implements ModInitializer {
         level.setBlockAndUpdate(movingBase.above(), swivelBlock(MOVING).defaultBlockState());
         bearing(level, movingBase).assembleNextTick = true;
 
+        belt = HangingBelt.assemble(level);
+
         // The inverse of SWIVEL: only the base is a body. The stationary plate has no UUID.
         var state = SimBlocks.SWIVEL_BEARING.getDefaultState().setValue(BlockStateProperties.FACING, Direction.UP);
         level.setBlockAndUpdate(ANCHORED, state);
@@ -153,14 +157,15 @@ public final class RestartProbe implements ModInitializer {
         var parent = Sable.HELPER.getContaining(level, movingBase);
         Files.writeString(RECORD, String.join("\n", body.getUniqueId().toString(), Long.toString(plot.asLong()),
                 checkSwivel(level, SWIVEL, SWIVEL), parent.getUniqueId().toString(), Long.toString(movingBase.asLong()),
-                checkSwivel(level, movingBase, MOVING), Long.toString(anchoredBase.asLong()), checkAnchor(level)));
+                checkSwivel(level, movingBase, MOVING), Long.toString(anchoredBase.asLong()),
+                Long.toString(belt.plot().asLong()), belt.check(level), checkAnchor(level)));
     }
 
     private void disassemble(ServerLevel level) throws Exception {
         var record = Files.readAllLines(RECORD);
         var container = SubLevelContainer.getContainer(level);
         body = (ServerSubLevel) container.getSubLevel(UUID.fromString(record.getFirst()));
-        if (body == null || container.getAllSubLevels().size() != 5) {
+        if (body == null || container.getAllSubLevels().size() != 6) {
             throw new AssertionError("Missing or duplicated sub-level " + record.getFirst());
         }
         movingBase = BlockPos.of(Long.parseLong(record.get(4)));
@@ -172,6 +177,9 @@ public final class RestartProbe implements ModInitializer {
                 || !checkAnchor(level).equals(record.getLast())) {
             throw new AssertionError("Swivel plate or body identity changed");
         }
+        belt = new HangingBelt(BlockPos.of(Long.parseLong(record.get(7))));
+        if (!belt.check(level).equals(record.get(8))) throw new AssertionError("Suspended belt identity changed");
+        belt.disassemble(level);
         bearing(level, anchoredBase).disassemble();
         if (!level.isEmptyBlock(ANCHORED)) throw new AssertionError("Terrain plate did not detach");
         var hanging = Sable.HELPER.getContaining(level, anchoredBase);

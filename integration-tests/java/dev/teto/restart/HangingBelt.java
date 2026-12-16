@@ -1,0 +1,72 @@
+package dev.teto.restart;
+
+import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.content.kinetics.belt.BeltBlock;
+import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
+import com.zurrtum.create.content.kinetics.belt.BeltPart;
+import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
+import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.simulated_team.simulated.util.SimAssemblyHelper;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.List;
+
+record HangingBelt(BlockPos plot) {
+    private static final BlockPos LOAD = new BlockPos(12, 300, 12);
+
+    static HangingBelt assemble(ServerLevel level) {
+        var start = LOAD.below().west();
+        var motor = start.north();
+        level.setBlockAndUpdate(LOAD, Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(motor, AllBlocks.CREATIVE_MOTOR.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, Direction.SOUTH));
+        var belt = AllBlocks.BELT.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST);
+        level.setBlockAndUpdate(start, belt.setValue(BeltBlock.PART, BeltPart.START));
+        level.setBlockAndUpdate(start.east(), belt.setValue(BeltBlock.PART, BeltPart.MIDDLE));
+        level.setBlockAndUpdate(start.east(2), belt.setValue(BeltBlock.PART, BeltPart.END));
+        BeltBlock.initBelt(level, start);
+        var rig = SubLevelAssemblyHelper.assembleBlocks(level, LOAD,
+                List.of(LOAD, motor, start, start.east(), start.east(2)), new BoundingBox3i(motor, LOAD.east()));
+        var plot = rig.getPlot().getCenterBlock();
+        ((CreativeMotorBlockEntity) level.getBlockEntity(plot.below().west().north())).generatedSpeed.setValue(48);
+        level.setBlockAndUpdate(LOAD.above(), AllBlocks.STICKER.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, Direction.DOWN));
+        level.setBlockAndUpdate(LOAD.above(2), Blocks.REDSTONE_BLOCK.defaultBlockState());
+        return new HangingBelt(plot);
+    }
+
+    private static void checkDrive(ServerLevel level, BlockPos center) {
+        if (!(level.getBlockEntity(center) instanceof BeltBlockEntity belt) || belt.getSpeed() != 48
+                || !center.west().equals(belt.getController())) {
+            throw new AssertionError("Powered belt lost its drive or controller at " + center);
+        }
+    }
+
+    String check(ServerLevel level) {
+        var rig = Sable.HELPER.getContaining(level, plot);
+        var sticker = level.getBlockEntity(LOAD.above());
+        if (rig == null || rig.logicalPose().transformPosition(Vec3.atCenterOf(plot)).distanceTo(Vec3.atCenterOf(LOAD)) > 0.1
+                || !sticker.getUpdateTag(level.registryAccess()).getBooleanOr("SableHasConstraint", false)) {
+            throw new AssertionError("Sticker did not hold the running belt");
+        }
+        checkDrive(level, plot.below());
+        return rig.getUniqueId().toString();
+    }
+
+    void disassemble(ServerLevel level) {
+        level.removeBlock(LOAD.above(), false);
+        SimAssemblyHelper.disassembleSubLevel(level, Sable.HELPER.getContaining(level, plot), plot, LOAD, Rotation.NONE, false);
+    }
+
+    static void verify(ServerLevel level) {
+        checkDrive(level, LOAD.below());
+    }
+}
