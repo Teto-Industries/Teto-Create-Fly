@@ -1913,36 +1913,67 @@ index 0000000..147ab41
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/mechnical_arm/MechanicalArmBlockEntity.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/mechnical_arm/MechanicalArmBlockEntity.java
 new file mode 100644
-index 0000000..6aa3f46
+index 0000000..6543e21
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/mechnical_arm/MechanicalArmBlockEntity.java
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,59 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.mechnical_arm;
 +
-+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 +import com.zurrtum.create.content.kinetics.mechanicalArm.ArmBlockEntity;
 +import com.zurrtum.create.content.kinetics.mechanicalArm.ArmInteractionPoint;
 +import dev.ryanhcode.sable.Sable;
 +import net.minecraft.core.BlockPos;
++import net.minecraft.nbt.CompoundTag;
++import net.minecraft.nbt.Tag;
++import net.minecraft.world.level.ChunkPos;
 +import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Unique;
 +import org.spongepowered.asm.mixin.injection.At;
 +import org.spongepowered.asm.mixin.injection.Inject;
 +import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 +
 +@Mixin(ArmBlockEntity.class)
 +abstract class MechanicalArmBlockEntity {
-+    // Saved points and packet data do not necessarily pass through the client placement tool.
-+    @ModifyReturnValue(method = "decodePoint", at = @At("RETURN"))
-+    private ArmInteractionPoint sable$localPoint(ArmInteractionPoint point) {
-+        if (point == null) return null;
++    // The point codec reads block state during parsing, before decodePoint returns.
++    @Unique
++    private static ChunkPos sable$localChunk(ArmBlockEntity arm, Tag tag) {
++        if (!(tag instanceof CompoundTag point)) return null;
++        var offset = point.read("Pos", BlockPos.CODEC).orElse(null);
++        if (offset == null) return null;
++        var chunk = ChunkPos.containing(arm.getBlockPos().offset(offset));
++        return Sable.HELPER.getContaining(arm) == Sable.HELPER.getContaining(arm.getLevel(), chunk) ? chunk : null;
++    }
++
++    @Unique
++    private static boolean sable$loaded(ArmBlockEntity arm, ChunkPos chunk) {
++        var body = Sable.HELPER.getContaining(arm);
++        if (body == null) return arm.getLevel().getChunkSource().hasChunk(chunk.x(), chunk.z());
++        // ClientChunkCache substitutes an empty chunk even for a missing plot chunk.
++        var plot = body.getPlot();
++        return plot.getChunk(plot.toLocal(chunk)) != null;
++    }
++
++    @Inject(method = "decodePoint", at = @At("HEAD"), cancellable = true)
++    private void sable$rejectInvalidPoint(Tag tag, CallbackInfoReturnable<ArmInteractionPoint> cir) {
 +        var arm = (ArmBlockEntity) (Object) this;
-+        return Sable.HELPER.getContaining(arm) == Sable.HELPER.getContaining(arm.getLevel(), point.getPos()) ? point : null;
++        var chunk = sable$localChunk(arm, tag);
++        if (chunk == null || !sable$loaded(arm, chunk)) cir.setReturnValue(null);
 +    }
 +
 +    @Inject(method = "isAreaActuallyLoaded", at = @At("HEAD"), cancellable = true)
-+    private void sable$allowSparsePlot(BlockPos center, int range, CallbackInfoReturnable<Boolean> cir) {
-+        ArmBlockEntity arm = (ArmBlockEntity) (Object) this;
-+        if (Sable.HELPER.getContaining(arm.getLevel(), center) != null) cir.setReturnValue(true);
++    private void sable$checkPointChunks(BlockPos center, int range, CallbackInfoReturnable<Boolean> cir) {
++        var arm = (ArmBlockEntity) (Object) this;
++        if (arm.interactionPointTag == null) return;
++        // Defer before Create clears either list. Foreign points must not stall local ones.
++        for (Tag tag : arm.interactionPointTag) {
++            var chunk = sable$localChunk(arm, tag);
++            if (chunk != null && !sable$loaded(arm, chunk)) {
++                cir.setReturnValue(false);
++                return;
++            }
++        }
++        // Sparse plots need only the referenced chunks. Keep Create's area check on terrain.
++        if (Sable.HELPER.getContaining(arm) != null) cir.setReturnValue(true);
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/mechnical_arm/MechanicalArmSublevelFailure.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/mechnical_arm/MechanicalArmSublevelFailure.java

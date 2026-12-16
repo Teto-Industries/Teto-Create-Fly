@@ -139,6 +139,41 @@ public final class MobileFactoryTests {
     }
 
     @GameTest(maxTicks = 120)
+    public void armWaitsForOnboardChunkWithoutLoadingForeignDepot(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 120, fixture -> {
+            var level = helper.getLevel();
+            var rig = platform(helper, fixture, 120);
+            var arm = rig.plot().east(5);
+            var local = arm.east(3); // First block of the adjacent plot chunk.
+            var foreign = new BlockPos(1234567, 90, 1234567);
+            var depot = AllBlocks.DEPOT.defaultBlockState();
+            for (int i = 1; i <= 5; i++) {
+                level.setBlockAndUpdate(rig.plot().east(i).below(), Blocks.SPRUCE_PLANKS.defaultBlockState());
+            }
+            level.setBlockAndUpdate(arm, AllBlocks.MECHANICAL_ARM.defaultBlockState());
+            var machine = (ArmBlockEntity) level.getBlockEntity(arm);
+            var points = List.of(ArmInteractionPoint.create(level, foreign, depot), ArmInteractionPoint.create(level, local, depot));
+            machine.interactionPointTag = new ArmPlacementPacket(points, arm).tag();
+            helper.runAfterDelay(5, () -> {
+                if (level.isLoaded(local) || level.isLoaded(foreign)) {
+                    throw helper.assertionException("Arm loaded a missing chunk while resolving saved points");
+                }
+                rig.body().getPlot().ensureChunkFor(local);
+                for (int i = 1; i <= 3; i++) {
+                    level.setBlockAndUpdate(arm.east(i).below(), Blocks.SPRUCE_PLANKS.defaultBlockState());
+                }
+                level.setBlockAndUpdate(local, depot);
+            });
+            helper.runAfterDelay(15, () -> {
+                if (level.isLoaded(foreign) || machine.outputs.size() != 1 || !machine.outputs.getFirst().getPos().equals(local)) {
+                    throw helper.assertionException("Expected deferred onboard depot only, without loading terrain");
+                }
+                helper.succeed();
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 120)
     public void armKeepsOnboardDepotAndRejectsNearbyWorldDepot(GameTestHelper helper) {
         PhysicsTestChunk.run(helper, 100, fixture -> {
             var level = helper.getLevel();
