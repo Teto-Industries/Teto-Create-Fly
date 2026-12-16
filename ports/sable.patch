@@ -1033,6 +1033,197 @@ index 0000000..f332e0e
 +        return !this.sable$blocked && Math.abs(this.sable$getPropSpeed()) > 0.01f;
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockEntityMixin.java
+new file mode 100644
+index 0000000..9e32220
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockEntityMixin.java
+@@ -0,0 +1,51 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.harvester;
++
++import com.zurrtum.create.catnip.animation.LerpedFloat;
++import com.zurrtum.create.content.contraptions.actors.harvester.HarvesterBlockEntity;
++import com.zurrtum.create.foundation.blockEntity.CachedRenderBBBlockEntity;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.harvester.HarvesterReel;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.harvester.HullHarvester;
++import dev.ryanhcode.sable.sublevel.ServerSubLevel;
++import net.minecraft.core.BlockPos;
++import net.minecraft.util.Mth;
++import net.minecraft.world.level.block.entity.BlockEntityType;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Unique;
++
++@Mixin(HarvesterBlockEntity.class)
++abstract class HarvesterBlockEntityMixin extends CachedRenderBBBlockEntity implements BlockEntitySubLevelActor, HarvesterReel {
++    @Unique private BlockPos sable$previousPos;
++    @Unique private final LerpedFloat sable$reel = LerpedFloat.angular();
++
++    protected HarvesterBlockEntityMixin(BlockEntityType<?> type, BlockPos pos, BlockState state) {
++        super(type, pos, state);
++    }
++
++    @Override
++    public void sable$tick(ServerSubLevel subLevel) {
++        var center = Vec3.atCenterOf(getBlockPos());
++        var blade = HullHarvester.INSTANCE;
++        BlockPos target = Sable.HELPER.runIncludingSubLevels(level, center, false, subLevel, (plot, pos) ->
++                level.hasChunkAt(pos) && blade.isValidCrop(level, pos, level.getBlockState(pos)) ? pos : null);
++        // Remember empty cells too. The world fallback lets Create cut non-crops such as cane.
++        if (target == null) target = BlockPos.containing(subLevel.logicalPose().transformPosition(center));
++        if (target.equals(sable$previousPos) || !level.hasChunkAt(target)) return;
++        sable$previousPos = target;
++        blade.harvest(this, target);
++    }
++
++    @Override
++    public void sable$tickReel() {
++        double speed = Sable.HELPER.getVelocity(level, Vec3.atCenterOf(getBlockPos())).length();
++        sable$reel.chase(sable$reel.getValue() + speed * 5, 20, LerpedFloat.Chaser.LINEAR).tickChaser();
++    }
++
++    @Override
++    public float sable$reelRadians(float partialTick) {
++        return sable$reel.getValue(partialTick) * Mth.DEG_TO_RAD;
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockMixin.java
+new file mode 100644
+index 0000000..a1821e8
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockMixin.java
+@@ -0,0 +1,24 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.harvester;
++
++import com.zurrtum.create.content.contraptions.actors.harvester.HarvesterBlock;
++import com.zurrtum.create.content.contraptions.actors.harvester.HarvesterBlockEntity;
++import com.zurrtum.create.foundation.block.IBE;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.harvester.HarvesterReel;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import net.minecraft.world.level.block.entity.BlockEntityTicker;
++import net.minecraft.world.level.block.entity.BlockEntityType;
++import net.minecraft.world.level.block.state.BlockState;
++import org.spongepowered.asm.mixin.Mixin;
++
++@Mixin(HarvesterBlock.class)
++abstract class HarvesterBlockMixin implements IBE<HarvesterBlockEntity> {
++    @Override
++    public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
++        if (!level.isClientSide() || type != getBlockEntityType()) return null;
++        return (world, pos, current, entity) -> {
++            if (!entity.hasLevel()) entity.setLevel(world);
++            ((HarvesterReel) entity).sable$tickReel();
++        };
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterMovementBehaviourMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterMovementBehaviourMixin.java
+new file mode 100644
+index 0000000..f011a3c
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterMovementBehaviourMixin.java
+@@ -0,0 +1,28 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.harvester;
++
++import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.zurrtum.create.content.contraptions.actors.harvester.HarvesterMovementBehaviour;
++import com.zurrtum.create.content.contraptions.behaviour.MovementContext;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.harvester.HullHarvester;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++
++@Mixin(HarvesterMovementBehaviour.class)
++abstract class HarvesterMovementBehaviourMixin {
++    @WrapMethod(method = "visitNewPosition")
++    private void sable$checkAllPositions(MovementContext context, BlockPos pos, Operation<Void> original) {
++        if ((Object) this instanceof HullHarvester || context.world.isClientSide()) {
++            original.call(context, pos);
++            return;
++        }
++        var entity = context.contraption.entity;
++        var source = entity == null ? Sable.HELPER.getContaining(context.world, pos) : Sable.HELPER.getContaining(entity);
++        Sable.HELPER.runIncludingSubLevels(context.world, Vec3.atCenterOf(pos), true, source, (plot, target) -> {
++            if (context.world.hasChunkAt(target)) original.call(context, target);
++            return null;
++        });
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterRendererMixin.java
+new file mode 100644
+index 0000000..41f8bae
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterRendererMixin.java
+@@ -0,0 +1,20 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.harvester;
++
++import com.zurrtum.create.client.content.contraptions.actors.harvester.HarvesterRenderer;
++import com.zurrtum.create.content.contraptions.actors.harvester.HarvesterBlockEntity;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.harvester.HarvesterReel;
++import net.minecraft.client.renderer.feature.ModelFeatureRenderer.CrumblingOverlay;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++@Mixin(HarvesterRenderer.class)
++abstract class HarvesterRendererMixin {
++    @Inject(method = "extractRenderState(Lcom/zurrtum/create/content/contraptions/actors/harvester/HarvesterBlockEntity;Lcom/zurrtum/create/client/content/contraptions/actors/harvester/HarvesterRenderer$HarvesterRenderState;FLnet/minecraft/world/phys/Vec3;Lnet/minecraft/client/renderer/feature/ModelFeatureRenderer$CrumblingOverlay;)V", at = @At("TAIL"))
++    private void sable$animateReel(HarvesterBlockEntity blade, HarvesterRenderer.HarvesterRenderState state,
++                                   float partialTick, Vec3 camera, CrumblingOverlay overlay, CallbackInfo ci) {
++        if (blade.getAnimatedSpeed() == 0) state.xRadians = ((HarvesterReel) blade).sable$reelRadians(partialTick);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterVisualMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterVisualMixin.java
+new file mode 100644
+index 0000000..152a07b
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterVisualMixin.java
+@@ -0,0 +1,38 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.harvester;
++
++import com.zurrtum.create.client.content.contraptions.actors.harvester.HarvesterVisual;
++import com.zurrtum.create.client.content.kinetics.base.Radians;
++import com.zurrtum.create.client.flywheel.api.visual.DynamicVisual;
++import com.zurrtum.create.client.flywheel.api.visualization.VisualizationContext;
++import com.zurrtum.create.client.flywheel.lib.instance.OrientedInstance;
++import com.zurrtum.create.client.flywheel.lib.visual.AbstractBlockEntityVisual;
++import com.zurrtum.create.client.flywheel.lib.visual.SimpleDynamicVisual;
++import com.zurrtum.create.content.contraptions.actors.harvester.HarvesterBlock;
++import com.zurrtum.create.content.contraptions.actors.harvester.HarvesterBlockEntity;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.harvester.HarvesterReel;
++import org.spongepowered.asm.mixin.Final;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++
++@Mixin(HarvesterVisual.class)
++abstract class HarvesterVisualMixin extends AbstractBlockEntityVisual<HarvesterBlockEntity> implements SimpleDynamicVisual {
++    @Shadow @Final private OrientedInstance harvester;
++    @Unique private float sable$lastAngle;
++
++    protected HarvesterVisualMixin(VisualizationContext ctx, HarvesterBlockEntity blade, float partialTick) {
++        super(ctx, blade, partialTick);
++    }
++
++    @Override
++    public void beginFrame(DynamicVisual.Context ctx) {
++        float angle = ((HarvesterReel) blockEntity).sable$reelRadians(ctx.partialTick());
++        if (angle == sable$lastAngle) return;
++        sable$lastAngle = angle;
++        float yaw = Radians.horizontal(blockState.getValue(HarvesterBlock.FACING));
++        // OrientedInstance has only one pivot: move it to the reel axis, compensating for yaw around block center.
++        var offset = new org.joml.Vector3f(0, -0.125f, 0.0625f).rotateY(yaw);
++        harvester.position(visualPos).translatePosition(offset.x, 0, offset.z - 0.0625f)
++                .pivot(0.5f, 0.375f, 0.5625f).rotationYXZ(yaw, angle, 0).setChanged();
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/redstone_contacts/AllBlockEntityTypesMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/redstone_contacts/AllBlockEntityTypesMixin.java
 new file mode 100644
 index 0000000..d7f982f
@@ -3439,6 +3630,52 @@ index 0000000..32be9ab
 +                }
 +            }
 +        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/harvester/HarvesterReel.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/harvester/HarvesterReel.java
+new file mode 100644
+index 0000000..53a3983
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/harvester/HarvesterReel.java
+@@ -0,0 +1,6 @@
++package dev.ryanhcode.sable.mixinhelpers.compatibility.create.harvester;
++
++public interface HarvesterReel {
++    void sable$tickReel();
++    float sable$reelRadians(float partialTick);
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/harvester/HullHarvester.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/harvester/HullHarvester.java
+new file mode 100644
+index 0000000..786901a
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/harvester/HullHarvester.java
+@@ -0,0 +1,28 @@
++package dev.ryanhcode.sable.mixinhelpers.compatibility.create.harvester;
++
++import com.zurrtum.create.content.contraptions.actors.harvester.HarvesterMovementBehaviour;
++import com.zurrtum.create.content.contraptions.behaviour.MovementContext;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.entity.item.ItemEntity;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
++import net.minecraft.world.phys.Vec3;
++
++/** A hull-mounted blade has no Create contraption or mounted storage. */
++public final class HullHarvester extends HarvesterMovementBehaviour {
++    public static final HullHarvester INSTANCE = new HullHarvester();
++
++    public void harvest(BlockEntity blade, BlockPos target) {
++        var info = new StructureBlockInfo(blade.getBlockPos(), blade.getBlockState(), null);
++        visitNewPosition(new MovementContext(blade.getLevel(), info, null), target);
++    }
++
++    @Override
++    public void collectOrDropItem(MovementContext context, ItemStack stack) {
++        if (stack.isEmpty()) return;
++        // Sable's addFreshEntity hook projects the drop and rotates its motion once.
++        var center = Vec3.atCenterOf(context.localPos);
++        context.world.addFreshEntity(new ItemEntity(context.world, center.x, center.y, center.z, stack));
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/redstone_contact/RedstoneContactBlockEntity.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/redstone_contact/RedstoneContactBlockEntity.java
@@ -7058,7 +7295,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..6ce58df 100644
+index 039132e..7afa446 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -7069,7 +7306,13 @@ index 039132e..6ce58df 100644
    "client": [
      "block_decal_render.LevelExtractorMixin",
      "block_decal_render.LevelRendererMixin",
-@@ -22,10 +23,14 @@
+@@ -18,14 +19,20 @@
+     "clip_overwrite.GameRendererMixin",
+     "clip_overwrite.LocalPlayerMixin",
+     "compatibility.create.ValueBoxMixin",
++    "compatibility.create.harvester.HarvesterRendererMixin",
++    "compatibility.create.harvester.HarvesterVisualMixin",
+     "compatibility.create.GhostBlockRendererMixin",
      "compatibility.create.TransparentGhostBlockRendererMixin",
      "compatibility.create.AABBOutlineMixin",
      "compatibility.create.BlockClusterOutlineMixin",
@@ -7084,7 +7327,7 @@ index 039132e..6ce58df 100644
      "compatibility.create.SuperGlueSelectionHandlerMixin",
      "entity.entities_stick_sublevels.ClientPacketListenerMixin",
      "entity.entities_stick_sublevels.EntityHitboxDebugRendererMixin",
-@@ -51,6 +56,7 @@
+@@ -51,6 +58,7 @@
      "particle.ParticleGroupMixin",
      "particle.ParticleMixin",
      "particle.SuspendedParticleMixin",
@@ -7092,7 +7335,7 @@ index 039132e..6ce58df 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -67,6 +73,9 @@
+@@ -67,6 +75,9 @@
      "sublevel_render.RenderSectionMixin",
      "sublevel_render.block_entity_render.LevelExtractorMixin",
      "sublevel_render.block_entity_render.LevelRendererMixin",
@@ -7102,7 +7345,7 @@ index 039132e..6ce58df 100644
      "sublevel_render.impl.vanilla.ChunkSectionsToRenderMixin",
      "sublevel_render.impl.vanilla.CompileTaskMixin",
      "sublevel_render.impl.vanilla.LevelRendererMixin",
-@@ -77,6 +86,10 @@
+@@ -77,6 +88,10 @@
      "sublevel_sounds.ClientLevelMixin",
      "sublevel_sounds.SoundEngineMixin",
      "toast.IntegratedServerMixin",
@@ -7113,10 +7356,13 @@ index 039132e..6ce58df 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +109,26 @@
+@@ -96,10 +111,29 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
++    "compatibility.create.harvester.HarvesterBlockMixin",
++    "compatibility.create.harvester.HarvesterBlockEntityMixin",
++    "compatibility.create.harvester.HarvesterMovementBehaviourMixin",
 +    "compatibility.create.belt.BeltBlockMixin",
 +    "compatibility.create.belt.BeltBlockEntityMixin",
 +    "compatibility.create.fans_provide_force.EncasedFanBlockEntityMixin",
@@ -7140,7 +7386,7 @@ index 039132e..6ce58df 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +218,7 @@
+@@ -189,6 +223,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -7148,7 +7394,7 @@ index 039132e..6ce58df 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +233,7 @@
+@@ -203,6 +238,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -7156,7 +7402,7 @@ index 039132e..6ce58df 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +243,8 @@
+@@ -212,6 +248,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
