@@ -339,10 +339,10 @@ index 63f9019..26145ab 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..1a58926 100644
+index d94a701..ab70d47 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,45 @@
+@@ -6,16 +6,46 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -367,6 +367,7 @@ index d94a701..1a58926 100644
 +      "dev.eriksonn.aeronautics.gametest.ContraptionPhysicsTests",
 +      "dev.eriksonn.aeronautics.gametest.ExcavatorTests",
 +      "dev.eriksonn.aeronautics.gametest.SteeringPlaneTests",
++      "dev.eriksonn.aeronautics.gametest.DockingMachineTests",
 +      "dev.eriksonn.aeronautics.gametest.WheelGameTests"
      ],
      "fabric-client-gametest": [
@@ -2597,6 +2598,143 @@ index 58ae01e..2b7f643 100644
                  level.removeBlock(pairedConnectorPos, isMoving);
              }
          }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorDuoInventory.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorDuoInventory.java
+index bbacaf9..87cfe53 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorDuoInventory.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorDuoInventory.java
+@@ -13,22 +13,36 @@ import java.util.List;
+ import java.util.Set;
+
+ public class DockingConnectorDuoInventory implements AbstractContainer {
++    private final DockingConnectorBlockEntity source;
++    private final DockingConnectorBlockEntity destination;
+     private final DockingConnectorSoloInventory ourInventory;
+     private final DockingConnectorSoloInventory theirInventory;
+
+     public DockingConnectorDuoInventory(final DockingConnectorBlockEntity ourConnector, final DockingConnectorBlockEntity theirConnector) {
++        this.source = ourConnector;
++        this.destination = theirConnector;
+         this.ourInventory = ourConnector.inventory;
+         this.theirInventory = theirConnector.inventory;
+     }
+
++    private boolean connected() {
++        return this.source.isLocked() && this.source.getOtherConnector() == this.destination
++                && this.destination.getOtherConnector() == this.source;
++    }
++
++    @Override
++    public boolean canPlaceItem(int slot, ItemStack stack) {
++        return slot == 0 && this.connected();
++    }
++
+     @Override
+     public int insertGeneral(final ItemInfoWrapper info, final int amountToInsert, final boolean simulate) {
+-        return this.theirInventory.insertGeneral(info, amountToInsert, simulate);
++        return this.connected() ? this.theirInventory.insertGeneral(info, amountToInsert, simulate) : 0;
+     }
+
+     @Override
+     public ItemStack insertSlot(final ItemStack stack, final int slot, final boolean simulate) {
+-        if (slot == 0) {
++        if (slot == 0 && this.connected()) {
+             return this.theirInventory.insertSlot(stack, 0, simulate);
+         }
+         return stack;
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorSoloInventory.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorSoloInventory.java
+index d4d99fe..e6bf01a 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorSoloInventory.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorSoloInventory.java
+@@ -2,6 +2,7 @@ package dev.simulated_team.simulated.content.blocks.docking_connector;
+
+ import dev.simulated_team.simulated.multiloader.inventory.ItemInfoWrapper;
+ import dev.simulated_team.simulated.multiloader.inventory.SingleSlotContainer;
++import net.minecraft.world.item.ItemStack;
+
+ public class DockingConnectorSoloInventory extends SingleSlotContainer {
+     private boolean allowsInsertion = false;
+@@ -17,6 +18,12 @@ public class DockingConnectorSoloInventory extends SingleSlotContainer {
+         this.allowsInsertion = false;
+     }
+
++    // A cached solo view is always local output, never a path into the opposite dock.
++    @Override
++    public boolean canPlaceItem(int slot, ItemStack stack) {
++        return false;
++    }
++
+     @Override
+     public boolean canInsertItem(final ItemInfoWrapper info) {
+         return this.allowsInsertion;
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorTank.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorTank.java
+index 0afb169..4cb0529 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorTank.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorTank.java
+@@ -1,9 +1,7 @@
+ package dev.simulated_team.simulated.content.blocks.docking_connector;
+
+-import dev.simulated_team.simulated.multiloader.tanks.CFluidType;
+ import dev.simulated_team.simulated.multiloader.tanks.SingleTank;
+ import net.minecraft.core.BlockPos;
+-import com.mojang.datafixers.util.Pair;
+ import net.minecraft.world.level.Level;
+ import org.jetbrains.annotations.Nullable;
+
+@@ -12,7 +10,6 @@ public class DockingConnectorTank extends SingleTank {
+     private final DockingConnectorBlockEntity blockEntity;
+     private BlockPos connectedPos;
+     private DockingConnectorTank connectedTank;
+-    private boolean inserting = false;
+
+     public DockingConnectorTank(final DockingConnectorBlockEntity blockEntity) {
+         super(1000);
+@@ -43,44 +40,7 @@ public class DockingConnectorTank extends SingleTank {
+     }
+
+     @Override
+-    public long insert(final CFluidType insertedType, final long maxAmount, final boolean simulate, final Runnable beforeApply) {
+-        if (!this.canInteract()) {
+-            return 0;
+-        }
+-
+-        this.inserting = true;
+-        final long v = calculateInsert(this.connectedTank, insertedType, maxAmount);
+-        if (!simulate) {
+-            if (beforeApply != null) {
+-                beforeApply.run();
+-            }
+-            applyInsert(this.connectedTank, insertedType, v);
+-        }
+-        return v;
+-    }
+-
+-    @Override
+-    public long extract(final CFluidType extractedType, final long maxAmount, final boolean simulate, @Nullable final Runnable beforeApply) {
+-        this.inserting = false;
+-        return super.extract(extractedType, maxAmount, simulate, beforeApply);
+-    }
+-
+-    @Override
+-    public Pair<CFluidType, Long> createSnapshot() {
+-        if (this.inserting && this.canInteract()) {
+-            return Pair.of(this.connectedTank.type, this.connectedTank.amount);
+-        } else {
+-            return super.createSnapshot();
+-        }
+-    }
+-
+-    @Override
+-    public void readSnapshot(final CFluidType type, final long amount) {
+-        if (this.inserting && this.canInteract()) {
+-            this.connectedTank.type = type;
+-            this.connectedTank.amount = amount;
+-        } else {
+-            super.readSnapshot(type, amount);
+-        }
++    public @Nullable SingleTank insertionTarget() {
++        return this.canInteract() ? this.connectedTank : null;
+     }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/PairedDockingConnectorBlock.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/PairedDockingConnectorBlock.java
 index 3c515a4..0b3cfaa 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/PairedDockingConnectorBlock.java
@@ -4469,6 +4607,30 @@ index a8aacf5..b5e635e 100644
          ClientTickEvents.END_CLIENT_TICK.register(SimulatedCommonClientEvents::postClientTick);
          // 心跳：渲染线程每 tick 推进一次。一旦停滞超过阈值，看门狗会把线程栈落盘 ——
          // "卡死但日志里什么都没有"的情况就不再无从下手。
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/fabric/transfer/SingleTankStorage.java b/simulated/src/main/java/dev/simulated_team/simulated/fabric/transfer/SingleTankStorage.java
+index a93b72d..af58131 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/fabric/transfer/SingleTankStorage.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/fabric/transfer/SingleTankStorage.java
+@@ -21,11 +21,16 @@ public final class SingleTankStorage extends SnapshotParticipant<SingleTankStora
+
+     @Override
+     public long insert(final FluidVariant resource, final long maxAmount, final TransactionContext transaction) {
++        // A docking connector inserts into the other end but extracts from its own buffer.
++        // Resolve on every operation: a pipe may keep this Storage across undock/redock.
++        final SingleTank target = this.tank.insertionTarget();
++        if (target == null) return 0;
+         final CFluidType type = new CFluidType(resource.getFluid(), null);
+-        final long inserted = SingleTank.calculateInsert(this.tank, type, maxAmount);
++        final long inserted = SingleTank.calculateInsert(target, type, maxAmount);
+         if (inserted > 0) {
+-            this.updateSnapshots(transaction);
+-            SingleTank.applyInsert(this.tank, type, inserted);
++            // Enlist the actual destination so abort never restores the source or a new peer.
++            (target == this.tank ? this : new SingleTankStorage(target)).updateSnapshots(transaction);
++            SingleTank.applyInsert(target, type, inserted);
+         }
+         return inserted;
+     }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java b/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java
 index fe3290b..67cc5d8 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/index/SimArmInteractions.java
@@ -5347,6 +5509,38 @@ index 45adfc1..d3547e2 100644
 
      @Inject(
              method = "supportsVisualization",
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/multiloader/tanks/SingleTank.java b/simulated/src/main/java/dev/simulated_team/simulated/multiloader/tanks/SingleTank.java
+index 0113c63..8a73453 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/multiloader/tanks/SingleTank.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/multiloader/tanks/SingleTank.java
+@@ -17,6 +17,10 @@ public class SingleTank {
+         this.capacity = SimFluidService.INSTANCE.mbToLoaderUnits(capacity);
+     }
+
++    public @Nullable SingleTank insertionTarget() {
++        return this;
++    }
++
+     // helper methods
+     public static long calculateInsert(final SingleTank tank, final CFluidType insertedType, final long maxAmount) {
+         if (insertedType.equals(tank.type) || tank.type.isBlank()) {
+@@ -54,11 +58,13 @@ public class SingleTank {
+      * @return The amount actually inserted
+      */
+     public long insert(final CFluidType insertedType, final long maxAmount, final boolean simulate, @Nullable final Runnable beforeApply) {
+-        final long v = calculateInsert(this, insertedType, maxAmount);
+-        if (!simulate) {
++        final SingleTank target = this.insertionTarget();
++        if (target == null) return 0;
++        final long v = calculateInsert(target, insertedType, maxAmount);
++        if (v > 0 && !simulate) {
+             if (beforeApply != null)
+                 beforeApply.run();
+-            applyInsert(this, insertedType, v);
++            applyInsert(target, insertedType, v);
+         }
+         return v;
+     }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureAltitudeSensorPacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureAltitudeSensorPacket.java
 index 830bde5..2ba081b 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/ConfigureAltitudeSensorPacket.java
