@@ -298,6 +298,50 @@ index cda29cc..a7c3e9e 100644
      @Override
      public void acceptTargets(final Set<String> myTargets, final Set<String> otherTargets) {
      }
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/block_decal_render/ServerLevelMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/block_decal_render/ServerLevelMixin.java
+index e30d9b1..c0d319e 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/block_decal_render/ServerLevelMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/block_decal_render/ServerLevelMixin.java
+@@ -1,19 +1,28 @@
+ package dev.ryanhcode.sable.mixin.block_decal_render;
+
++import com.llamalad7.mixinextras.expression.Expression;
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.sugar.Local;
++import com.llamalad7.mixinextras.sugar.Share;
++import com.llamalad7.mixinextras.sugar.ref.LocalRef;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
+ import net.minecraft.server.level.ServerLevel;
++import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.world.phys.Vec3;
+ import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.injection.Constant;
+-import org.spongepowered.asm.mixin.injection.ModifyConstant;
++import org.spongepowered.asm.mixin.injection.At;
+
+-/**
+- * Fixes {@link net.minecraft.network.protocol.game.ClientboundBlockDestructionPacket ClientboundBlockDestructionPackets} not being sent to players outside of a hardcoded range
+- */
+ @Mixin(ServerLevel.class)
+-public class ServerLevelMixin {
+-
+-    @ModifyConstant(method = "destroyBlockProgress", constant = @Constant(doubleValue = 1024.0, ordinal = 0))
+-    private double sable$blockDamageDistance(final double originalBlockDamageDistanceConstant) {
+-        return Double.MAX_VALUE;
++abstract class ServerLevelMixin {
++    // Project once per broadcast. The packet must still address the original plot block.
++    @Expression("? * ? + ? * ? + ? * ?")
++    @ModifyExpressionValue(method = "destroyBlockProgress", at = @At("MIXINEXTRAS:EXPRESSION"))
++    private double sable$physicalDistance(double distance, @Local(argsOnly = true) BlockPos pos,
++            @Local ServerPlayer player, @Share("physical") LocalRef<Vec3> physical) {
++        if (physical.get() == null) {
++            physical.set(Sable.HELPER.projectOutOfSubLevel((ServerLevel) (Object) this, Vec3.atLowerCornerOf(pos)));
++        }
++        return player.position().distanceToSqr(physical.get());
+     }
+-
+ }
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/AllHandleMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/AllHandleMixin.java
 index 2563050..fb86c9e 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/AllHandleMixin.java
@@ -636,10 +680,10 @@ index 0000000..229afdc
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/BlockBreakingKineticBlockEntityDamageMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/BlockBreakingKineticBlockEntityDamageMixin.java
 new file mode 100644
-index 0000000..b0d0744
+index 0000000..cb660ca
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/BlockBreakingKineticBlockEntityDamageMixin.java
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,41 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.block_breakers;
 +
 +import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -651,9 +695,10 @@ index 0000000..b0d0744
 +import dev.ryanhcode.sable.api.math.OrientedBoundingBox3d;
 +import dev.ryanhcode.sable.companion.math.JOMLConversion;
 +import dev.ryanhcode.sable.mixinterface.entity.entity_sublevel_collision.LevelExtension;
-+import dev.ryanhcode.sable.sublevel.entity_collision.SubLevelEntityCollision;
++import net.minecraft.world.entity.Entity;
 +import net.minecraft.world.level.Level;
 +import net.minecraft.world.phys.AABB;
++import org.joml.Quaterniond;
 +import org.joml.Vector3d;
 +import org.spongepowered.asm.mixin.Mixin;
 +import org.spongepowered.asm.mixin.injection.At;
@@ -663,27 +708,29 @@ index 0000000..b0d0744
 +    @WrapOperation(method = "entityInside", at = @At(value = "INVOKE",
 +            target = "Lnet/minecraft/world/phys/AABB;intersects(Lnet/minecraft/world/phys/AABB;)Z"))
 +    private boolean sable$checkContact(AABB cutter, AABB entity, Operation<Boolean> original,
-+                                       @Local(argsOnly = true) Level level) {
++                                       @Local(argsOnly = true) Level level, @Local(argsOnly = true) Entity victim) {
 +        final var source = Sable.HELPER.getContaining(level, cutter.getCenter());
-+        if (source != null) {
-+            final var pose = source.logicalPose();
-+            final var sink = ((LevelExtension) level).sable$getJOMLSink();
-+            final var cutterBox = new OrientedBoundingBox3d(pose.transformPosition(JOMLConversion.toJOML(cutter.getCenter())),
-+                    new Vector3d(cutter.getXsize()), pose.orientation(), sink);
-+            sink.entityBoxOrientation.identity().rotateY(SubLevelEntityCollision.getHitBoxYaw(pose));
-+            final var entityBox = new OrientedBoundingBox3d(JOMLConversion.toJOML(entity.getCenter()),
-+                    new Vector3d(entity.getXsize(), entity.getYsize(), entity.getZsize()), sink.entityBoxOrientation, sink);
-+            if (OrientedBoundingBox3d.sat(cutterBox, entityBox).lengthSquared() > 0) return true;
-+        }
-+        return original.call(cutter, entity);
++        if (source == null) return original.call(cutter, entity);
++
++        final var pose = source.logicalPose();
++        final var sink = ((LevelExtension) level).sable$getJOMLSink();
++        final var cutterBox = new OrientedBoundingBox3d(pose.transformPosition(JOMLConversion.toJOML(cutter.getCenter())),
++                new Vector3d(cutter.getXsize(), cutter.getYsize(), cutter.getZsize()), pose.orientation(), sink);
++        // pushEntityLocal projects the feet and rebuilds an upright AABB there. Undo only
++        // that translation: rotating its center about the feet would tilt the victim too.
++        final var feet = victim.position();
++        final var center = entity.getCenter().add(Sable.HELPER.projectOutOfSubLevel(level, feet).subtract(feet));
++        final var entityBox = new OrientedBoundingBox3d(JOMLConversion.toJOML(center),
++                new Vector3d(entity.getXsize(), entity.getYsize(), entity.getZsize()), new Quaterniond(), sink);
++        return OrientedBoundingBox3d.sat(cutterBox, entityBox).lengthSquared() > 0;
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/BlockBreakingKineticBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/BlockBreakingKineticBlockEntityMixin.java
 new file mode 100644
-index 0000000..c3baebc
+index 0000000..0200231
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/BlockBreakingKineticBlockEntityMixin.java
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,53 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.block_breakers;
 +
 +import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
@@ -693,30 +740,56 @@ index 0000000..c3baebc
 +import net.minecraft.core.BlockPos;
 +import net.minecraft.world.phys.Vec3;
 +import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
 +import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 +
 +@Mixin(BlockBreakingKineticBlockEntity.class)
 +abstract class BlockBreakingKineticBlockEntityMixin {
++    @Shadow protected BlockPos breakingPos;
++    @Shadow protected int breakerId;
++    @Shadow protected int destroyProgress;
++    @Shadow protected int ticksUntilNextProgress;
++
 +    @ModifyExpressionValue(method = "tick", at = @At(value = "INVOKE",
 +            target = "Lcom/zurrtum/create/content/kinetics/base/BlockBreakingKineticBlockEntity;getBreakingPos()Lnet/minecraft/core/BlockPos;"))
 +    private BlockPos sable$findBreakingPos(BlockPos adjacent) {
 +        final var breaker = (BlockBreakingKineticBlockEntity) (Object) this;
 +        final var level = breaker.getLevel();
-+        final var state = level.getBlockState(adjacent);
-+        if (breaker.canBreak(state, state.getDestroySpeed(level, adjacent))) return adjacent;
++        final var source = Sable.HELPER.getContaining(breaker);
++        final boolean accessible = (source == null || source != Sable.HELPER.getContaining(level, adjacent))
++                && level.hasChunkAt(adjacent);
++        BlockPos target = accessible ? adjacent : null;
++        final var state = accessible ? level.getBlockState(adjacent) : null;
++        if (state == null || !breaker.canBreak(state, state.getDestroySpeed(level, adjacent))) {
++            final BlockPos origin = breaker.getBlockPos();
++            target = SubLevelBlockBreakingUtility.findBreakingPos(level, source,
++                    Vec3.atCenterOf(origin), Vec3.atLowerCornerOf(adjacent.subtract(origin)),
++                    (pos, candidate) -> breaker.canBreak(candidate, candidate.getDestroySpeed(level, pos)), target);
++        }
++        if (breakingPos != null && !breakingPos.equals(target)) {
++            level.destroyBlockProgress(breakerId, breakingPos, -1);
++            destroyProgress = 0;
++            ticksUntilNextProgress = 0;
++        }
++        return target;
++    }
 +
-+        final BlockPos origin = breaker.getBlockPos();
-+        return SubLevelBlockBreakingUtility.findBreakingPos(level, Sable.HELPER.getContaining(breaker),
-+                Vec3.atCenterOf(origin), Vec3.atLowerCornerOf(adjacent.subtract(origin)),
-+                (pos, candidate) -> breaker.canBreak(candidate, candidate.getDestroySpeed(level, pos)), adjacent);
++    // No adjacent fallback on a vehicle: Create would mine its own structure.
++    @Inject(method = "tick", at = @At(value = "FIELD", shift = At.Shift.AFTER, ordinal = 0,
++            target = "Lcom/zurrtum/create/content/kinetics/base/BlockBreakingKineticBlockEntity;breakingPos:Lnet/minecraft/core/BlockPos;"),
++            cancellable = true)
++    private void sable$skipAbsentTarget(CallbackInfo ci) {
++        if (breakingPos == null) ci.cancel();
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/BlockBreakingMovementBehaviourMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/BlockBreakingMovementBehaviourMixin.java
 new file mode 100644
-index 0000000..3546aa5
+index 0000000..b22efbd
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/BlockBreakingMovementBehaviourMixin.java
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,98 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.block_breakers;
 +
 +import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
@@ -727,6 +800,7 @@ index 0000000..3546aa5
 +import dev.ryanhcode.sable.Sable;
 +import dev.ryanhcode.sable.mixinhelpers.compatibility.create.block_breakers.SubLevelBlockBreakingUtility;
 +import net.minecraft.core.BlockPos;
++import net.minecraft.core.UUIDUtil;
 +import net.minecraft.world.level.Level;
 +import net.minecraft.world.level.block.state.BlockState;
 +import net.minecraft.world.phys.Vec3;
@@ -743,8 +817,8 @@ index 0000000..3546aa5
 +    @WrapMethod(method = "visitNewPosition")
 +    private void sable$visitAcrossPlots(MovementContext context, BlockPos pos, Operation<Void> original) {
 +        if (context.stall) return;
-+        original.call(context, pos);
 +        final var level = context.world;
++        if (level.hasChunkAt(pos)) original.call(context, pos);
 +        if (level.isClientSide()) return;
 +        if (!context.stall) {
 +            final var source = Sable.HELPER.getContaining(level, context.contraption.anchor);
@@ -762,35 +836,61 @@ index 0000000..3546aa5
 +        if (breaking == null) return;
 +        final var target = Sable.HELPER.getContaining(level, breaking);
 +        final var contact = Sable.HELPER.projectOutOfSubLevel(level, context.position);
++        if (target == null) context.data.remove("ProjectedPlot");
++        else context.data.store("ProjectedPlot", UUIDUtil.CODEC, target.getUniqueId());
 +        context.data.store("ProjectedPos", Vec3.CODEC,
 +                target == null ? contact : target.logicalPose().transformPositionInverse(contact));
 +    }
 +
 +    @Inject(method = "cancelStall", at = @At("HEAD"))
 +    private void sable$clearProjection(MovementContext context, CallbackInfo ci) {
-+        context.data.remove("ProjectedPos");
++        final var data = context.data;
++        data.remove("ProjectedPos");
++        data.remove("ProjectedPlot");
++        data.remove("LastPos");
++        data.remove("WaitingTicks");
++        // Create's cancelStall returns early during the falling-block wait.
++        if (!data.contains("BreakingPos")) {
++            data.remove("Progress");
++            data.remove("TicksUntilNextProgress");
++            context.stall = false;
++        }
 +    }
 +
 +    @Inject(method = "tickBreaker", at = @At("HEAD"), cancellable = true)
 +    private void sable$checkReach(MovementContext context, CallbackInfo ci) {
-+        if (!context.data.contains("BreakingPos")) {
-+            context.data.remove("ProjectedPos");
++        final var data = context.data;
++        if (context.world.isClientSide()) return;
++        final boolean waiting = data.contains("WaitingTicks");
++        final var pos = data.read(waiting ? "LastPos" : "BreakingPos", BlockPos.CODEC).orElse(null);
++        if (pos == null && !waiting) {
++            data.remove("ProjectedPos");
++            data.remove("ProjectedPlot");
 +            return;
 +        }
-+        final var contact = context.data.read("ProjectedPos", Vec3.CODEC).orElse(null);
-+        if (contact == null) return;
-+        final var center = context.contraption.entity.toGlobalVector(Vec3.atCenterOf(context.localPos), 1);
-+        if (Sable.HELPER.distanceSquaredWithSubLevels(context.world, contact, center) > 4) {
-+            context.data.remove("LastPos");
-+            context.data.remove("WaitingTicks");
++        // tickBreaker runs before Create counts down or revisits LastPos. Air is
++        // expected while gravel falls, but the plot itself must still be here.
++        if (pos == null || !context.world.hasChunkAt(pos) || !sable$inReach(context, pos)
++                || ((!waiting || data.getIntOr("WaitingTicks", 0) <= 0) && context.world.isEmptyBlock(pos))) {
 +            cancelStall(context);
 +            ci.cancel();
 +        }
 +    }
++
++    private boolean sable$inReach(MovementContext context, BlockPos pos) {
++        final var target = Sable.HELPER.getContaining(context.world, pos);
++        final var plot = context.data.read("ProjectedPlot", UUIDUtil.CODEC).orElse(null);
++        if (target == null ? plot != null : target.isRemoved() || !target.getUniqueId().equals(plot)) return false;
++        final var contact = context.data.read("ProjectedPos", Vec3.CODEC).orElse(null);
++        if (contact == null) return target == null;
++        final var center = context.contraption.entity.toGlobalVector(Vec3.atCenterOf(context.localPos), 1);
++        final var world = target == null ? contact : target.logicalPose().transformPosition(contact);
++        return world.distanceToSqr(Sable.HELPER.projectOutOfSubLevel(context.world, center)) <= 4;
++    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/SawBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/SawBlockEntityMixin.java
 new file mode 100644
-index 0000000..c5660e0
+index 0000000..6dffcb2
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/SawBlockEntityMixin.java
 @@ -0,0 +1,29 @@
@@ -816,11 +916,11 @@ index 0000000..c5660e0
 +    @ModifyExpressionValue(method = "dropItemFromCutTree", at = @At(value = "INVOKE",
 +            target = "Lnet/minecraft/world/phys/Vec3;atLowerCornerOf(Lnet/minecraft/core/Vec3i;)Lnet/minecraft/world/phys/Vec3;"))
 +    private Vec3 sable$itemDeltaMovement(Vec3 original) {
-+        final var source = Sable.HELPER.getContaining(this);
-+        if (source == Sable.HELPER.getContaining(level, breakingPos)) return original;
++        final var destination = Sable.HELPER.getContaining(level, breakingPos);
++        if (Sable.HELPER.getContaining(this) == destination) return original;
 +        final Vec3 target = Sable.HELPER.projectOutOfSubLevel(level, Vec3.atCenterOf(breakingPos));
 +        final Vec3 delta = target.subtract(Sable.HELPER.projectOutOfSubLevel(level, Vec3.atCenterOf(worldPosition)));
-+        return source == null ? delta : source.logicalPose().transformNormalInverse(delta);
++        return destination == null ? delta : destination.logicalPose().transformNormalInverse(delta);
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/SawMovementBehaviourMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/SawMovementBehaviourMixin.java
@@ -3178,15 +3278,18 @@ index 0000000..640562d
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/block_breakers/SubLevelBlockBreakingUtility.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/block_breakers/SubLevelBlockBreakingUtility.java
 new file mode 100644
-index 0000000..2212f1c
+index 0000000..32be9ab
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/block_breakers/SubLevelBlockBreakingUtility.java
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,85 @@
 +package dev.ryanhcode.sable.mixinhelpers.compatibility.create.block_breakers;
 +
 +import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.api.math.OrientedBoundingBox3d;
 +import dev.ryanhcode.sable.companion.math.BoundingBox3d;
 +import dev.ryanhcode.sable.companion.math.BoundingBox3i;
++import dev.ryanhcode.sable.companion.math.JOMLConversion;
++import dev.ryanhcode.sable.mixinterface.entity.entity_sublevel_collision.LevelExtension;
 +import dev.ryanhcode.sable.sublevel.SubLevel;
 +import net.minecraft.core.BlockPos;
 +import net.minecraft.world.level.Level;
@@ -3194,6 +3297,8 @@ index 0000000..2212f1c
 +import net.minecraft.world.phys.AABB;
 +import net.minecraft.world.phys.Vec3;
 +import org.jetbrains.annotations.Nullable;
++import org.joml.Quaterniond;
++import org.joml.Vector3d;
 +
 +import java.util.function.BiPredicate;
 +
@@ -3202,43 +3307,58 @@ index 0000000..2212f1c
 +    private final Level level;
 +    private final Vec3 center;
 +    private final BiPredicate<BlockPos, BlockState> canBreak;
++    private final OrientedBoundingBox3d cutter;
++    private final OrientedBoundingBox3d block;
 +    private BlockPos nearest;
 +    private double distanceSquared = Double.MAX_VALUE;
 +
-+    private SubLevelBlockBreakingUtility(Level level, Vec3 center, BiPredicate<BlockPos, BlockState> canBreak, BlockPos fallback) {
++    private SubLevelBlockBreakingUtility(Level level, Vec3 center, Vec3 contact, @Nullable SubLevel source,
++                                         BiPredicate<BlockPos, BlockState> canBreak, @Nullable BlockPos fallback) {
 +        this.level = level;
-+        this.center = center;
++        this.center = source == null ? center : source.logicalPose().transformPosition(center);
 +        this.canBreak = canBreak;
 +        this.nearest = fallback;
++        final var sink = ((LevelExtension) level).sable$getJOMLSink();
++        final var world = source == null ? contact : source.logicalPose().transformPosition(contact);
++        cutter = new OrientedBoundingBox3d(JOMLConversion.toJOML(world), new Vector3d(0.75),
++                source == null ? new Quaterniond() : source.logicalPose().orientation(), sink);
++        block = new OrientedBoundingBox3d(sink).setDimensions(new Vector3d(1));
 +    }
 +
-+    public static BlockPos findBreakingPos(Level level, @Nullable SubLevel source, Vec3 center, Vec3 offset,
-+                                           BiPredicate<BlockPos, BlockState> canBreak, BlockPos fallback) {
++    public static @Nullable BlockPos findBreakingPos(Level level, @Nullable SubLevel source, Vec3 center, Vec3 offset,
++                                           BiPredicate<BlockPos, BlockState> canBreak, @Nullable BlockPos fallback) {
 +        // Sable's cutting volume is a 3/4 block cube, advanced 5/8 along the active offset.
-+        final var bounds = new BoundingBox3d(AABB.ofSize(center, 0.75, 0.75, 0.75).move(offset.scale(0.625)));
-+        final var search = new SubLevelBlockBreakingUtility(level, center, canBreak, fallback);
++        final var contact = center.add(offset.scale(0.625));
++        final var bounds = new BoundingBox3d(AABB.ofSize(contact, 0.75, 0.75, 0.75));
++        final var search = new SubLevelBlockBreakingUtility(level, center, contact, source, canBreak, fallback);
 +        if (source != null) {
 +            bounds.transform(source.logicalPose(), bounds);
-+            search.scan(new BoundingBox3i(bounds));
++            search.scan(new BoundingBox3i(bounds), null);
 +        }
 +        for (final SubLevel other : Sable.HELPER.getAllIntersecting(level, bounds)) {
-+            if (other == source) continue;
++            if (other == source || other.isRemoved()) continue;
 +            final var local = new BoundingBox3d();
 +            bounds.transformInverse(other.logicalPose(), local);
-+            search.scan(new BoundingBox3i(local));
++            search.scan(new BoundingBox3i(local), other);
 +        }
 +        return search.nearest;
 +    }
 +
-+    private void scan(BoundingBox3i bounds) {
++    private void scan(BoundingBox3i bounds, @Nullable SubLevel target) {
 +        final var pos = new BlockPos.MutableBlockPos();
++        if (target != null) block.setOrientation(target.logicalPose().orientation());
 +        for (int x = bounds.minX(); x <= bounds.maxX(); x++) {
 +            for (int z = bounds.minZ(); z <= bounds.maxZ(); z++) {
++                if (!level.hasChunk(x >> 4, z >> 4)) continue;
 +                for (int y = bounds.minY(); y <= bounds.maxY(); y++) {
 +                    pos.set(x, y, z);
-+                    if (!canBreak.test(pos, level.getBlockState(pos))) continue;
-+                    final double distance = Sable.HELPER.distanceSquaredWithSubLevels(level, center, Vec3.atCenterOf(pos));
-+                    if (distance < distanceSquared) {
++                    if (Sable.HELPER.getContaining(level, pos) != target || !canBreak.test(pos, level.getBlockState(pos))) continue;
++                    final var local = Vec3.atCenterOf(pos);
++                    final var world = target == null ? local : target.logicalPose().transformPosition(local);
++                    final double distance = center.distanceToSqr(world);
++                    if (distance >= distanceSquared) continue;
++                    block.setPosition(JOMLConversion.toJOML(world));
++                    if (OrientedBoundingBox3d.sat(cutter, block).lengthSquared() > 0) {
 +                        distanceSquared = distance;
 +                        nearest = pos.immutable();
 +                    }
