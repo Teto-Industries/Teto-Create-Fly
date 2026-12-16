@@ -966,6 +966,184 @@ index 0000000..422d919
 +        return target == null ? global : target.logicalPose().transformNormalInverse(global);
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/AbstractContraptionEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/AbstractContraptionEntityMixin.java
+new file mode 100644
+index 0000000..f5711a4
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/AbstractContraptionEntityMixin.java
+@@ -0,0 +1,172 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.contraptions;
++
++import com.zurrtum.create.content.contraptions.AbstractContraptionEntity;
++import com.zurrtum.create.content.contraptions.Contraption;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.api.block.BlockSubLevelLiftProvider;
++import dev.ryanhcode.sable.api.block.BlockSubLevelLiftProvider.LiftProviderContext;
++import dev.ryanhcode.sable.api.physics.PhysicsPipeline;
++import dev.ryanhcode.sable.api.physics.mass.MassTracker;
++import dev.ryanhcode.sable.api.sublevel.KinematicContraption;
++import dev.ryanhcode.sable.companion.math.BoundingBox3i;
++import dev.ryanhcode.sable.companion.math.JOMLConversion;
++import dev.ryanhcode.sable.physics.config.block_properties.PhysicsBlockPropertyHelper;
++import dev.ryanhcode.sable.physics.floating_block.FloatingClusterContainer;
++import dev.ryanhcode.sable.sublevel.ServerSubLevel;
++import dev.ryanhcode.sable.sublevel.plot.ServerLevelPlot;
++import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
++import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
++import net.minecraft.core.BlockPos;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.entity.Entity;
++import net.minecraft.world.entity.EntityType;
++import net.minecraft.world.level.BlockGetter;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.phys.Vec3;
++import org.joml.Matrix3d;
++import org.joml.Quaterniond;
++import org.joml.Vector3d;
++import org.joml.Vector3dc;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++import java.util.Map;
++
++@Mixin(AbstractContraptionEntity.class)
++public abstract class AbstractContraptionEntityMixin extends Entity implements KinematicContraption {
++    @Shadow protected Contraption contraption;
++    @Shadow public abstract Vec3 applyRotation(Vec3 localPos, float partialTicks);
++    @Shadow public abstract Vec3 getPrevAnchorVec();
++    @Shadow public abstract Vec3 getAnchorVec();
++
++    @Unique private final Vector3d sable$position = new Vector3d();
++    @Unique private final Map<BlockPos, LiftProviderContext> sable$lift = new Object2ObjectOpenHashMap<>();
++    @Unique private final FloatingClusterContainer sable$floating = new FloatingClusterContainer();
++    @Unique private BoundingBox3i sable$bounds;
++    @Unique private MassTracker sable$mass;
++    @Unique private boolean sable$built;
++    @Unique private ServerLevelPlot sable$plot;
++    @Unique private PhysicsPipeline sable$pipeline;
++
++    protected AbstractContraptionEntityMixin(EntityType<?> type, Level level) {
++        super(type, level);
++    }
++
++    // Create persists its initialized flag. Restored entities still need a new physics registration.
++    @Inject(method = "tick", at = @At(value = "INVOKE", target =
++            "Lcom/zurrtum/create/content/contraptions/Contraption;tickStorage(Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity;)V"))
++    private void sable$registerContraption(CallbackInfo ci) {
++        if (sable$pipeline != null || !(level() instanceof ServerLevel server) || isRemoved()) return;
++        if (!sable$built) {
++            sable$buildProperties();
++            sable$built = true;
++        }
++        if (sable$mass == null) return;
++
++        if (Sable.HELPER.getContaining(this) instanceof ServerSubLevel parent) {
++            sable$plot = parent.getPlot();
++            sable$plot.addContraption(this);
++        }
++        sable$pipeline = SubLevelPhysicsSystem.require(server).getPipeline();
++        sable$pipeline.add(this);
++    }
++
++    // Entity.setRemoved is final in 26.3; its callback also runs on chunk unload.
++    @Override
++    public void onRemoval(RemovalReason reason) {
++        if (sable$plot != null) {
++            sable$plot.removeContraption(this);
++            sable$plot = null;
++        }
++        if (sable$pipeline != null) {
++            sable$pipeline.remove(this);
++            sable$pipeline = null;
++        }
++        super.onRemoval(reason);
++    }
++
++    @Unique
++    private void sable$buildProperties() {
++        for (var entry : contraption.getBlocks().entrySet()) {
++            var state = entry.getValue().state();
++            if (state.isAir()) continue;
++            BlockPos pos = entry.getKey();
++            if (sable$bounds == null) sable$bounds = new BoundingBox3i(pos, pos);
++            else sable$bounds.expandTo(pos.getX(), pos.getY(), pos.getZ(), sable$bounds);
++
++            if (state.getBlock() instanceof BlockSubLevelLiftProvider provider) {
++                Vec3 normal = Vec3.atLowerCornerOf(provider.sable$getNormal(state).getUnitVec3i());
++                sable$lift.put(pos, new LiftProviderContext(pos, state, normal));
++            }
++            if (PhysicsBlockPropertyHelper.getFloatingMaterial(state) != null) {
++                sable$floating.addFloatingBlock(state, new Vector3d(pos.getX(), pos.getY(), pos.getZ()));
++            }
++        }
++        if (sable$bounds == null) return;
++        MassTracker mass = MassTracker.build(sable$blockGetter(), sable$bounds);
++        if (mass.isInvalid()) return;
++        sable$mass = mass;
++        Vector3d offset = mass.getCenterOfMass().negate(new Vector3d()).add(0.5, 0.5, 0.5);
++        for (var cluster : sable$floating.clusters) cluster.getBlockData().translateOrigin(offset);
++    }
++
++    @Override
++    public Vector3dc sable$getPosition(double partialTick) {
++        Vec3 center = JOMLConversion.toMojang(sable$mass.getCenterOfMass());
++        Vec3 pivot = Vec3.atCenterOf(BlockPos.ZERO);
++        Vec3 anchor = getPrevAnchorVec().lerp(getAnchorVec(), partialTick);
++        Vec3 rotated = applyRotation(center.subtract(pivot), (float) partialTick);
++        return JOMLConversion.toJOML(rotated.add(pivot).add(anchor), sable$position);
++    }
++
++    @Override
++    public Quaterniond sable$getOrientation(double partialTick) {
++        Matrix3d rotation = new Matrix3d();
++        Vector3d axis = new Vector3d();
++        for (int i = 0; i < 3; i++) {
++            Vec3 basis = JOMLConversion.toMojang(rotation.getColumn(i, axis));
++            Vec3 rotated = applyRotation(basis, (float) partialTick);
++            rotation.setColumn(i, rotated.x, rotated.y, rotated.z);
++        }
++        return rotation.getNormalizedRotation(new Quaterniond());
++    }
++
++    @Override
++    public void sable$getLocalBounds(BoundingBox3i bounds) {
++        bounds.set(sable$bounds);
++    }
++
++    @Override
++    public BlockGetter sable$blockGetter() {
++        return contraption.getContraptionWorld();
++    }
++
++    @Override
++    public MassTracker sable$getMassTracker() {
++        return sable$mass;
++    }
++
++    @Override
++    public Map<BlockPos, LiftProviderContext> sable$liftProviders() {
++        return sable$lift;
++    }
++
++    @Override
++    public FloatingClusterContainer sable$getFloatingClusterContainer() {
++        return sable$floating;
++    }
++
++    @Override
++    public boolean sable$isValid() {
++        return !isRemoved();
++    }
++
++    @Override
++    public boolean sable$shouldCollide() {
++        return true;
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/fans_provide_force/EncasedFanBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/fans_provide_force/EncasedFanBlockEntityMixin.java
 new file mode 100644
 index 0000000..f332e0e
@@ -7295,7 +7473,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..7afa446 100644
+index 039132e..a89fa71 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -7356,10 +7534,11 @@ index 039132e..7afa446 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +111,29 @@
+@@ -96,10 +111,30 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
++    "compatibility.create.contraptions.AbstractContraptionEntityMixin",
 +    "compatibility.create.harvester.HarvesterBlockMixin",
 +    "compatibility.create.harvester.HarvesterBlockEntityMixin",
 +    "compatibility.create.harvester.HarvesterMovementBehaviourMixin",
@@ -7386,7 +7565,7 @@ index 039132e..7afa446 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +223,7 @@
+@@ -189,6 +224,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -7394,7 +7573,7 @@ index 039132e..7afa446 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +238,7 @@
+@@ -203,6 +239,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -7402,7 +7581,7 @@ index 039132e..7afa446 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +248,8 @@
+@@ -212,6 +249,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
