@@ -212,6 +212,23 @@ The Iris `sail-start` screenshot shows solid Overworld ground to the horizon. Vo
 
 `scripts/restart` passed all three JVM phases with block light 14 → 0 → 14. No deployment, migration or publication.
 
+## Create machinery on Sable bodies
+
+Compared Teto `8fd21dca` (LyXith/sable-port `113035f3`) with the NeoForge 2.0.6 bytecode, not a paired gameplay run. No matching LyXith PR or newer default-branch fix found; private ports only. Extract from `ports/sable.patch`: the groups below under `mixin/compatibility/create`, their `sable.mixins.json` entries and corresponding helpers. Aeronautics `943753a3` only registers the GameTests.
+
+| Teto | Sable group | Reproduction and server assertion |
+| --- | --- | --- |
+| f1c696dc | belt + physics/callback/BeltBlockCallback | 48 RPM without motion. Require rest at zero, then >1.5 blocks each way and >1.5 on a stationary conveyor. |
+| e5752e01 | fans_provide_force | −256 RPM west fan had zero east velocity. Check blocked then open, 23.04 airflow and 69.12 thrust. |
+| 1c363baf | sails_providing_lift | Upright and inverted sails fell like wool. Check opposite lift relative to wool and centered mass. |
+| 46d8161f | block_breakers + matching mixinhelpers | Powered drill and saw left stone and oak intact. Require both gone with the next layer intact. |
+| 256b4811 | sticker + StickerAttachment and StickerBlockEntityExtension | Unsupported load fell three blocks. Check hold through loss of signal and release on the next pulse. |
+| 7ee6bed7 | redstone_contacts + redstone_contact helper | Aligned pair stayed off. Check 15 on both sides, then zero after moving apart. |
+
+Desktop `~/develop/teto-sable-create`: `baseline.log` reproduced zero travel at 48 RPM on both belts. All seven failed with the old Sable patch (`compare.log`; the vehicle also drifted during settling in that run). `grid1–3.log` passed 7/7 each, `grid4.log` passed 167/167. Use near-origin chunks for horizontal motion: at multi-million-block test coordinates, powered callbacks fired but travel rounded to zero. No native precision fix or multiplayer performance claim.
+
+Fresh prepare and build passed. `passSolo.log` 41/41, `passSuite.log` 167/167. Restart probe `0dd3001e` passed all three JVM phases (`passRestart.log`): a sticker held a 48 RPM belt with the same body UUID across reload, the belt ran after disassembly and another reload, and no bodies remained.
+
 ## Incoming changes and sharing
 
 - **Fly:** source review through `c9881703`. Pending runtime comparisons: `ed28c303` clears accumulated GUI fire model parts with Sodium, `0bd8817c` and `e3618e9d` handle IME composition, `b38eedc0` sets Ponder belt casing NBT. The RRV API update (`c9881703`) does not address the separate REI errors fixed above.
