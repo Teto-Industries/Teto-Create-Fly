@@ -40,6 +40,27 @@ import net.minecraft.world.phys.Vec3;
 import java.util.List;
 
 public final class MobileFactoryTests {
+    @GameTest(maxTicks = 120)
+    public void basinOperatorProbeLeavesTerrainUnloaded(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 135, fixture -> {
+            var level = helper.getLevel();
+            var rig = platform(helper, fixture, 135);
+            level.setBlockAndUpdate(rig.plot(), AllBlocks.BASIN.defaultBlockState());
+            var basin = (BasinBlockEntity) level.getBlockEntity(rig.plot());
+            var pose = rig.body().logicalPose();
+            pose.position().add(16384, 0, 0);
+            try {
+                var terrain = BlockPos.containing(pose.transformPosition(Vec3.atCenterOf(rig.plot().above(2))));
+                if (level.isLoaded(terrain)) throw helper.assertionException("Expected unloaded terrain");
+                basin.onEmptied();
+                if (level.isLoaded(terrain)) throw helper.assertionException("Basin loaded terrain at " + terrain);
+            } finally {
+                pose.position().sub(16384, 0, 0);
+            }
+            helper.succeed();
+        });
+    }
+
     @GameTest(maxTicks = 200)
     public void funnelFeedsNineIngotsToPackingPress(GameTestHelper helper) {
         PhysicsTestChunk.run(helper, 90, fixture -> {

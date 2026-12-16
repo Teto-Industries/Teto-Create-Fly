@@ -621,10 +621,10 @@ index 0000000..bc5decc
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/basin_interactions/BasinBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/basin_interactions/BasinBlockEntityMixin.java
 new file mode 100644
-index 0000000..ec0d0cf
+index 0000000..2f11db8
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/basin_interactions/BasinBlockEntityMixin.java
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,40 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.basin_interactions;
 +
 +import com.llamalad7.mixinextras.injector.ModifyReturnValue;
@@ -651,6 +651,7 @@ index 0000000..ec0d0cf
 +        BlockPos below = basin.getBlockPos().below();
 +        HeatLevel heat = Sable.HELPER.runIncludingSubLevels(level, Vec3.atCenterOf(below), false,
 +                Sable.HELPER.getContaining(level, below), (grid, pos) -> {
++                    if (!level.isLoaded(pos)) return null;
 +                    HeatLevel candidate = BasinBlockEntity.getHeatLevelOf(level.getBlockState(pos));
 +                    return candidate != HeatLevel.NONE ? candidate : null;
 +                });
@@ -661,12 +662,12 @@ index 0000000..ec0d0cf
 +            target = "Lnet/minecraft/world/level/Level;getBlockEntity(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/entity/BlockEntity;"))
 +    private BlockEntity sable$findOperator(Level level, BlockPos above, Operation<BlockEntity> original) {
 +        return Sable.HELPER.runIncludingSubLevels(level, Vec3.atCenterOf(above), true,
-+                Sable.HELPER.getContaining(level, above), (grid, pos) -> original.call(level, pos));
++                Sable.HELPER.getContaining(level, above), (grid, pos) -> level.isLoaded(pos) ? original.call(level, pos) : null);
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/basin_interactions/BasinOperatingBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/basin_interactions/BasinOperatingBlockEntityMixin.java
 new file mode 100644
-index 0000000..d0da0a7
+index 0000000..1b2d3a4
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/basin_interactions/BasinOperatingBlockEntityMixin.java
 @@ -0,0 +1,40 @@
@@ -707,7 +708,7 @@ index 0000000..d0da0a7
 +            target = "Lnet/minecraft/world/level/Level;getBlockEntity(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/entity/BlockEntity;"))
 +    private BlockEntity sable$findBasin(Level level, BlockPos below, Operation<BlockEntity> original) {
 +        return Sable.HELPER.runIncludingSubLevels(level, Vec3.atCenterOf(below), true,
-+                Sable.HELPER.getContaining(level, below), (grid, pos) -> original.call(level, pos));
++                Sable.HELPER.getContaining(level, below), (grid, pos) -> level.isLoaded(pos) ? original.call(level, pos) : null);
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/belt/BeltBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/belt/BeltBlockEntityMixin.java
@@ -1256,13 +1257,14 @@ index 0000000..7213aa0
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/deployer/DeployerBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/deployer/DeployerBlockEntityMixin.java
 new file mode 100644
-index 0000000..9a89402
+index 0000000..cf3445a
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/deployer/DeployerBlockEntityMixin.java
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,46 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.deployer;
 +
 +import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.sugar.Cancellable;
 +import com.llamalad7.mixinextras.sugar.Local;
 +import com.zurrtum.create.content.kinetics.deployer.DeployerBlockEntity;
 +import dev.ryanhcode.sable.Sable;
@@ -1273,6 +1275,7 @@ index 0000000..9a89402
 +import net.minecraft.world.phys.Vec3;
 +import org.spongepowered.asm.mixin.Mixin;
 +import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 +
 +@Mixin(DeployerBlockEntity.class)
 +abstract class DeployerBlockEntityMixin {
@@ -1285,19 +1288,23 @@ index 0000000..9a89402
 +    // Resolve once, before both the belt check and DeployerHandler's entity scope.
 +    @ModifyExpressionValue(method = "activate", at = @At(value = "INVOKE",
 +            target = "Lnet/minecraft/core/BlockPos;relative(Lnet/minecraft/core/Direction;I)Lnet/minecraft/core/BlockPos;"))
-+    private BlockPos sable$findTarget(BlockPos clicked) {
++    private BlockPos sable$findTarget(BlockPos clicked, @Cancellable CallbackInfo ci) {
 +        DeployerBlockEntity deployer = (DeployerBlockEntity) (Object) this;
 +        Level level = deployer.getLevel();
 +        BlockPos target = Sable.HELPER.runIncludingSubLevels(level, Vec3.atCenterOf(clicked), true,
 +                Sable.HELPER.getContaining(deployer), (grid, pos) -> {
++                    if (!level.isLoaded(pos)) return null;
 +                    if (!level.getBlockState(pos).isAir()) return pos;
 +                    // An empty cell beside a solid block is also a placement target.
 +                    for (Direction side : Direction.values()) {
-+                        if (!level.getBlockState(pos.relative(side)).isAir()) return pos;
++                        BlockPos neighbor = pos.relative(side);
++                        if (level.isLoaded(neighbor) && !level.getBlockState(neighbor).isAir()) return pos;
 +                    }
 +                    return null;
 +                });
-+        return target != null ? target : clicked;
++        if (target != null) return target;
++        if (!level.isLoaded(clicked)) ci.cancel();
++        return clicked;
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/display_link/ClickToLinkBlockItemMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/display_link/ClickToLinkBlockItemMixin.java
@@ -1405,10 +1412,10 @@ index 0000000..dd0b87e
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/entity_falls_on_block/BeltMillstoneBlocksMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/entity_falls_on_block/BeltMillstoneBlocksMixin.java
 new file mode 100644
-index 0000000..7e3745f
+index 0000000..e533296
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/entity_falls_on_block/BeltMillstoneBlocksMixin.java
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,30 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.entity_falls_on_block;
 +
 +import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -1431,6 +1438,7 @@ index 0000000..7e3745f
 +        Level level = entity.level();
 +        Block block = (Block) (Object) this;
 +        BlockPos landing = Sable.HELPER.runIncludingSubLevels(level, entity.position(), true, null, (grid, pos) -> {
++            if (!level.isLoaded(pos)) return null; // below shares the same chunk
 +            if (level.getBlockState(pos).is(block)) return pos;
 +            BlockPos below = pos.below();
 +            return level.getBlockState(below).is(block) ? below : null;
