@@ -575,6 +575,65 @@ index 0000000..bc5decc
 +        return body == null ? feet : body.logicalPose().transformPositionInverse(feet);
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/belt/BeltBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/belt/BeltBlockEntityMixin.java
+new file mode 100644
+index 0000000..93aeab9
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/belt/BeltBlockEntityMixin.java
+@@ -0,0 +1,32 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.belt;
++
++import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
++import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
++import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
++import dev.ryanhcode.sable.sublevel.ServerSubLevel;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.block.entity.BlockEntityType;
++import net.minecraft.world.level.block.state.BlockState;
++import org.spongepowered.asm.mixin.Mixin;
++
++@Mixin(BeltBlockEntity.class)
++public abstract class BeltBlockEntityMixin extends KineticBlockEntity {
++    protected BeltBlockEntityMixin(BlockEntityType<?> type, BlockPos pos, BlockState state) {
++        super(type, pos, state);
++    }
++
++    @Override
++    public void onSpeedChanged(float previousSpeed) {
++        super.onSpeedChanged(previousSpeed);
++        if (!(SubLevelContainer.getContainer(level) instanceof ServerSubLevelContainer container)) return;
++
++        var physics = container.physicsSystem();
++        var pos = getBlockPos();
++        physics.wakeUpObjectsAt(pos.getX(), pos.getY(), pos.getZ());
++        if (Sable.HELPER.getContaining(this) instanceof ServerSubLevel body) {
++            physics.getPipeline().wakeUp(body);
++        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/belt/BeltBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/belt/BeltBlockMixin.java
+new file mode 100644
+index 0000000..229afdc
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/belt/BeltBlockMixin.java
+@@ -0,0 +1,15 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.belt;
++
++import com.zurrtum.create.content.kinetics.belt.BeltBlock;
++import dev.ryanhcode.sable.api.block.BlockWithSubLevelCollisionCallback;
++import dev.ryanhcode.sable.api.physics.callback.BlockSubLevelCollisionCallback;
++import dev.ryanhcode.sable.physics.callback.BeltBlockCallback;
++import org.spongepowered.asm.mixin.Mixin;
++
++@Mixin(BeltBlock.class)
++public abstract class BeltBlockMixin implements BlockWithSubLevelCollisionCallback {
++    @Override
++    public BlockSubLevelCollisionCallback sable$getCallback() {
++        return BeltBlockCallback.INSTANCE;
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/NearbyEntityTrackingMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/NearbyEntityTrackingMixin.java
 new file mode 100644
 index 0000000..64aa62d
@@ -2439,6 +2498,43 @@ index 0000000..b85b236
 +
 +public interface PlotBroadcasts {
 +    void sable$cancelBroadcast(PlotChunkHolder holder);
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/physics/callback/BeltBlockCallback.java b/src/main/java/dev/ryanhcode/sable/physics/callback/BeltBlockCallback.java
+new file mode 100644
+index 0000000..a9db73b
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/physics/callback/BeltBlockCallback.java
+@@ -0,0 +1,31 @@
++package dev.ryanhcode.sable.physics.callback;
++
++import com.zurrtum.create.content.kinetics.belt.BeltBlock;
++import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
++import com.zurrtum.create.content.kinetics.belt.BeltSlope;
++import dev.ryanhcode.sable.api.physics.callback.BlockSubLevelCollisionCallback;
++import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
++import org.jetbrains.annotations.Nullable;
++import org.joml.Vector3d;
++
++public enum BeltBlockCallback implements BlockSubLevelCollisionCallback {
++    INSTANCE;
++
++    @Override
++    public CollisionResult sable$onCollision(BlockPos pos, @Nullable BlockPos other, Vector3d contact, double velocity) {
++        var level = SubLevelPhysicsSystem.getCurrentlySteppingSystem().getLevel();
++        if (!(level.getBlockEntity(pos) instanceof BeltBlockEntity belt)) return CollisionResult.NONE;
++
++        var slope = belt.getBlockState().getValue(BeltBlock.SLOPE);
++        if (slope == BeltSlope.SIDEWAYS) return CollisionResult.NONE;
++
++        float speed = belt.getBeltMovementSpeed() * 20.0f;
++        // The underside is the return run, in the belt's own plot coordinates.
++        if (slope == BeltSlope.HORIZONTAL && contact.y - pos.getY() < 0.5) speed = -speed;
++        var motion = belt.getBeltFacing().getAxis() == Direction.Axis.X
++                ? new Vector3d(-speed, 0, 0) : new Vector3d(0, 0, speed);
++        return new CollisionResult(motion, false);
++    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java b/src/main/java/dev/ryanhcode/sable/render/SubLevelDynamicLights.java
 index a13e2a3..619e7de 100644
@@ -5856,7 +5952,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..d45af17 100644
+index 039132e..8c32f59 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -5911,7 +6007,13 @@ index 039132e..d45af17 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -100,6 +113,8 @@
+@@ -96,10 +109,14 @@
+     "command.DataCommandsMixin",
+     "command.ExecuteCommandMixin",
+     "compatibility.create.AllHandleMixin",
++    "compatibility.create.belt.BeltBlockMixin",
++    "compatibility.create.belt.BeltBlockEntityMixin",
+     "compatibility.create.RedstoneLinkNetworkHandlerMixin",
      "compatibility.scalablelux.BlockStarLightEngineMixin",
      "compatibility.scalablelux.StarLightEngineMixin",
      "compatibility.scalablelux.StarLightInterfaceMixin",
@@ -5920,7 +6022,7 @@ index 039132e..d45af17 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +204,7 @@
+@@ -189,6 +206,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -5928,7 +6030,7 @@ index 039132e..d45af17 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +219,7 @@
+@@ -203,6 +221,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -5936,7 +6038,7 @@ index 039132e..d45af17 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +229,8 @@
+@@ -212,6 +231,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
