@@ -933,6 +933,69 @@ index 0000000..f332e0e
 +        return !this.sable$blocked && Math.abs(this.sable$getPropSpeed()) > 0.01f;
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/redstone_contacts/AllBlockEntityTypesMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/redstone_contacts/AllBlockEntityTypesMixin.java
+new file mode 100644
+index 0000000..d7f982f
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/redstone_contacts/AllBlockEntityTypesMixin.java
+@@ -0,0 +1,21 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.redstone_contacts;
++
++import com.zurrtum.create.AllBlockEntityTypes;
++import com.zurrtum.create.Create;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.redstone_contact.RedstoneContactBlockEntity;
++import net.minecraft.core.Registry;
++import net.minecraft.core.registries.BuiltInRegistries;
++import net.minecraft.resources.Identifier;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++@Mixin(AllBlockEntityTypes.class)
++public abstract class AllBlockEntityTypesMixin {
++    @Inject(method = "register()V", at = @At("HEAD"))
++    private static void sable$registerRedstoneContact(final CallbackInfo ci) {
++        Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE,
++                Identifier.fromNamespaceAndPath(Create.MOD_ID, "redstone_contact"), RedstoneContactBlockEntity.TYPE);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/redstone_contacts/RedstoneContactBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/redstone_contacts/RedstoneContactBlockMixin.java
+new file mode 100644
+index 0000000..edcaec0
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/redstone_contacts/RedstoneContactBlockMixin.java
+@@ -0,0 +1,30 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.redstone_contacts;
++
++import com.zurrtum.create.content.redstone.contact.RedstoneContactBlock;
++import com.zurrtum.create.foundation.block.IBE;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.redstone_contact.RedstoneContactBlockEntity;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import net.minecraft.world.level.block.entity.BlockEntityTicker;
++import net.minecraft.world.level.block.entity.BlockEntityType;
++import net.minecraft.world.level.block.state.BlockState;
++import org.spongepowered.asm.mixin.Mixin;
++
++@Mixin(RedstoneContactBlock.class)
++public abstract class RedstoneContactBlockMixin implements IBE<RedstoneContactBlockEntity> {
++    @Override
++    public Class<RedstoneContactBlockEntity> getBlockEntityClass() {
++        return RedstoneContactBlockEntity.class;
++    }
++
++    @Override
++    public BlockEntityType<RedstoneContactBlockEntity> getBlockEntityType() {
++        return RedstoneContactBlockEntity.TYPE;
++    }
++
++    @Override
++    public <S extends BlockEntity> BlockEntityTicker<S> getTicker(final Level level, final BlockState state,
++                                                                 final BlockEntityType<S> type) {
++        return level.isClientSide() ? null : IBE.super.getTicker(level, state, type);
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/sails_providing_lift/SailBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/sails_providing_lift/SailBlockMixin.java
 new file mode 100644
 index 0000000..32529aa
@@ -3182,6 +3245,99 @@ index 0000000..2212f1c
 +                }
 +            }
 +        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/redstone_contact/RedstoneContactBlockEntity.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/redstone_contact/RedstoneContactBlockEntity.java
+new file mode 100644
+index 0000000..62c3b81
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/redstone_contact/RedstoneContactBlockEntity.java
+@@ -0,0 +1,87 @@
++package dev.ryanhcode.sable.mixinhelpers.compatibility.create.redstone_contact;
++
++import com.zurrtum.create.AllBlocks;
++import com.zurrtum.create.api.behaviour.BlockEntityBehaviour;
++import com.zurrtum.create.content.contraptions.AbstractContraptionEntity;
++import com.zurrtum.create.foundation.blockEntity.SmartBlockEntity;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.companion.math.JOMLConversion;
++import net.fabricmc.fabric.api.object.builder.v1.block.entity.FabricBlockEntityTypeBuilder;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.block.entity.BlockEntityType;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.phys.AABB;
++import net.minecraft.world.phys.Vec3;
++import org.joml.Vector3d;
++
++import java.util.List;
++
++import static com.zurrtum.create.content.redstone.contact.RedstoneContactBlock.FACING;
++import static com.zurrtum.create.content.redstone.contact.RedstoneContactBlock.POWERED;
++
++public final class RedstoneContactBlockEntity extends SmartBlockEntity {
++    public static final BlockEntityType<RedstoneContactBlockEntity> TYPE = FabricBlockEntityTypeBuilder
++            .create(RedstoneContactBlockEntity::new, AllBlocks.REDSTONE_CONTACT).build();
++
++    private RedstoneContactBlockEntity(final BlockPos pos, final BlockState state) {
++        super(TYPE, pos, state);
++    }
++
++    @Override
++    public void addBehaviours(final List<BlockEntityBehaviour<?>> behaviours) {
++    }
++
++    @Override
++    public void tick() {
++        super.tick();
++        if (isRemoved() || level == null) return;
++
++        final BlockState state = getBlockState();
++        final boolean powered = hasContact(state);
++        if (powered != state.getValue(POWERED)) {
++            level.setBlockAndUpdate(getBlockPos(), state.setValue(POWERED, powered));
++        }
++    }
++
++    private boolean hasContact(final BlockState state) {
++        final var owner = Sable.HELPER.getContaining(this);
++        final var facing = state.getValue(FACING);
++        final Vec3 target = Vec3.atCenterOf(getBlockPos().relative(facing));
++        final Vector3d worldTarget = JOMLConversion.toJOML(target);
++        final Vector3d worldNormal = JOMLConversion.atLowerCornerOf(facing.getUnitVec3i());
++        if (owner != null) {
++            owner.logicalPose().transformPosition(worldTarget);
++            owner.logicalPose().transformNormal(worldNormal);
++        }
++
++        return Sable.HELPER.findIncludingSubLevels(level, target, true, owner, (candidate, pos) -> {
++            // Compare both normals in the candidate's frame, including contraptions mounted there.
++            final Vector3d normal = candidate == null ? worldNormal
++                    : candidate.logicalPose().transformNormalInverse(worldNormal, new Vector3d());
++            final BlockState other = level.getBlockState(pos);
++            if (isContact(other) && normal.dot(JOMLConversion.atLowerCornerOf(other.getValue(FACING).getUnitVec3i())) < -0.99) {
++                return true;
++            }
++            final Vector3d point = candidate == null ? worldTarget
++                    : candidate.logicalPose().transformPositionInverse(worldTarget, new Vector3d());
++            return hasContraptionContact(JOMLConversion.toMojang(point), normal);
++        });
++    }
++
++    private boolean hasContraptionContact(final Vec3 point, final Vector3d normal) {
++        final AABB bounds = new AABB(point, point).inflate(0.5);
++        for (final var entity : level.getEntitiesOfClass(AbstractContraptionEntity.class, bounds)) {
++            final BlockPos local = BlockPos.containing(entity.toLocalVector(point, 1));
++            final var block = entity.getContraption().getBlocks().get(local);
++            if (block == null || !isContact(block.state())) continue;
++
++            final Vec3 facing = Vec3.atLowerCornerOf(block.state().getValue(FACING).getUnitVec3i());
++            if (normal.dot(JOMLConversion.toJOML(entity.applyRotation(facing, 1))) < -0.95) return true;
++        }
++        return false;
++    }
++
++    private static boolean isContact(final BlockState state) {
++        return state.is(AllBlocks.REDSTONE_CONTACT) || state.is(AllBlocks.ELEVATOR_CONTACT);
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/StickerBlockEntityExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/StickerBlockEntityExtension.java
@@ -6691,7 +6847,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..ddf92b8 100644
+index 039132e..6ce58df 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -6746,7 +6902,7 @@ index 039132e..ddf92b8 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +109,24 @@
+@@ -96,10 +109,26 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
@@ -6762,6 +6918,8 @@ index 039132e..ddf92b8 100644
 +    "compatibility.create.sticker.ContraptionMixin",
 +    "compatibility.create.sticker.StickerBlockEntityMixin",
 +    "compatibility.create.sticker.StickerBlockMixin",
++    "compatibility.create.redstone_contacts.AllBlockEntityTypesMixin",
++    "compatibility.create.redstone_contacts.RedstoneContactBlockMixin",
      "compatibility.create.RedstoneLinkNetworkHandlerMixin",
      "compatibility.scalablelux.BlockStarLightEngineMixin",
      "compatibility.scalablelux.StarLightEngineMixin",
@@ -6771,7 +6929,7 @@ index 039132e..ddf92b8 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +216,7 @@
+@@ -189,6 +218,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -6779,7 +6937,7 @@ index 039132e..ddf92b8 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +231,7 @@
+@@ -203,6 +233,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -6787,7 +6945,7 @@ index 039132e..ddf92b8 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +241,8 @@
+@@ -212,6 +243,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
