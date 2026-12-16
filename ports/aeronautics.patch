@@ -339,10 +339,10 @@ index 63f9019..26145ab 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..37d45af 100644
+index d94a701..98f7c53 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,51 @@
+@@ -6,16 +6,52 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -379,6 +379,7 @@ index d94a701..37d45af 100644
 -      "dev.eriksonn.aeronautics.gametest.Issue6ClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.TorsionSpringClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.ShaftClientGameTest",
++      "dev.eriksonn.aeronautics.gametest.PhysicsStaffClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.PlotTurntableClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.AssemblerPonderClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.VisualParityClientTest",
@@ -4876,6 +4877,37 @@ index 972b7c5..6550e93 100644
 +        }
 +    }
  }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/physics_staff/PhysicsStaffRenderHandler.java b/simulated/src/main/java/dev/simulated_team/simulated/content/physics_staff/PhysicsStaffRenderHandler.java
+index 5346358..c143856 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/physics_staff/PhysicsStaffRenderHandler.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/physics_staff/PhysicsStaffRenderHandler.java
+@@ -282,15 +282,21 @@ public class PhysicsStaffRenderHandler {
+             ps.rotate(client.gameRenderer.mainCamera().rotation());
+
+             bufferSource.submitCustomGeometry(ps, SimRenderTypes.lock(), (pose, buffer) -> {
+-                final int color = 0xffffffff;
+-                buffer.addVertex(pose, 0.0f - 0.5f, 0.0f - 0.5f, 0.0f).setColor(color).setUv(0.0f, 1.0f).setLight(LightCoordsUtil.FULL_BRIGHT);
+-                buffer.addVertex(pose, 0.0f - 0.5f, 1.0f - 0.5f, 0.0f).setColor(color).setUv(0.0f, 0.0f).setLight(LightCoordsUtil.FULL_BRIGHT);
+-                buffer.addVertex(pose, 1.0f - 0.5f, 1.0f - 0.5f, 0.0f).setColor(color).setUv(1.0f, 0.0f).setLight(LightCoordsUtil.FULL_BRIGHT);
+-                buffer.addVertex(pose, 1.0f - 0.5f, 0.0f - 0.5f, 0.0f).setColor(color).setUv(1.0f, 1.0f).setLight(LightCoordsUtil.FULL_BRIGHT);
++                // Vanilla text culls back faces. Wind toward the camera (+Z in billboard space).
++                lockVertex(pose, buffer, 0, 1);
++                lockVertex(pose, buffer, 1, 1);
++                lockVertex(pose, buffer, 1, 0);
++                lockVertex(pose, buffer, 0, 0);
+             });
+
+             ps.popPose();
+         }
+     }
+
++    private static void lockVertex(final PoseStack.Pose pose, final VertexConsumer buffer, final float u, final float v) {
++        // Iris extends see-through text with light and normal attributes.
++        buffer.addVertex(pose, u - 0.5f, 0.5f - v, 0.0f)
++                .setColor(0xffffffff).setUv(u, v)
++                .setLight(LightCoordsUtil.FULL_BRIGHT).setNormal(pose, 0, 0, 1);
++    }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonClientEvents.java b/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonClientEvents.java
 index f2a2a63..28dbdb2 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/events/SimulatedCommonClientEvents.java
@@ -4959,6 +4991,29 @@ index a8aacf5..b5e635e 100644
          ClientTickEvents.END_CLIENT_TICK.register(SimulatedCommonClientEvents::postClientTick);
          // 心跳：渲染线程每 tick 推进一次。一旦停滞超过阈值，看门狗会把线程栈落盘 ——
          // "卡死但日志里什么都没有"的情况就不再无从下手。
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/fabric/mixin/laser/LevelRendererMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/fabric/mixin/laser/LevelRendererMixin.java
+index c8fd362..d5e62bc 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/fabric/mixin/laser/LevelRendererMixin.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/fabric/mixin/laser/LevelRendererMixin.java
+@@ -12,7 +12,6 @@ import net.minecraft.client.renderer.LevelRenderer;
+ import net.minecraft.client.renderer.SubmitNodeStorage;
+ import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
+ import net.minecraft.client.renderer.state.level.CameraRenderState;
+-import org.joml.Quaternionf;
+ import org.joml.Vector4f;
+ import org.spongepowered.asm.mixin.Final;
+ import org.spongepowered.asm.mixin.Mixin;
+@@ -55,8 +54,7 @@ public abstract class LevelRendererMixin {
+         IrisLaserRenderQueue.drawAfterShaderComposite(this.submitNodeStorage);
+
+         final Camera camera = Minecraft.getInstance().gameRenderer.mainCamera();
+-        final PoseStack poseStack = new PoseStack();
+-        poseStack.rotate(camera.rotation().conjugate(new Quaternionf()));
+-        PhysicsStaffRenderHandler.renderAfterShaderComposite(this.submitNodeStorage, poseStack, camera);
++        // Submit camera-relative world coordinates. The level pass applies the view rotation.
++        PhysicsStaffRenderHandler.renderAfterShaderComposite(this.submitNodeStorage, new PoseStack(), camera);
+     }
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/fabric/service/FabricSimInventoryService.java b/simulated/src/main/java/dev/simulated_team/simulated/fabric/service/FabricSimInventoryService.java
 index 098a4ee..e69dfd8 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/fabric/service/FabricSimInventoryService.java
@@ -5105,6 +5160,50 @@ index d40fbc4..a744a2b 100644
 
                      return dir.getAxis() == be.getBlockState().getValue(AugerShaftBlock.AXIS) ? null : be.getInventory();
                  }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/index/SimRenderTypes.java b/simulated/src/main/java/dev/simulated_team/simulated/index/SimRenderTypes.java
+index 901c131..a6d6779 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/index/SimRenderTypes.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/index/SimRenderTypes.java
+@@ -72,26 +72,6 @@ public final class SimRenderTypes {
+     private static final RenderPipeline BLOCK_TRANSLUCENT_PIPELINE = terrainPipeline(
+             "block_translucent", DefaultVertexFormat.BLOCK, true);
+
+-    // 26.3: core/rendertype_text_see_through 不复存在，see-through 文本现在是 core/text
+-    // 加 shader define IS_SEE_THROUGH（原版 RenderPipelines.TEXT_SEE_THROUGH 就是
+-    // TEXT_SNIPPET + 这个宏）。管线没有声明 SAMPLER2，所以 IS_SEE_THROUGH 下不再读光照
+-    // 贴图是安全的；顶点格式里的 UV2 只是无人消费的多余属性，绑定时按名字匹配。
+-    private static final RenderPipeline LOCK_PIPELINE = RenderPipelines.register(RenderPipeline.builder()
+-            .withLocation(Simulated.path("pipeline/lock"))
+-            .withVertexShader("core/text")
+-            .withFragmentShader("core/text")
+-            .withShaderDefine("IS_SEE_THROUGH")
+-            .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+-            .withBindGroupLayout(BindGroupLayouts.PROJECTION)
+-            .withBindGroupLayout(BindGroupLayouts.SAMPLER0)
+-            .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
+-            .withCull(false)
+-            // 26.3: DepthTestFunction.NO_DEPTH_TEST -> CompareOp.ALWAYS_PASS, 且不写深度
+-            .withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, false))
+-            .withVertexBinding(0, DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP)
+-            .withPrimitiveTopology(PrimitiveTopology.QUADS)
+-            .build());
+-
+     // Reuse the vanilla shader-compatible lightning pipeline, but draw to the main target.
+     // RenderType.lightning() writes to the weather target, which has already been composited
+     // by the time shader-pack-safe staff overlays are drawn.
+@@ -117,10 +97,8 @@ public final class SimRenderTypes {
+             "simulated_laser_iris_glow", LASER_IRIS_GLOW_PIPELINE);
+     private static final RenderType LENS = net.minecraft.client.renderer.rendertype.RenderTypes.cutoutMovingBlock();
+
+-    private static final RenderType LOCK = RenderType.create(
+-            "simulated_lock", RenderSetup.builder(LOCK_PIPELINE)
+-                    .withTexture("Sampler0", Simulated.path("textures/gui/lock.png"))
+-                    .useLightmap().createRenderSetup());
++    private static final RenderType LOCK = net.minecraft.client.renderer.rendertype.RenderTypes.textSeeThrough(
++            Simulated.path("textures/gui/lock.png"));
+
+     // Iris cannot classify mod-defined terrain pipelines. A vanilla entity
+     // pipeline keeps the standalone rope texture visible in shader passes.
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/create_assembly/SubLevelAssemblyHelperMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/create_assembly/SubLevelAssemblyHelperMixin.java
 new file mode 100644
 index 0000000..be9237e
