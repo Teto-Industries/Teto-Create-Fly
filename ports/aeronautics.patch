@@ -339,10 +339,10 @@ index 63f9019..26145ab 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..61f6f63 100644
+index d94a701..d9db0da 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,49 @@
+@@ -6,16 +6,50 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -388,6 +388,7 @@ index d94a701..61f6f63 100644
 +      "com.zurrtum.create.gametest.ClipboardClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.PlungerClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.RotorClientGameTest",
++      "dev.eriksonn.aeronautics.gametest.VertibirdClientTest",
 +      "dev.eriksonn.aeronautics.gametest.ExcavatorClientTest",
 +      "dev.eriksonn.aeronautics.gametest.DirectEntityRenderGameTest",
        "dev.eriksonn.aeronautics.gametest.ClientSkullRenderGameTest",

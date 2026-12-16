@@ -27,38 +27,44 @@ public final class ExcavatorClientTest implements FabricClientGameTest {
                 PhysicsStaffServerHandler.get(level).toggleLock(machine.body().getUniqueId());
                 return machine;
             });
-            var plot = rig.plot();
-            context.waitTicks(25);
-            world.getServer().runOnServer(server -> {
-                rig.start();
-                // Clear the face for an unobstructed view of all four wheels.
-                for (var pos : BlockPos.betweenClosed(origin.offset(0, 1, 0), origin.offset(8, 8, 7))) {
-                    server.overworld().removeBlock(pos.immutable(), false);
-                }
-            });
-            var head = new AABB(plot.offset(4, 3, 8)).inflate(1);
-            context.waitFor(mc -> mc.player.position().distanceToSqr(feet) < 0.01
-                    && !mc.level.getEntitiesOfClass(BoreheadContraptionEntity.class, head).isEmpty());
-            context.runOnClient(mc -> mc.player.lookAt(EntityAnchorArgument.Anchor.EYES,
-                    Vec3.atCenterOf(origin.offset(4, 2, 9))));
-            context.waitTicks(45);
-            var rotor = context.computeOnClient(mc -> mc.level.getEntitiesOfClass(BoreheadContraptionEntity.class, head).getFirst());
-            float start = context.computeOnClient(mc -> {
-                if (rotor.getContraption().getBlocks().size() != 5) throw new AssertionError("Incomplete cutter head");
-                for (int x : new int[]{3, 5}) {
-                    for (int z = 8; z <= 12; z++) {
-                        if (!(mc.level.getBlockEntity(plot.offset(x, 1, z)) instanceof BeltBlockEntity belt)
-                                || belt.getSpeed() == 0) throw new AssertionError("Missing or stopped tread");
+            try {
+                var plot = rig.plot();
+                context.waitTicks(25);
+                world.getServer().runOnServer(server -> {
+                    rig.start();
+                    // Clear the face for an unobstructed view of all four wheels.
+                    for (var pos : BlockPos.betweenClosed(origin.offset(0, 1, 0), origin.offset(8, 8, 7))) {
+                        server.overworld().removeBlock(pos.immutable(), false);
                     }
-                }
-                return rotor.getAngle(1);
-            });
-            context.takeScreenshot("excavator");
-            context.waitTicks(9);
-            float end = context.computeOnClient(mc -> rotor.getAngle(1));
-            if (!(Math.abs(end - start) > 3)) throw new AssertionError("Borehead stayed at " + start);
-            context.takeScreenshot("excavator-turned");
-            world.getServer().runOnServer(server -> rig.close());
+                });
+                var head = new AABB(plot.offset(4, 3, 8)).inflate(1);
+                context.waitFor(mc -> mc.player.position().distanceToSqr(feet) < 0.01
+                        && !mc.level.getEntitiesOfClass(BoreheadContraptionEntity.class, head).isEmpty());
+                context.runOnClient(mc -> mc.player.lookAt(EntityAnchorArgument.Anchor.EYES,
+                        Vec3.atCenterOf(origin.offset(4, 2, 9))));
+                context.waitTicks(45);
+                var rotor = context.computeOnClient(mc -> mc.level.getEntitiesOfClass(BoreheadContraptionEntity.class, head).getFirst());
+                float start = context.computeOnClient(mc -> {
+                    if (rotor.getContraption().getBlocks().size() != 5) throw new AssertionError("Incomplete cutter head");
+                    for (int x : new int[]{3, 5}) {
+                        for (int z = 8; z <= 12; z++) {
+                            if (!(mc.level.getBlockEntity(plot.offset(x, 1, z)) instanceof BeltBlockEntity belt)
+                                    || belt.getSpeed() == 0) throw new AssertionError("Missing or stopped tread");
+                        }
+                    }
+                    return rotor.getAngle(1);
+                });
+                context.takeScreenshot("excavator");
+                context.waitTicks(9);
+                float end = context.computeOnClient(mc -> {
+                    if (!rotor.isAlive() || mc.level.getEntity(rotor.getId()) != rotor) throw new AssertionError("Lost borehead");
+                    return rotor.getAngle(1);
+                });
+                if (!(Math.abs(end - start) > 3)) throw new AssertionError("Borehead stayed at " + start);
+                context.takeScreenshot("excavator-turned");
+            } finally {
+                world.getServer().runOnServer(server -> rig.close());
+            }
         }
     }
 }
