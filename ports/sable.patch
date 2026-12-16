@@ -619,6 +619,97 @@ index 0000000..bc5decc
 +        return body == null ? feet : body.logicalPose().transformPositionInverse(feet);
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/basin_interactions/BasinBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/basin_interactions/BasinBlockEntityMixin.java
+new file mode 100644
+index 0000000..ec0d0cf
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/basin_interactions/BasinBlockEntityMixin.java
+@@ -0,0 +1,39 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.basin_interactions;
++
++import com.llamalad7.mixinextras.injector.ModifyReturnValue;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.content.processing.basin.BasinBlockEntity;
++import com.zurrtum.create.content.processing.burner.BlazeBurnerBlock.HeatLevel;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(BasinBlockEntity.class)
++abstract class BasinBlockEntityMixin {
++    @ModifyReturnValue(method = "getHeatLevel", at = @At("RETURN"))
++    private HeatLevel sable$findHeat(HeatLevel local) {
++        if (local != HeatLevel.NONE) return local;
++        BasinBlockEntity basin = (BasinBlockEntity) (Object) this;
++        Level level = basin.getLevel();
++        if (level == null) return local;
++        BlockPos below = basin.getBlockPos().below();
++        HeatLevel heat = Sable.HELPER.runIncludingSubLevels(level, Vec3.atCenterOf(below), false,
++                Sable.HELPER.getContaining(level, below), (grid, pos) -> {
++                    HeatLevel candidate = BasinBlockEntity.getHeatLevelOf(level.getBlockState(pos));
++                    return candidate != HeatLevel.NONE ? candidate : null;
++                });
++        return heat != null ? heat : local;
++    }
++
++    @WrapOperation(method = {"getOperator", "lazyTick"}, at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/level/Level;getBlockEntity(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/entity/BlockEntity;"))
++    private BlockEntity sable$findOperator(Level level, BlockPos above, Operation<BlockEntity> original) {
++        return Sable.HELPER.runIncludingSubLevels(level, Vec3.atCenterOf(above), true,
++                Sable.HELPER.getContaining(level, above), (grid, pos) -> original.call(level, pos));
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/basin_interactions/BasinOperatingBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/basin_interactions/BasinOperatingBlockEntityMixin.java
+new file mode 100644
+index 0000000..d0da0a7
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/basin_interactions/BasinOperatingBlockEntityMixin.java
+@@ -0,0 +1,40 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.basin_interactions;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.content.processing.basin.BasinOperatingBlockEntity;
++import com.zurrtum.create.foundation.blockEntity.behaviour.simple.DeferralBehaviour;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++@Mixin(BasinOperatingBlockEntity.class)
++abstract class BasinOperatingBlockEntityMixin {
++    @Shadow public DeferralBehaviour basinChecker;
++    @Unique private int sable$forceUpdateTicks;
++
++    // Relative motion can change the basin without a neighbor update.
++    @Inject(method = "tick", at = @At("HEAD"))
++    private void sable$forceUpdate(CallbackInfo ci) {
++        if (sable$forceUpdateTicks == 5) {
++            basinChecker.scheduleUpdate();
++            sable$forceUpdateTicks = 0;
++        }
++        sable$forceUpdateTicks++;
++    }
++
++    @WrapOperation(method = "getBasin", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/level/Level;getBlockEntity(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/entity/BlockEntity;"))
++    private BlockEntity sable$findBasin(Level level, BlockPos below, Operation<BlockEntity> original) {
++        return Sable.HELPER.runIncludingSubLevels(level, Vec3.atCenterOf(below), true,
++                Sable.HELPER.getContaining(level, below), (grid, pos) -> original.call(level, pos));
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/belt/BeltBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/belt/BeltBlockEntityMixin.java
 new file mode 100644
 index 0000000..93aeab9
@@ -1163,6 +1254,236 @@ index 0000000..7213aa0
 +        return true;
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/deployer/DeployerBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/deployer/DeployerBlockEntityMixin.java
+new file mode 100644
+index 0000000..9a89402
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/deployer/DeployerBlockEntityMixin.java
+@@ -0,0 +1,40 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.deployer;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.sugar.Local;
++import com.zurrtum.create.content.kinetics.deployer.DeployerBlockEntity;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.phys.BlockHitResult;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(DeployerBlockEntity.class)
++abstract class DeployerBlockEntityMixin {
++    @ModifyExpressionValue(method = "start", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/phys/Vec3;length()D"))
++    private double sable$reach(double distance, @Local(ordinal = 1) Vec3 rayOrigin, @Local BlockHitResult hit) {
++        Level level = ((DeployerBlockEntity) (Object) this).getLevel();
++        return Math.sqrt(Sable.HELPER.distanceSquaredWithSubLevels(level, hit.getLocation(), rayOrigin));
++    }
++
++    // Resolve once, before both the belt check and DeployerHandler's entity scope.
++    @ModifyExpressionValue(method = "activate", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/core/BlockPos;relative(Lnet/minecraft/core/Direction;I)Lnet/minecraft/core/BlockPos;"))
++    private BlockPos sable$findTarget(BlockPos clicked) {
++        DeployerBlockEntity deployer = (DeployerBlockEntity) (Object) this;
++        Level level = deployer.getLevel();
++        BlockPos target = Sable.HELPER.runIncludingSubLevels(level, Vec3.atCenterOf(clicked), true,
++                Sable.HELPER.getContaining(deployer), (grid, pos) -> {
++                    if (!level.getBlockState(pos).isAir()) return pos;
++                    // An empty cell beside a solid block is also a placement target.
++                    for (Direction side : Direction.values()) {
++                        if (!level.getBlockState(pos.relative(side)).isAir()) return pos;
++                    }
++                    return null;
++                });
++        return target != null ? target : clicked;
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/display_link/ClickToLinkBlockItemMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/display_link/ClickToLinkBlockItemMixin.java
+new file mode 100644
+index 0000000..6aa691d
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/display_link/ClickToLinkBlockItemMixin.java
+@@ -0,0 +1,21 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.display_link;
++
++import com.llamalad7.mixinextras.sugar.Local;
++import com.zurrtum.create.content.redstone.displayLink.ClickToLinkBlockItem;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Vec3i;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Redirect;
++
++@Mixin(ClickToLinkBlockItem.class)
++abstract class ClickToLinkBlockItemMixin {
++    @Redirect(method = "useOn", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/core/BlockPos;closerThan(Lnet/minecraft/core/Vec3i;D)Z"))
++    private boolean sable$withinRange(BlockPos selected, Vec3i placed, double range, @Local Level level) {
++        return Sable.HELPER.distanceSquaredWithSubLevels(level, Vec3.atCenterOf(selected), Vec3.atCenterOf(placed)) < range * range;
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/display_link/DisplayLinkBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/display_link/DisplayLinkBlockEntityMixin.java
+new file mode 100644
+index 0000000..ad24cd5
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/display_link/DisplayLinkBlockEntityMixin.java
+@@ -0,0 +1,21 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.display_link;
++
++import com.llamalad7.mixinextras.injector.ModifyReturnValue;
++import com.zurrtum.create.content.redstone.displayLink.DisplayLinkBlockEntity;
++import com.zurrtum.create.infrastructure.config.AllConfigs;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(DisplayLinkBlockEntity.class)
++abstract class DisplayLinkBlockEntityMixin {
++    @ModifyReturnValue(method = "getTargetPosition", at = @At("RETURN"))
++    private BlockPos sable$limitRange(BlockPos target) {
++        DisplayLinkBlockEntity link = (DisplayLinkBlockEntity) (Object) this;
++        double range = AllConfigs.server().logistics.displayLinkRange.get();
++        double distance = Sable.HELPER.distanceSquaredWithSubLevels(link.getLevel(), Vec3.atCenterOf(link.getBlockPos()), Vec3.atCenterOf(target));
++        return distance < range * range ? target : BlockPos.ZERO;
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/display_link/DisplayLinkBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/display_link/DisplayLinkBlockMixin.java
+new file mode 100644
+index 0000000..1137fb4
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/display_link/DisplayLinkBlockMixin.java
+@@ -0,0 +1,20 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.display_link;
++
++import com.zurrtum.create.content.redstone.displayLink.DisplayLinkBlock;
++import com.zurrtum.create.content.redstone.displayLink.DisplayLinkBlockEntity;
++import dev.ryanhcode.sable.api.block.BlockSubLevelAssemblyListener;
++import net.minecraft.core.BlockPos;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.level.block.state.BlockState;
++import org.spongepowered.asm.mixin.Mixin;
++
++@Mixin(DisplayLinkBlock.class)
++abstract class DisplayLinkBlockMixin implements BlockSubLevelAssemblyListener {
++    @Override
++    public void afterMove(ServerLevel origin, ServerLevel destination, BlockState state, BlockPos oldPos, BlockPos newPos) {
++        if (origin.getBlockEntity(oldPos) instanceof DisplayLinkBlockEntity oldLink
++                && destination.getBlockEntity(newPos) instanceof DisplayLinkBlockEntity newLink) {
++            newLink.target(oldLink.getTargetPosition());
++        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/entity_falls_on_block/BasinBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/entity_falls_on_block/BasinBlockMixin.java
+new file mode 100644
+index 0000000..dd0b87e
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/entity_falls_on_block/BasinBlockMixin.java
+@@ -0,0 +1,17 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.entity_falls_on_block;
++
++import com.zurrtum.create.content.processing.basin.BasinBlock;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.entity.Entity;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Redirect;
++
++@Mixin(BasinBlock.class)
++abstract class BasinBlockMixin {
++    @Redirect(method = "onEntityMovement", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/entity/Entity;blockPosition()Lnet/minecraft/core/BlockPos;"))
++    private BlockPos sable$supportingBlock(Entity entity) {
++        return entity.getOnPos();
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/entity_falls_on_block/BeltMillstoneBlocksMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/entity_falls_on_block/BeltMillstoneBlocksMixin.java
+new file mode 100644
+index 0000000..7e3745f
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/entity_falls_on_block/BeltMillstoneBlocksMixin.java
+@@ -0,0 +1,29 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.entity_falls_on_block;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.content.kinetics.belt.BeltBlock;
++import com.zurrtum.create.content.kinetics.millstone.MillstoneBlock;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.entity.Entity;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.Block;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin({BeltBlock.class, MillstoneBlock.class})
++abstract class BeltMillstoneBlocksMixin {
++    @WrapOperation(method = "onEntityMovement", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/entity/Entity;blockPosition()Lnet/minecraft/core/BlockPos;"))
++    private BlockPos sable$findLandingBlock(Entity entity, Operation<BlockPos> original) {
++        Level level = entity.level();
++        Block block = (Block) (Object) this;
++        BlockPos landing = Sable.HELPER.runIncludingSubLevels(level, entity.position(), true, null, (grid, pos) -> {
++            if (level.getBlockState(pos).is(block)) return pos;
++            BlockPos below = pos.below();
++            return level.getBlockState(below).is(block) ? below : null;
++        });
++        return landing != null ? landing : original.call(entity);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/entity_falls_on_block/SawBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/entity_falls_on_block/SawBlockMixin.java
+new file mode 100644
+index 0000000..15d34ea
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/entity_falls_on_block/SawBlockMixin.java
+@@ -0,0 +1,17 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.entity_falls_on_block;
++
++import com.zurrtum.create.content.kinetics.saw.SawBlock;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.entity.Entity;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Redirect;
++
++@Mixin(SawBlock.class)
++abstract class SawBlockMixin {
++    @Redirect(method = "onEntityMovement", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/entity/Entity;blockPosition()Lnet/minecraft/core/BlockPos;"))
++    private BlockPos sable$supportingBlock(Entity entity) {
++        return entity.getOnPos();
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/entity_falls_on_block/SeatBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/entity_falls_on_block/SeatBlockMixin.java
+new file mode 100644
+index 0000000..4202ddc
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/entity_falls_on_block/SeatBlockMixin.java
+@@ -0,0 +1,17 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.entity_falls_on_block;
++
++import com.zurrtum.create.content.contraptions.actors.seat.SeatBlock;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.entity.Entity;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Redirect;
++
++@Mixin(SeatBlock.class)
++abstract class SeatBlockMixin {
++    @Redirect(method = "onEntityMovement", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/entity/Entity;blockPosition()Lnet/minecraft/core/BlockPos;"))
++    private BlockPos sable$supportingBlock(Entity entity) {
++        return entity.getOnPos();
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/fans_provide_force/EncasedFanBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/fans_provide_force/EncasedFanBlockEntityMixin.java
 new file mode 100644
 index 0000000..f332e0e
@@ -1262,6 +1583,31 @@ index 0000000..64728cd
 +        BlockPos hit = Sable.HELPER.runIncludingSubLevels(world, center, true, Sable.HELPER.getContaining(world, center),
 +                (body, pos) -> world.isLoaded(pos) && !world.isEmptyBlock(pos) ? pos : null);
 +        return hit == null ? outlet : hit;
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/funnels/FunnelBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/funnels/FunnelBlockMixin.java
+new file mode 100644
+index 0000000..99e64b4
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/funnels/FunnelBlockMixin.java
+@@ -0,0 +1,19 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.funnels;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.sugar.Local;
++import com.zurrtum.create.content.logistics.funnel.FunnelBlock;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(FunnelBlock.class)
++abstract class FunnelBlockMixin {
++    @ModifyExpressionValue(method = "entityInside", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/catnip/math/VecHelper;getCenterOf(Lnet/minecraft/core/Vec3i;)Lnet/minecraft/world/phys/Vec3;"))
++    private Vec3 sable$projectFunnelPos(Vec3 center, @Local(argsOnly = true) Level level) {
++        return Sable.HELPER.projectOutOfSubLevel(level, center);
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockEntityMixin.java
@@ -1536,6 +1882,85 @@ index 0000000..80ea1a8
 +        }
 +        root.set(sable$lastValidPos == null ? tip : sable$lastValidPos);
 +        return root.get();
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/mechnical_arm/MechanicalArmBlockEntity.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/mechnical_arm/MechanicalArmBlockEntity.java
+new file mode 100644
+index 0000000..6aa3f46
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/mechnical_arm/MechanicalArmBlockEntity.java
+@@ -0,0 +1,28 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.mechnical_arm;
++
++import com.llamalad7.mixinextras.injector.ModifyReturnValue;
++import com.zurrtum.create.content.kinetics.mechanicalArm.ArmBlockEntity;
++import com.zurrtum.create.content.kinetics.mechanicalArm.ArmInteractionPoint;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
++
++@Mixin(ArmBlockEntity.class)
++abstract class MechanicalArmBlockEntity {
++    // Saved points and packet data do not necessarily pass through the client placement tool.
++    @ModifyReturnValue(method = "decodePoint", at = @At("RETURN"))
++    private ArmInteractionPoint sable$localPoint(ArmInteractionPoint point) {
++        if (point == null) return null;
++        var arm = (ArmBlockEntity) (Object) this;
++        return Sable.HELPER.getContaining(arm) == Sable.HELPER.getContaining(arm.getLevel(), point.getPos()) ? point : null;
++    }
++
++    @Inject(method = "isAreaActuallyLoaded", at = @At("HEAD"), cancellable = true)
++    private void sable$allowSparsePlot(BlockPos center, int range, CallbackInfoReturnable<Boolean> cir) {
++        ArmBlockEntity arm = (ArmBlockEntity) (Object) this;
++        if (Sable.HELPER.getContaining(arm.getLevel(), center) != null) cir.setReturnValue(true);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/mechnical_arm/MechanicalArmSublevelFailure.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/mechnical_arm/MechanicalArmSublevelFailure.java
+new file mode 100644
+index 0000000..c0670e8
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/mechnical_arm/MechanicalArmSublevelFailure.java
+@@ -0,0 +1,39 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.mechnical_arm;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.llamalad7.mixinextras.sugar.Share;
++import com.llamalad7.mixinextras.sugar.ref.LocalIntRef;
++import com.zurrtum.create.client.catnip.lang.LangBuilder;
++import com.zurrtum.create.client.content.kinetics.mechanicalArm.ArmInteractionPointHandler;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Vec3i;
++import net.minecraft.network.chat.Component;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(ArmInteractionPointHandler.class)
++abstract class MechanicalArmSublevelFailure {
++    @WrapOperation(method = "flushSettings", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/core/BlockPos;closerThan(Lnet/minecraft/core/Vec3i;D)Z"))
++    private static boolean sable$checkAnchor(BlockPos point, Vec3i center, double range, Operation<Boolean> original,
++                                              @Share("unanchored") LocalIntRef unanchored) {
++        if (Sable.HELPER.getContainingClient(point) == Sable.HELPER.getContainingClient(center)) {
++            return original.call(point, center, range);
++        }
++        unanchored.set(unanchored.get() + 1);
++        return false;
++    }
++
++    @WrapOperation(method = "flushSettings", at = @At(value = "INVOKE", ordinal = 0,
++            target = "Lcom/zurrtum/create/client/catnip/lang/LangBuilder;translate(Ljava/lang/String;[Ljava/lang/Object;)Lcom/zurrtum/create/client/catnip/lang/LangBuilder;"))
++    private static LangBuilder sable$explainRemoval(LangBuilder builder, String key, Object[] args,
++                                                    Operation<LangBuilder> original, @Share("unanchored") LocalIntRef unanchored) {
++        if (unanchored.get() == 0) return original.call(builder, key, args);
++        int removed = (Integer) args[0];
++        String reason = removed == unanchored.get() ? "sable.create.remove.points_removed_sublevel"
++                : "sable.create.mechanical_arm.points_removed_sublevel_and_range";
++        return builder.add(Component.translatable(reason, removed));
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/redstone_contacts/AllBlockEntityTypesMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/redstone_contacts/AllBlockEntityTypesMixin.java
@@ -7627,7 +8052,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..752d048 100644
+index 039132e..5838c01 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -7638,10 +8063,11 @@ index 039132e..752d048 100644
    "client": [
      "block_decal_render.LevelExtractorMixin",
      "block_decal_render.LevelRendererMixin",
-@@ -18,14 +19,20 @@
+@@ -18,14 +19,21 @@
      "clip_overwrite.GameRendererMixin",
      "clip_overwrite.LocalPlayerMixin",
      "compatibility.create.ValueBoxMixin",
++    "compatibility.create.mechnical_arm.MechanicalArmSublevelFailure",
 +    "compatibility.create.harvester.HarvesterRendererMixin",
 +    "compatibility.create.harvester.HarvesterVisualMixin",
      "compatibility.create.GhostBlockRendererMixin",
@@ -7659,7 +8085,7 @@ index 039132e..752d048 100644
      "compatibility.create.SuperGlueSelectionHandlerMixin",
      "entity.entities_stick_sublevels.ClientPacketListenerMixin",
      "entity.entities_stick_sublevels.EntityHitboxDebugRendererMixin",
-@@ -51,6 +58,7 @@
+@@ -51,6 +59,7 @@
      "particle.ParticleGroupMixin",
      "particle.ParticleMixin",
      "particle.SuspendedParticleMixin",
@@ -7667,7 +8093,7 @@ index 039132e..752d048 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -67,6 +75,9 @@
+@@ -67,6 +76,9 @@
      "sublevel_render.RenderSectionMixin",
      "sublevel_render.block_entity_render.LevelExtractorMixin",
      "sublevel_render.block_entity_render.LevelRendererMixin",
@@ -7677,7 +8103,7 @@ index 039132e..752d048 100644
      "sublevel_render.impl.vanilla.ChunkSectionsToRenderMixin",
      "sublevel_render.impl.vanilla.CompileTaskMixin",
      "sublevel_render.impl.vanilla.LevelRendererMixin",
-@@ -77,6 +88,10 @@
+@@ -77,6 +89,10 @@
      "sublevel_sounds.ClientLevelMixin",
      "sublevel_sounds.SoundEngineMixin",
      "toast.IntegratedServerMixin",
@@ -7688,11 +8114,23 @@ index 039132e..752d048 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +111,33 @@
+@@ -96,10 +112,45 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
 +    "compatibility.create.fluid_handling.OpenEndedPipeMixin",
++    "compatibility.create.basin_interactions.BasinBlockEntityMixin",
++    "compatibility.create.basin_interactions.BasinOperatingBlockEntityMixin",
++    "compatibility.create.deployer.DeployerBlockEntityMixin",
++    "compatibility.create.display_link.ClickToLinkBlockItemMixin",
++    "compatibility.create.display_link.DisplayLinkBlockEntityMixin",
++    "compatibility.create.display_link.DisplayLinkBlockMixin",
++    "compatibility.create.entity_falls_on_block.BasinBlockMixin",
++    "compatibility.create.entity_falls_on_block.BeltMillstoneBlocksMixin",
++    "compatibility.create.entity_falls_on_block.SawBlockMixin",
++    "compatibility.create.entity_falls_on_block.SeatBlockMixin",
++    "compatibility.create.funnels.FunnelBlockMixin",
++    "compatibility.create.mechnical_arm.MechanicalArmBlockEntity",
 +    "compatibility.create.hose_pulley.HosePulleyBlockEntityMixin",
 +    "compatibility.create.hose_pulley.HosePulleyFluidHandlerMixin",
 +    "compatibility.create.contraptions.AbstractContraptionEntityMixin",
@@ -7722,7 +8160,7 @@ index 039132e..752d048 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +227,7 @@
+@@ -189,6 +240,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -7730,7 +8168,7 @@ index 039132e..752d048 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +242,7 @@
+@@ -203,6 +255,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -7738,7 +8176,7 @@ index 039132e..752d048 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +252,8 @@
+@@ -212,6 +265,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",

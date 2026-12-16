@@ -1,0 +1,283 @@
+package dev.eriksonn.aeronautics.gametest;
+
+import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.AllDisplaySources;
+import com.zurrtum.create.content.kinetics.belt.BeltBlock;
+import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
+import com.zurrtum.create.content.kinetics.belt.BeltPart;
+import com.zurrtum.create.content.kinetics.belt.BeltSlope;
+import com.zurrtum.create.content.kinetics.deployer.DeployerBlock;
+import com.zurrtum.create.content.kinetics.deployer.DeployerBlockEntity;
+import com.zurrtum.create.content.kinetics.mechanicalArm.ArmBlockEntity;
+import com.zurrtum.create.content.kinetics.mechanicalArm.ArmInteractionPoint;
+import com.zurrtum.create.content.kinetics.millstone.MillstoneBlockEntity;
+import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import com.zurrtum.create.content.kinetics.press.MechanicalPressBlockEntity;
+import com.zurrtum.create.content.processing.basin.BasinBlockEntity;
+import com.zurrtum.create.content.redstone.displayLink.DisplayLinkBlockEntity;
+import com.zurrtum.create.content.redstone.nixieTube.NixieTubeBlockEntity;
+import com.zurrtum.create.infrastructure.packet.c2s.ArmPlacementPacket;
+import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
+import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Container;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.List;
+
+public final class MobileFactoryTests {
+    @GameTest(maxTicks = 200)
+    public void funnelFeedsNineIngotsToPackingPress(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 90, fixture -> {
+            var level = helper.getLevel();
+            var rig = platform(helper, fixture, 90);
+            var basin = rig.plot();
+            // Tie the press to the deck behind the basin, clear of the ram and funnel mouth.
+            var post = basin.below().north();
+            for (int i = 0; i <= 3; i++) {
+                level.setBlockAndUpdate(post.above(i), Blocks.SPRUCE_PLANKS.defaultBlockState());
+            }
+            level.setBlockAndUpdate(basin, AllBlocks.BASIN.defaultBlockState());
+            // Face away from the world origin in plot space. Comparing the world item to the
+            // unprojected mouth would incorrectly put it behind the funnel.
+            var facing = basin.getX() > 0 ? Direction.EAST : Direction.WEST;
+            level.setBlockAndUpdate(basin.relative(facing), AllBlocks.ANDESITE_FUNNEL.defaultBlockState()
+                    .setValue(BlockStateProperties.FACING, facing));
+            level.setBlockAndUpdate(basin.above(2), AllBlocks.MECHANICAL_PRESS.defaultBlockState()
+                    .setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST));
+            drive(level, basin.above(2).west(), 128);
+            var iron = drop(level, fixture, rig.destination().relative(facing), Items.IRON_INGOT, 9);
+            helper.runAfterDelay(3, rig::move);
+            helper.runAfterDelay(110, () -> {
+                var press = (MechanicalPressBlockEntity) level.getBlockEntity(basin.above(2));
+                var inventory = ((BasinBlockEntity) level.getBlockEntity(basin)).itemCapability;
+                if (iron.isAlive() || press.getSpeed() == 0 || !only(inventory, Items.IRON_BLOCK, 1)) {
+                    throw helper.assertionException("Expected exactly one packed block; iron=" + iron.position()
+                            + ", alive=" + iron.isAlive() + ", rpm=" + press.getSpeed() + ", input="
+                            + inventory.getItem(0) + ", output=" + inventory.getItem(9));
+                }
+                helper.succeed();
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 120)
+    public void deckCatchesFallingItemsInBasinBeltAndMillstone(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 95, fixture -> {
+            var level = helper.getLevel();
+            var rig = platform(helper, fixture, 95);
+            // Build out from the center plank so both catchers stay on the belt's plot.
+            var deck = rig.plot().below();
+            for (int i = 1; i <= 2; i++) {
+                level.setBlockAndUpdate(deck.west(i), Blocks.SPRUCE_PLANKS.defaultBlockState());
+                level.setBlockAndUpdate(deck.east(i), Blocks.SPRUCE_PLANKS.defaultBlockState());
+            }
+            var start = rig.plot().north();
+            var belt = AllBlocks.BELT.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.SOUTH)
+                    .setValue(BeltBlock.SLOPE, BeltSlope.HORIZONTAL);
+            level.setBlockAndUpdate(start, belt.setValue(BeltBlock.PART, BeltPart.START));
+            level.setBlockAndUpdate(start.south(), belt.setValue(BeltBlock.PART, BeltPart.MIDDLE));
+            level.setBlockAndUpdate(start.south(2), belt.setValue(BeltBlock.PART, BeltPart.END));
+            BeltBlock.initBelt(level, start);
+            drive(level, start.west(), 8);
+            level.setBlockAndUpdate(rig.plot().west(2), AllBlocks.BASIN.defaultBlockState());
+            level.setBlockAndUpdate(rig.plot().east(2), AllBlocks.MILLSTONE.defaultBlockState());
+            var copper = drop(level, fixture, rig.destination().west(2), Items.COPPER_INGOT, 3);
+            var gold = drop(level, fixture, rig.destination(), Items.GOLD_INGOT, 5);
+            var wheat = drop(level, fixture, rig.destination().east(2), Items.WHEAT, 7);
+            helper.runAfterDelay(3, rig::move);
+            helper.runAfterDelay(35, () -> {
+                var basin = ((BasinBlockEntity) level.getBlockEntity(rig.plot().west(2))).itemCapability;
+                var mill = ((MillstoneBlockEntity) level.getBlockEntity(rig.plot().east(2))).capability;
+                var controller = (BeltBlockEntity) level.getBlockEntity(start);
+                var cargo = controller.getInventory().getTransportedItems();
+                if (copper.isAlive() || gold.isAlive() || wheat.isAlive() || !only(basin, Items.COPPER_INGOT, 3)
+                        || !only(mill, Items.WHEAT, 7) || controller.getSpeed() == 0 || cargo.size() != 1
+                        || !cargo.getFirst().stack.is(Items.GOLD_INGOT) || cargo.getFirst().stack.getCount() != 5) {
+                    throw helper.assertionException("Falling cargo: basin=" + basin.getItem(0) + ", mill=" + mill.getItem(0)
+                            + ", belt=" + cargo + " at " + controller.getSpeed() + " RPM; loose="
+                            + copper.isAlive() + "/" + gold.isAlive() + "/" + wheat.isAlive());
+                }
+                helper.succeed();
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 120)
+    public void armKeepsOnboardDepotAndRejectsNearbyWorldDepot(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 100, fixture -> {
+            var level = helper.getLevel();
+            var rig = platform(helper, fixture, 100);
+            var arm = rig.plot();
+            var local = arm.east();
+            var foreign = rig.destination().west();
+            var depot = AllBlocks.DEPOT.defaultBlockState();
+            level.setBlockAndUpdate(local, depot);
+            level.setBlockAndUpdate(foreign, depot);
+            level.setBlockAndUpdate(arm, AllBlocks.MECHANICAL_ARM.defaultBlockState());
+            var points = List.of(ArmInteractionPoint.create(level, foreign, depot), ArmInteractionPoint.create(level, local, depot));
+            var packet = new ArmPlacementPacket(points, arm);
+            if (packet.tag().size() != 2) throw helper.assertionException("Expected two encoded depot candidates");
+            ((ArmBlockEntity) level.getBlockEntity(arm)).interactionPointTag = packet.tag();
+            rig.move();
+            helper.runAfterDelay(20, () -> {
+                var machine = (ArmBlockEntity) level.getBlockEntity(arm);
+                if (!machine.inputs.isEmpty() || machine.outputs.size() != 1
+                        || !machine.outputs.getFirst().getPos().equals(local) || !machine.outputs.getFirst().isValid()
+                        || !level.getBlockState(foreign).is(AllBlocks.DEPOT)) {
+                    throw helper.assertionException("Expected only onboard depot " + local + "; outputs="
+                            + machine.outputs.stream().map(ArmInteractionPoint::getPos).toList());
+                }
+                helper.succeed();
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 150)
+    public void deployerPlacesOnceAtTranslatedWorldCell(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 105, fixture -> {
+            var level = helper.getLevel();
+            var rig = platform(helper, fixture, 105);
+            var hand = rig.plot().east();
+            var target = rig.destination().east().below(2);
+            level.setBlockAndUpdate(target.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(hand, AllBlocks.DEPLOYER.defaultBlockState()
+                    .setValue(BlockStateProperties.FACING, Direction.DOWN)
+                    .setValue(DeployerBlock.AXIS_ALONG_FIRST_COORDINATE, true));
+            drive(level, hand.west(), 64);
+            var deployer = (DeployerBlockEntity) level.getBlockEntity(hand);
+            deployer.initHandler();
+            deployer.invHandler.setItem(0, new ItemStack(Items.BRICKS));
+            helper.runAfterDelay(1, rig::move);
+            helper.runAfterDelay(70, () -> {
+                var live = (DeployerBlockEntity) level.getBlockEntity(hand);
+                if (!level.getBlockState(target).is(Blocks.BRICKS) || !level.isEmptyBlock(target.west(3))
+                        || !level.isEmptyBlock(hand.below(2)) || !live.invHandler.getItem(0).isEmpty()) {
+                    throw helper.assertionException("Deployer at " + hand + " expected world bricks at " + target
+                            + ", got " + level.getBlockState(target) + ", plot=" + level.getBlockState(hand.below(2))
+                            + ", held=" + live.invHandler.getItem(0) + ", rpm=" + live.getSpeed());
+                }
+                helper.succeed();
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 120)
+    public void assembledDisplayLinkUpdatesWorldNixie(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 110, fixture -> {
+            var level = helper.getLevel();
+            var origin = origin(110);
+            var tube = origin.south(4);
+            fixture.clearOnCleanup(origin.below(), tube);
+            level.setBlockAndUpdate(tube.below(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(tube, AllBlocks.NIXIE_TUBE.pick(DyeColor.ORANGE).defaultBlockState());
+            level.setBlockAndUpdate(origin, Blocks.TARGET.defaultBlockState());
+            level.setBlockAndUpdate(origin.south(), AllBlocks.DISPLAY_LINK.defaultBlockState()
+                    .setValue(BlockStateProperties.FACING, Direction.SOUTH));
+            var link = (DisplayLinkBlockEntity) level.getBlockEntity(origin.south());
+            link.target(tube);
+            link.activeSource = AllDisplaySources.REDSTONE_POWER;
+            checkDisplay(helper, origin, tube, 11);
+            var body = fixture.track(SubLevelAssemblyHelper.assembleBlocks(level, origin, List.of(origin, origin.south()),
+                    new BoundingBox3i(origin, origin.south())));
+            var rig = new Rig(helper, body, body.getPlot().getCenterBlock(), origin.east(3));
+            rig.lock(fixture);
+            helper.runAfterDelay(3, rig::move);
+            helper.runAfterDelay(10, () -> {
+                checkDisplay(helper, rig.plot(), tube, 14);
+                helper.succeed();
+            });
+        });
+    }
+
+    private static void checkDisplay(GameTestHelper helper, BlockPos source, BlockPos tube, int power) {
+        var level = helper.getLevel();
+        level.setBlockAndUpdate(source, Blocks.TARGET.defaultBlockState().setValue(BlockStateProperties.POWER, power));
+        var link = (DisplayLinkBlockEntity) level.getBlockEntity(source.south());
+        link.tickSource();
+        var text = ((NixieTubeBlockEntity) level.getBlockEntity(tube)).getFullText().getString();
+        if (!link.getTargetPosition().equals(tube) || !text.equals(Integer.toString(power))) {
+            throw helper.assertionException("Expected " + power + " at " + tube + ", got '" + text
+                    + "' with target " + link.getTargetPosition());
+        }
+    }
+
+    private static boolean only(Container inventory, Item item, int count) {
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            var stack = inventory.getItem(i);
+            if (stack.isEmpty()) continue;
+            if (!stack.is(item)) return false;
+            count -= stack.getCount();
+        }
+        return count == 0;
+    }
+
+    private static ItemEntity drop(ServerLevel level, PhysicsTestChunk fixture, BlockPos destination, Item item, int count) {
+        var pos = Vec3.atCenterOf(destination.above(3));
+        var drop = new ItemEntity(level, pos.x, pos.y, pos.z, new ItemStack(item, count));
+        drop.setDeltaMovement(Vec3.ZERO);
+        fixture.onCleanup(drop::discard);
+        level.addFreshEntity(drop);
+        return drop;
+    }
+
+    private static void drive(ServerLevel level, BlockPos motor, int rpm) {
+        level.setBlockAndUpdate(motor, AllBlocks.CREATIVE_MOTOR.defaultBlockState()
+                .setValue(BlockStateProperties.FACING, Direction.EAST));
+        ((CreativeMotorBlockEntity) level.getBlockEntity(motor)).generatedSpeed.setValue(rpm);
+    }
+
+    private static BlockPos origin(int chunk) {
+        return new BlockPos(chunk * 16 + 6, 90, 23);
+    }
+
+    private static Rig platform(GameTestHelper helper, PhysicsTestChunk fixture, int chunk) {
+        var level = helper.getLevel();
+        var base = origin(chunk).below();
+        fixture.clearOnCleanup(base.offset(-2, -2, -1), base.offset(5, 3, 2));
+        level.setBlockAndUpdate(base, Blocks.SPRUCE_PLANKS.defaultBlockState());
+        var body = fixture.track(SubLevelAssemblyHelper.assembleBlocks(level, base, List.of(base), new BoundingBox3i(base, base)));
+        var rig = new Rig(helper, body, body.getPlot().getCenterBlock().above(), origin(chunk).east(3));
+        rig.lock(fixture);
+        return rig;
+    }
+
+    private record Rig(GameTestHelper helper, ServerSubLevel body, BlockPos plot, BlockPos destination) {
+        void lock(PhysicsTestChunk fixture) {
+            var staff = PhysicsStaffServerHandler.get(helper.getLevel());
+            staff.toggleLock(body.getUniqueId());
+            fixture.onCleanup(() -> staff.removeLock(body));
+        }
+
+        // Script one translation during operation; pin the destination so gravity cannot change the landing cell.
+        void move() {
+            var level = helper.getLevel();
+            var staff = PhysicsStaffServerHandler.get(level);
+            staff.removeLock(body);
+            var pose = body.logicalPose();
+            pose.position().add(3, 0, 0);
+            SubLevelPhysicsSystem.get(level).getPipeline().teleport(body, pose.position(), pose.orientation());
+            body.updateLastPose();
+            body.updateBoundingBox();
+            staff.toggleLock(body.getUniqueId());
+            var actual = BlockPos.containing(pose.transformPosition(Vec3.atCenterOf(plot)));
+            if (body.isRemoved() || !actual.equals(destination)) {
+                throw helper.assertionException("Factory expected at " + destination + ", got " + actual);
+            }
+        }
+    }
+}
