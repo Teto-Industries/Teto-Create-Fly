@@ -1211,6 +1211,45 @@ index 0000000..f332e0e
 +        return !this.sable$blocked && Math.abs(this.sable$getPropSpeed()) > 0.01f;
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/fluid_handling/OpenEndedPipeMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/fluid_handling/OpenEndedPipeMixin.java
+new file mode 100644
+index 0000000..104f7f1
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/fluid_handling/OpenEndedPipeMixin.java
+@@ -0,0 +1,33 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.fluid_handling;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.sugar.Share;
++import com.llamalad7.mixinextras.sugar.ref.LocalRef;
++import com.zurrtum.create.content.fluids.OpenEndedPipe;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(OpenEndedPipe.class)
++abstract class OpenEndedPipeMixin {
++    @Shadow private Level world;
++
++    // Resolve once per preview or drain, not once per pipe. A waterlogged block's
++    // update and fluid tick must use the same address as the initial source check.
++    // Never redirect discharge: placing fluid from the plot must stay local.
++    @ModifyExpressionValue(method = "removeFluidFromSpace", at = @At(value = "FIELD", target =
++            "Lcom/zurrtum/create/content/fluids/OpenEndedPipe;outputPos:Lnet/minecraft/core/BlockPos;"))
++    private BlockPos sable$intake(BlockPos outlet, @Share("intake") LocalRef<BlockPos> resolved) {
++        if (resolved.get() == null) {
++            var center = Vec3.atCenterOf(outlet);
++            BlockPos hit = Sable.HELPER.runIncludingSubLevels(world, center, true, Sable.HELPER.getContaining(world, center),
++                    (body, pos) -> world.isLoaded(pos) && !world.isEmptyBlock(pos) ? pos : null);
++            resolved.set(hit == null ? outlet : hit);
++        }
++        return resolved.get();
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockEntityMixin.java
 new file mode 100644
 index 0000000..9e32220
@@ -7473,7 +7512,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..a89fa71 100644
+index 039132e..11b3196 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -7534,10 +7573,11 @@ index 039132e..a89fa71 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +111,30 @@
+@@ -96,10 +111,31 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
++    "compatibility.create.fluid_handling.OpenEndedPipeMixin",
 +    "compatibility.create.contraptions.AbstractContraptionEntityMixin",
 +    "compatibility.create.harvester.HarvesterBlockMixin",
 +    "compatibility.create.harvester.HarvesterBlockEntityMixin",
@@ -7565,7 +7605,7 @@ index 039132e..a89fa71 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +224,7 @@
+@@ -189,6 +225,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -7573,7 +7613,7 @@ index 039132e..a89fa71 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +239,7 @@
+@@ -203,6 +240,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -7581,7 +7621,7 @@ index 039132e..a89fa71 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +249,8 @@
+@@ -212,6 +250,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
