@@ -6,6 +6,7 @@ import com.zurrtum.create.content.fluids.OpenEndedPipe;
 import com.zurrtum.create.content.fluids.hosePulley.HosePulleyBlockEntity;
 import com.zurrtum.create.content.fluids.pump.PumpBlockEntity;
 import com.zurrtum.create.content.fluids.tank.FluidTankBlockEntity;
+import com.zurrtum.create.content.fluids.transfer.FluidDrainingBehaviour;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import com.zurrtum.create.infrastructure.fluids.BucketFluidInventory;
 import com.zurrtum.create.infrastructure.fluids.FluidStack;
@@ -61,6 +62,40 @@ public final class RaftIntakeTests {
                     || handler.extract(request, bucket) != 0 || !level.getFluidState(water).isSource()
                     || !level.getBlockState(dry).is(Blocks.STONE) || !level.isEmptyBlock(plot.below())) {
                 throw helper.assertionException("Retained intake touched the old source or spilled on the plot");
+            }
+            helper.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = 80)
+    public void hosePulleySwitchesFluidWithinOneBlock(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 76, fixture -> {
+            var level = helper.getLevel();
+            var water = new BlockPos(1222, 92, 24);
+            var lava = water.above();
+            fixture.clearOnCleanup(water.west(), lava);
+            level.setBlockAndUpdate(water.west(), Blocks.SPRUCE_PLANKS.defaultBlockState());
+            level.setBlockAndUpdate(water, AllBlocks.HOSE_PULLEY.defaultBlockState());
+            var raft = fixture.track(SubLevelAssemblyHelper.assembleBlocks(level, water, List.of(water, water.west()),
+                    new BoundingBox3i(water.west(), water)));
+            var hose = (HosePulleyBlockEntity) level.getBlockEntity(raft.getPlot().getCenterBlock());
+            var drainer = hose.getBehaviour(FluidDrainingBehaviour.TYPE);
+            // At zero offset the tip projects to the pulley itself. Prime the search without taking water.
+            level.setBlockAndUpdate(water, Blocks.WATER.defaultBlockState());
+            level.setBlockAndUpdate(lava, Blocks.LAVA.defaultBlockState());
+            hose.handler.getStack(1);
+            drainer.tick();
+            raft.logicalPose().position().add(0, 1, 0);
+            raft.updateBoundingBox();
+            // Advance just the drain search, before either liquid can flow.
+            for (int i = 0; i < 4 && hose.handler.getStack(0).isEmpty(); i++) {
+                hose.handler.getStack(1);
+                drainer.tick();
+            }
+            var bucket = hose.handler.getStack(0);
+            if (bucket.getFluid() != Fluids.LAVA || bucket.getAmount() != BucketFluidInventory.CAPACITY
+                    || !level.getFluidState(water).isSourceOfType(Fluids.WATER) || !level.isEmptyBlock(lava)) {
+                throw helper.assertionException("Hose should leave water and take only lava: " + bucket);
             }
             helper.succeed();
         });

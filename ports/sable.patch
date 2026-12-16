@@ -1849,10 +1849,10 @@ index 0000000..57c1ea1
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/hose_pulley/HosePulleyFluidHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/hose_pulley/HosePulleyFluidHandlerMixin.java
 new file mode 100644
-index 0000000..80ea1a8
+index 0000000..147ab41
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/hose_pulley/HosePulleyFluidHandlerMixin.java
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,58 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.hose_pulley;
 +
 +import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
@@ -1862,6 +1862,7 @@ index 0000000..80ea1a8
 +import com.zurrtum.create.content.fluids.transfer.FluidDrainingBehaviour;
 +import dev.ryanhcode.sable.Sable;
 +import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.material.Fluid;
 +import net.minecraft.world.phys.Vec3;
 +import org.spongepowered.asm.mixin.Final;
 +import org.spongepowered.asm.mixin.Mixin;
@@ -1869,10 +1870,15 @@ index 0000000..80ea1a8
 +import org.spongepowered.asm.mixin.Unique;
 +import org.spongepowered.asm.mixin.injection.At;
 +
++import java.util.Objects;
++import java.util.UUID;
++
 +@Mixin(HosePulleyFluidHandler.class)
 +abstract class HosePulleyFluidHandlerMixin {
 +    @Shadow @Final private FluidDrainingBehaviour drainer;
 +    @Unique private BlockPos sable$lastValidPos;
++    @Unique private UUID sable$lastGrid;
++    @Unique private Fluid sable$lastFluid;
 +
 +    // Fly reads the supplier for both pullNext calls and getDrainableFluid. Resolve once
 +    // for the whole attempt, without redirecting the fill path in markDirty/canInsert.
@@ -1884,10 +1890,23 @@ index 0000000..80ea1a8
 +        var plot = Sable.HELPER.getContaining(level, drainer.getPos());
 +        BlockPos wet = Sable.HELPER.runIncludingSubLevels(level, Vec3.atCenterOf(tip), true, plot,
 +                (body, pos) -> level.isLoaded(pos) && !level.getFluidState(pos).isEmpty() ? pos : null);
-+        // Keep the search anchored within 1.5 blocks, but forget it immediately on dry ground.
-+        if (wet == null || sable$lastValidPos == null || sable$lastValidPos.distSqr(wet) > 2.25) {
-+            sable$lastValidPos = wet;
++        var grid = wet == null ? null : Sable.HELPER.getContaining(level, wet);
++        var gridId = grid == null ? null : grid.getUniqueId();
++        var fluid = wet == null ? null : level.getFluidState(wet).getType();
++        var previous = sable$lastValidPos;
++        // A nearby cell can anchor the same search only while it still holds the tip's fluid.
++        if (previous != null && wet != null && Objects.equals(gridId, sable$lastGrid)
++                && sable$lastFluid.isSame(fluid) && previous.distSqr(wet) <= 2.25
++                && level.isLoaded(previous) && Sable.HELPER.getContaining(level, previous) == grid
++                && fluid.isSame(level.getFluidState(previous).getType())) {
++            wet = previous;
++        } else if (previous != null && previous.equals(wet == null ? tip : wet)) {
++            // Fly rebuilds on position changes, but not when the fluid or grid changes in place.
++            drainer.reset();
 +        }
++        sable$lastValidPos = wet;
++        sable$lastGrid = gridId;
++        sable$lastFluid = fluid;
 +        root.set(sable$lastValidPos == null ? tip : sable$lastValidPos);
 +        return root.get();
 +    }
