@@ -281,6 +281,21 @@ Compared with Teto `7af1b400` on `aeronautics/26.3`. Port bases: LyXith Sable `1
 
 RX 7700 XT, headless sway on renderD128: client tasks passed on vanilla (flywheel:indirect, vanilla1.log), Sodium 0.9.4 + Voxy 0.2.21-beta (sodium7.log), and Sodium 0.9.3-beta.1 + Iris 1.11.7 + Voxy 0.2.20-beta with Complementary Reimagined r5.10.1 + Euphoria 1.11.7 (iris7.log). Both modded runs used fresh prepared directories without Gradle's delete task. The VB-01 captures show the solid hull and both rotors. All three profiles also captured the excavator. No scenario failed; first-run config, narrator, graphics option, offline service and system probe diagnostics mean these are **not** exception-free logs. No FPS or throughput comparison.
 
+## Mobile factory review — `7af1b400..69cd2223`
+
+Compared by source review against `69cd2223`; the new regressions ran on the corrected build, not as paired before/after trials. All six changes are Teto-only, no upstream PR filed. For Sable extract the named classes under `src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/` from the port at `113035f3` plus `ports/sable.patch`.
+
+| Finding | Owner / Teto commit | Reproduction and checked result |
+| --- | --- | --- |
+| M1 | Create Fly `e3852d54` | Pump 81 units from an extraction-only tank into combined tanks with 13 + 17 free. Only 30 leave. If acceptance changes to 11 after preview, the remaining 70 reach the outlet on retry without a source. |
+| M2 | Sable `ffb921c8` · `hose_pulley/HosePulleyFluidHandlerMixin` | Move the primed tip up one block from water to lava. The hose takes one lava bucket and leaves the water source intact. |
+| M3 | Sable `71cd7be1` · `basin_interactions/{BasinBlockEntityMixin,BasinOperatingBlockEntityMixin}`, `deployer/DeployerBlockEntityMixin`, `entity_falls_on_block/BeltMillstoneBlocksMixin` | Project a basin over unloaded terrain and notify the operator. The terrain chunk stays unloaded. The existing factory cases cover loaded targets. |
+| M4 | Sable `3533c9e4` · `mechnical_arm/MechanicalArmBlockEntity` | Decode a foreign depot and an unavailable onboard depot. Neither chunk loads on demand; after the plot chunk arrives only the onboard depot initializes. |
+| M5 | Sable `e413ac5c` · `display_link/DisplayLinkBlockEntityMixin` | Send power 13 with a distant link. Nixies at the stored address and `(0,0,0)` both stay at zero; the address is unchanged. |
+| M6 | Sable `b0c88e73` · `deployer/DeployerBlockEntityMixin` | Move the deployer between hits on two stone blocks. The second hit starts with first-hit progress. The server test checks progress, not rendered cracks. |
+
+**Verification at `b0c88e73`.** Desktop `~/develop/teto-alpha7`, serialized with `flock /tmp/teto-desktop-mc.lock`: fresh pinned checkouts, prepare and build, 46/46 standalone, 207/207 integrated, restart 3/3 (light 14 → 0 → 14). Logs: `medium-{build,create-server,server,restart}.log`.
+
 ## Incoming changes and sharing
 
 - **Fly:** source review through `c9881703`. Pending runtime comparisons: `ed28c303` clears accumulated GUI fire model parts with Sodium, `0bd8817c` and `e3618e9d` handle IME composition, `b38eedc0` sets Ponder belt casing NBT. The RRV API update (`c9881703`) does not address the separate REI errors fixed above.
