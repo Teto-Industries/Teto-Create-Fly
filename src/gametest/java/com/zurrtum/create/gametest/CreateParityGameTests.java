@@ -21,6 +21,7 @@ import com.zurrtum.create.content.equipment.toolbox.ToolboxBlockEntity;
 import com.zurrtum.create.content.equipment.toolbox.ToolboxMenu;
 import com.zurrtum.create.content.fluids.DetachedPipeTest;
 import com.zurrtum.create.content.fluids.FluidNetwork;
+import com.zurrtum.create.content.fluids.OpenEndedPipe;
 import com.zurrtum.create.content.fluids.drain.ItemDrainBlockEntity;
 import com.zurrtum.create.content.fluids.spout.FillingBySpout;
 import com.zurrtum.create.content.fluids.tank.FluidTankBlockEntity;
@@ -72,6 +73,7 @@ import com.zurrtum.create.foundation.item.ItemHelper;
 import com.zurrtum.create.foundation.recipe.ItemCopyingRecipe;
 import com.zurrtum.create.infrastructure.component.BezierTrackPointLocation;
 import com.zurrtum.create.infrastructure.config.AllConfigs;
+import com.zurrtum.create.infrastructure.fluids.BucketFluidInventory;
 import com.zurrtum.create.infrastructure.fluids.FluidInventory;
 import com.zurrtum.create.infrastructure.fluids.FluidStack;
 import com.zurrtum.create.infrastructure.packet.c2s.ConfigureThresholdSwitchPacket;
@@ -534,6 +536,25 @@ public final class CreateParityGameTests {
         var replacement = level.getBlockEntity(pos);
         if (replacement == original || first.get() != replacement || second.get() != replacement) {
             throw helper.assertionException("Arm retained the removed barrel");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void openPipeCannotDrainOneSourceTwice(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(1, 2, 1));
+        level.setBlockAndUpdate(pos, AllBlocks.FLUID_PIPE.defaultBlockState());
+        level.setBlockAndUpdate(pos.below(), Blocks.WATER.defaultBlockState());
+        var pipe = new OpenEndedPipe(new BlockFace(pos, Direction.DOWN));
+        pipe.manageSource(level, level.getBlockEntity(pos));
+        var inventory = pipe.provideHandler();
+        int bucket = BucketFluidInventory.CAPACITY;
+        var water = new FluidStack(Fluids.WATER, bucket);
+        int first = inventory.extract(water, bucket);
+        int second = inventory.extract(water, bucket);
+        if (first != bucket || second != 0 || level.getFluidState(pos.below()).isSource()) {
+            throw helper.assertionException("Single source gave " + first + " then " + second);
         }
         helper.succeed();
     }

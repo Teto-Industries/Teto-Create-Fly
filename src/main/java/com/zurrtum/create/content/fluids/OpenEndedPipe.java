@@ -327,7 +327,9 @@ public class OpenEndedPipe extends FlowSource {
 
         @Override
         public void setStack(int slot, FluidStack stack) {
-            if (slot != 0) {
+            // Slot 1 exposes a freshly drawn bucket through the same buffer as slot 0.
+            // Extraction clears the slot it read, not necessarily slot 0.
+            if (slot != 0 && (slot != 1 || !stack.isEmpty())) {
                 return;
             }
             if (stack != FluidStack.EMPTY) {
