@@ -1,5 +1,5 @@
 diff --git a/aeronautics/build.gradle b/aeronautics/build.gradle
-index 0938d92..cbc1f6d 100644
+index 0938d92..eeb2049 100644
 --- a/aeronautics/build.gradle
 +++ b/aeronautics/build.gradle
 @@ -31,16 +31,8 @@ dependencies {
@@ -48,11 +48,12 @@ index 0938d92..cbc1f6d 100644
      runDir.set(layout.buildDirectory.dir('production-smoke/client'))
      jvmArgs.addAll(productionSmokeJvmArgs)
      doFirst { prepareProductionSmokeRun(delegate) }
-@@ -112,6 +105,21 @@ tasks.register('runProductionClientSmoke', ClientProductionRunTask) {
+@@ -112,6 +105,22 @@ tasks.register('runProductionClientSmoke', ClientProductionRunTask) {
  }
 
  apply from: rootProject.file('gradle/ponder-gametest.gradle')
 +sourceSets.gametest.java.srcDir(rootProject.file('../../integration-tests/java'))
++sourceSets.gametest.resources.srcDir(rootProject.file('../../integration-tests/resources'))
 +sourceSets.gametest.java.srcDir(rootProject.file('../../src/gametest/java'))
 +
 +// Package only the restart probe, not the GameTest runner or client fixtures.
@@ -338,10 +339,10 @@ index 63f9019..26145ab 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..84d4f20 100644
+index d94a701..31eff58 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,40 @@
+@@ -6,16 +6,41 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -361,6 +362,7 @@ index d94a701..84d4f20 100644
 +      "dev.eriksonn.aeronautics.gametest.DrillPhysicsTests",
 +      "dev.eriksonn.aeronautics.gametest.StickerPhysicsTests",
 +      "dev.eriksonn.aeronautics.gametest.ContactPhysicsTests",
++      "dev.eriksonn.aeronautics.gametest.VertibirdTests",
 +      "dev.eriksonn.aeronautics.gametest.WheelGameTests"
      ],
      "fabric-client-gametest": [

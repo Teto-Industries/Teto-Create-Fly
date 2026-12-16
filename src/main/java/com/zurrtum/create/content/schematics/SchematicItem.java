@@ -144,6 +144,7 @@ public class SchematicItem extends Item {
         int currentVersion = SharedConstants.getCurrentVersion().dataVersion().version();
         int fromVersion = NbtUtils.getDataVersion(nbt, currentVersion);
         if (currentVersion == fromVersion || nbt.contains("SkipUpdate")) {
+            SchematicBlockStates.upgrade(nbt);
             return nbt;
         }
         String prefix = dir.relativize(file).toString();
@@ -154,6 +155,7 @@ public class SchematicItem extends Item {
             fromVersion,
             currentVersion
         );
+        SchematicBlockStates.upgrade(updated);
         if (updated != nbt) {
             Path backups =
                 clientSide ? CreatePaths.SCHEMATICS_BACKUPS_DIR : CreatePaths.UPLOADED_SCHEMATICS_BACKUPS_DIR;
