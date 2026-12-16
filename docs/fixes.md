@@ -229,6 +229,18 @@ Desktop `~/develop/teto-sable-create`: `baseline.log` reproduced zero travel at 
 
 Fresh prepare and build passed. `passSolo.log` 41/41, `passSuite.log` 167/167. Restart probe `0dd3001e` passed all three JVM phases (`passRestart.log`): a sticker held a 48 RPM belt with the same body UUID across reload, the belt ran after disassembly and another reload, and no bodies remained.
 
+### Moving machinery review · 7280791e
+
+Reviewed `8fd21dca..7280791e` against the same pins. Sable owns the fixes in `ports/sable.patch`; Teto owns the GameTests and restart probe. No matching LyXith PR found or submitted. [Sable #983](https://github.com/ryanhcode/sable/pull/983) concerns dynamic breaking distance, not plot identity during Create's gravel wait.
+
+| Teto | Extract from Sable | Reproduction and evidence on desktop |
+| --- | --- | --- |
+| 3d63b725 | Create `block_breakers` mixins, `SubLevelBlockBreakingUtility` and `block_decal_render/ServerLevelMixin` | `reviewRed4.log`: seven failures with the 7280791e patch. Move the plot during a gravel wait, put stone on the drill's own plot, change stone at stage nine, rotate the cutter 45°, roll it past a cow, turn a saw 90° and observe destruction packets at 5 and 48 blocks. All passed in `reviewCutters2.log`, including an additional unloaded-terrain check. |
+| 1f0952d7 | `StickerBlockEntityMixin`, `StickerAttachment` and `StickerBlockEntityExtension` | Reload onto a different UUID at the same plot address and pose, move the original anchors apart, and wrench an extended sticker. `reviewSticker.log` passed all three. Check the saved target UUID, faces and both anchors across JVMs and invalidate the handle before disassembly. |
+| 29790a78 | `redstone_contact/RedstoneContactBlockEntity` | Remove only the terrain ticker, pair with a moving contact, then separate. `reviewContactRed.log` on 1f0952d7 failed the missing ticker check. `reviewAll.log` passed both 15 → 0 transitions. Query contraptions once per check. Fixture cleanup covers failed attempts and timeouts; tests also check finite motion, Z treads and cargo at rest. |
+
+Desktop `~/develop/teto-sable-create` at `29790a78`, serialized with `flock /tmp/teto-desktop-mc.lock`: fresh prepare and build passed (`reviewFinal{,Build}.log`), standalone 41/41 and integrated 179/179 (`reviewFinal{Solo,Server}.log`). `reviewFinalRestart.log` passed 3/3 phases with the sticker checks and light 14 → 0 → 14. The packet test uses two mock server players, not a network benchmark.
+
 ## Incoming changes and sharing
 
 - **Fly:** source review through `c9881703`. Pending runtime comparisons: `ed28c303` clears accumulated GUI fire model parts with Sodium, `0bd8817c` and `e3618e9d` handle IME composition, `b38eedc0` sets Ponder belt casing NBT. The RRV API update (`c9881703`) does not address the separate REI errors fixed above.
