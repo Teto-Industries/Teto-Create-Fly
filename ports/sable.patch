@@ -1257,10 +1257,10 @@ index 0000000..7213aa0
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/deployer/DeployerBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/deployer/DeployerBlockEntityMixin.java
 new file mode 100644
-index 0000000..cf3445a
+index 0000000..7d978e0
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/deployer/DeployerBlockEntityMixin.java
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,54 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.deployer;
 +
 +import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
@@ -1302,9 +1302,17 @@ index 0000000..cf3445a
 +                    }
 +                    return null;
 +                });
-+        if (target != null) return target;
-+        if (!level.isLoaded(clicked)) ci.cancel();
-+        return clicked;
++        if (target == null && level.isLoaded(clicked)) target = clicked;
++
++        // Clear the old crack even if the new target intercepts the punch (e.g. a belt).
++        var player = deployer.getPlayer();
++        var breaking = player.getBlockBreakingProgress();
++        if (breaking != null && !breaking.getKey().equals(target)) {
++            level.destroyBlockProgress(player.cast().getId(), breaking.getKey(), -1);
++            player.setBlockBreakingProgress(null);
++        }
++        if (target == null) ci.cancel();
++        return target;
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/display_link/ClickToLinkBlockItemMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/display_link/ClickToLinkBlockItemMixin.java

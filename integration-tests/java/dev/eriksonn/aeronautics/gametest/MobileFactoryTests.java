@@ -203,6 +203,43 @@ public final class MobileFactoryTests {
         });
     }
 
+    @GameTest(maxTicks = 120)
+    public void movingDeployerStartsFreshOnSecondBlock(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 130, fixture -> {
+            var level = helper.getLevel();
+            var rig = platform(helper, fixture, 130);
+            var hand = rig.plot().east();
+            var second = rig.destination().east().below(2);
+            var first = second.west(3);
+            level.setBlockAndUpdate(first, Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(second, Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(hand, AllBlocks.DEPLOYER.defaultBlockState()
+                    .setValue(BlockStateProperties.FACING, Direction.DOWN)
+                    .setValue(DeployerBlock.AXIS_ALONG_FIRST_COORDINATE, true));
+            drive(level, hand.west(), 64);
+            var deployer = (DeployerBlockEntity) level.getBlockEntity(hand);
+            deployer.initHandler();
+            deployer.mode = DeployerBlockEntity.Mode.PUNCH;
+            deployer.invHandler.setItem(0, new ItemStack(Items.WOODEN_PICKAXE));
+            // At 64 RPM each full stroke takes 23 ticks. Move between the first two hits.
+            helper.runAfterDelay(20, () -> {
+                var before = deployer.getPlayer().getBlockBreakingProgress();
+                if (before == null || !before.getKey().equals(first) || before.getValue() <= 0) {
+                    throw helper.assertionException("Expected partial break at " + first + ", got " + before);
+                }
+                rig.move();
+                helper.runAfterDelay(23, () -> {
+                    var after = deployer.getPlayer().getBlockBreakingProgress();
+                    if (after == null || !after.getKey().equals(second) || !after.getValue().equals(before.getValue())
+                            || !level.getBlockState(first).is(Blocks.STONE) || !level.getBlockState(second).is(Blocks.STONE)) {
+                        throw helper.assertionException("Expected a fresh hit at " + second + ": " + before + " -> " + after);
+                    }
+                    helper.succeed();
+                });
+            });
+        });
+    }
+
     @GameTest(maxTicks = 150)
     public void deployerPlacesOnceAtTranslatedWorldCell(GameTestHelper helper) {
         PhysicsTestChunk.run(helper, 105, fixture -> {
