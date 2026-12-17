@@ -3028,10 +3028,10 @@ index 0000000..c0670e8
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/raycast/RaycastHelperMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/raycast/RaycastHelperMixin.java
 new file mode 100644
-index 0000000..3510220
+index 0000000..e709707
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/raycast/RaycastHelperMixin.java
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,51 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.raycast;
 +
 +import com.llamalad7.mixinextras.injector.ModifyReturnValue;
@@ -3040,11 +3040,16 @@ index 0000000..3510220
 +import com.zurrtum.create.client.foundation.utility.RaycastHelper;
 +import com.zurrtum.create.client.foundation.utility.RaycastHelper.PredicateTraceResult;
 +import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.companion.math.JOMLConversion;
++import dev.ryanhcode.sable.mixinhelpers.camera.camera_rotation.EntitySubLevelRotationHelper;
 +import dev.ryanhcode.sable.mixinhelpers.compatibility.create.raycasts.SableRaycastHelper;
++import dev.ryanhcode.sable.sublevel.ClientSubLevel;
++import net.minecraft.client.Minecraft;
 +import net.minecraft.core.BlockPos;
 +import net.minecraft.world.entity.player.Player;
 +import net.minecraft.world.level.Level;
 +import net.minecraft.world.phys.Vec3;
++import org.joml.Vector3d;
 +import org.spongepowered.asm.mixin.Mixin;
 +import org.spongepowered.asm.mixin.injection.At;
 +import org.spongepowered.asm.mixin.injection.Redirect;
@@ -3057,9 +3062,11 @@ index 0000000..3510220
 +            target = "Lnet/minecraft/world/phys/Vec3;add(DDD)Lnet/minecraft/world/phys/Vec3;"))
 +    private static Vec3 sable$vehicleDirection(Vec3 origin, double x, double y, double z, Operation<Vec3> add,
 +                                              Player player) {
-+        var body = Sable.HELPER.getVehicleSubLevel(player);
-+        if (body == null) return add.call(origin, x, y, z);
-+        Vec3 direction = body.logicalPose().transformNormal(new Vec3(x, y, z));
++        float pt = Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(true);
++        var orientation = EntitySubLevelRotationHelper.getEntityOrientation(player,
++                body -> ((ClientSubLevel) body).renderPose(pt), pt, EntitySubLevelRotationHelper.Type.CAMERA);
++        if (orientation == null) return add.call(origin, x, y, z);
++        Vec3 direction = JOMLConversion.toMojang(orientation.transform(new Vector3d(x, y, z)));
 +        return add.call(origin, direction.x, direction.y, direction.z);
 +    }
 +

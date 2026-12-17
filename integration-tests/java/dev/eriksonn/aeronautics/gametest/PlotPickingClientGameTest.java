@@ -12,13 +12,14 @@ import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.ryanhcode.sable.companion.math.Pose3d;
+import dev.ryanhcode.sable.mixinhelpers.camera.new_camera_types.SableCameraTypes;
 import dev.ryanhcode.sable.mixinterface.clip_overwrite.LevelPoseProviderExtension;
+import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -54,7 +55,6 @@ public final class PlotPickingClientGameTest implements FabricClientGameTest {
             context.runOnClient(mc -> {
                 mc.player.setXRot(0);
                 mc.player.setYRot(0);
-                checkRider(mc, plots.getLast());
                 var selection = new SchematicAndQuillHandler();
                 selection.firstPos = STAND;
                 selection.secondPos = STAND.above(2);
@@ -68,6 +68,7 @@ public final class PlotPickingClientGameTest implements FabricClientGameTest {
                 check(mc, plots.getFirst(), plots.getLast(), 0, 0, Direction.NORTH);
                 check(mc, plots.getFirst(), plots.getLast(), Math.PI / 2, 0, Direction.EAST);
                 check(mc, plots.getFirst(), plots.getLast(), 0, 0.4, Direction.NORTH);
+                checkRider(mc, plots.getLast());
             });
         }
     }
@@ -88,13 +89,34 @@ public final class PlotPickingClientGameTest implements FabricClientGameTest {
     }
 
     private static void checkRider(Minecraft mc, BlockPos far) {
-        var rider = new RemotePlayer(mc.level, mc.player.getGameProfile());
+        var rider = mc.player;
         var vehicle = new ArmorStand(mc.level, far.getX(), far.getY(), far.getZ());
+        var body = (ClientSubLevel) Sable.HELPER.getContaining(mc.level, far);
+        var previousMode = mc.options.getCameraType();
+        var previousPose = new Pose3d(body.logicalPose());
         if (!rider.startRiding(vehicle, true, false)) throw new AssertionError("Could not seat rider");
-        rider.setXRot(0);
-        rider.setYRot(0);
-        var target = RaycastHelper.getTraceTarget(rider, 4, Vec3.ZERO);
-        if (target.distanceTo(new Vec3(4, 0, 0)) > 0.001) throw new AssertionError("Mounted ray: " + target);
+        try {
+            mc.options.setCameraType(SableCameraTypes.SUB_LEVEL_VIEW_UNLOCKED);
+            rider.setXRot(0);
+            rider.setYRot(0);
+            Vec3 forward = new Vec3(0, 0, 4);
+            var unlocked = RaycastHelper.getTraceTarget(rider, 4, Vec3.ZERO);
+            if (unlocked.distanceTo(forward) > 0.001) throw new AssertionError("Unlocked ray: " + unlocked);
+
+            mc.options.setCameraType(SableCameraTypes.SUB_LEVEL_VIEW);
+            rider.setYRot(0);
+            body.logicalPose().orientation().rotationY(Math.PI / 4);
+            body.renderPose(-1); // Invalidate the cached pose for this frame's partial tick.
+            Vec3 expected = body.renderPose().transformNormal(forward);
+            var locked = RaycastHelper.getTraceTarget(rider, 4, Vec3.ZERO);
+            if (locked.distanceTo(expected) > 0.001) throw new AssertionError("Locked ray: " + locked + " vs " + expected);
+        } finally {
+            rider.stopRiding();
+            mc.options.setCameraType(previousMode);
+            body.logicalPose().set(previousPose);
+            body.renderPose(-1);
+            body.renderPose();
+        }
     }
 
     private static void check(Minecraft mc, BlockPos near, BlockPos far, double yaw, double pitch, Direction face) {
