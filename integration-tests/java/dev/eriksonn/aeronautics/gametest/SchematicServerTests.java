@@ -76,6 +76,14 @@ final class SchematicServerTests {
                 // A failed print must leave both the saved source and allocator usable.
                 try (var file = rig.export(level)) {
                     trackAllocations(level, fixture, () -> rig.printCopies(level, file));
+                    var original = rig.check(level);
+                    reject(level, file.load(level, target, Rotation.NONE, Mirror.NONE), 0);
+                    var fresh = rig.origin().south(3);
+                    level.setBlockAndUpdate(fresh.east(5), Blocks.BEDROCK.defaultBlockState());
+                    reject(level, file.load(level, fresh, Rotation.NONE, Mirror.NONE), 0);
+                    if (!level.getBlockState(fresh.east(5)).is(Blocks.BEDROCK) || !rig.check(level).equals(original)) {
+                        throw new AssertionError("Rejected print changed an existing link or blocked pivot");
+                    }
                 }
                 helper.succeed();
             });
@@ -133,6 +141,9 @@ final class SchematicServerTests {
         var container = SubLevelContainer.getContainer(level);
         var plots = List.copyOf(container.getAllSubLevels());
         var occupancy = container.getOccupancy().clone();
+        var anchor = printer.getAnchor();
+        var state = level.getBlockState(anchor);
+        var entity = level.getBlockEntity(anchor);
         boolean[] entered = {false};
         boolean placed = SchematicPlacement.place(level, printer, false, () -> {
             entered[0] = true;
@@ -146,7 +157,8 @@ final class SchematicServerTests {
         });
         SchematicFile.checkContext();
         if (placed || entered[0] != failRoot || !plots.equals(container.getAllSubLevels())
-                || !occupancy.equals(container.getOccupancy()) || !level.isEmptyBlock(printer.getAnchor())) {
+                || !occupancy.equals(container.getOccupancy()) || level.getBlockState(anchor) != state
+                || level.getBlockEntity(anchor) != entity) {
             throw new AssertionError("Failed schematic changed root or plot allocation");
         }
     }

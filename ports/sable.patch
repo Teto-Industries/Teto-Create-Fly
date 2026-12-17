@@ -360,6 +360,26 @@ index ba4c8fa..5df2ccf 100644
      }
 
      /**
+diff --git a/src/main/java/dev/ryanhcode/sable/api/schematic/SchematicAttachment.java b/src/main/java/dev/ryanhcode/sable/api/schematic/SchematicAttachment.java
+new file mode 100644
+index 0000000..0fabe2d
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/api/schematic/SchematicAttachment.java
+@@ -0,0 +1,14 @@
++package dev.ryanhcode.sable.api.schematic;
++
++import net.minecraft.core.BlockPos;
++import org.jetbrains.annotations.Nullable;
++
++import java.util.UUID;
++
++/** A two-ended block connection that must survive a nested print as a pair. */
++public interface SchematicAttachment {
++    record Endpoint(@Nullable UUID frame, BlockPos pos) {}
++
++    /** In a template, null frame denotes the untransformed root; in the world it denotes terrain. */
++    @Nullable Endpoint schematicPartner();
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/api/schematic/SubLevelSchematicSerializationContext.java b/src/main/java/dev/ryanhcode/sable/api/schematic/SubLevelSchematicSerializationContext.java
 index 0881a1e..47954c4 100644
 --- a/src/main/java/dev/ryanhcode/sable/api/schematic/SubLevelSchematicSerializationContext.java
@@ -506,16 +526,19 @@ index 0000000..e0fc9fb
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicPlacement.java b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicPlacement.java
 new file mode 100644
-index 0000000..f890b68
+index 0000000..af2b698
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicPlacement.java
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,197 @@
 +package dev.ryanhcode.sable.compatibility.create.schematics;
 +
++import com.zurrtum.create.catnip.levelWrappers.SchematicLevel;
 +import com.zurrtum.create.content.schematics.SchematicPrinter;
 +import com.zurrtum.create.foundation.utility.BlockHelper;
 +import dev.ryanhcode.sable.Sable;
 +import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
++import dev.ryanhcode.sable.api.schematic.SchematicAttachment;
++import dev.ryanhcode.sable.api.schematic.SchematicAttachment.Endpoint;
 +import dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext;
 +import dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext.SchematicMapping;
 +import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
@@ -534,7 +557,9 @@ index 0000000..f890b68
 +import org.joml.Vector3d;
 +
 +import java.util.ArrayList;
++import java.util.HashMap;
 +import java.util.HashSet;
++import java.util.Map;
 +import java.util.List;
 +import java.util.UUID;
 +
@@ -557,6 +582,21 @@ index 0000000..f890b68
 +        context.setPlaceTransform(pos -> anchor.offset((BlockPos) pos));
 +        var parent = Sable.HELPER.getContaining(level, anchor);
 +        if (parent != null) context.setRootId(parent.getUniqueId());
++        var links = new HashMap<Endpoint, Endpoint>();
++        if (!children.isEmpty()) {
++            collect(links, extension.sable$getSchematicLevel(), null, context);
++            for (var child : children) collect(links, child.level(), child.uuid(), context);
++            for (var entry : links.entrySet()) {
++                var source = entry.getKey();
++                if (!source.equals(links.get(entry.getValue()))) return false;
++                if (source.frame() != null) continue;
++                var pos = source.pos();
++                if (level.isOutsideBuildHeight(pos) || !printer.shouldPlaceBlock(level, (a, b, c, d, e, f) -> true, pos)
++                        || level.getBlockEntity(pos) instanceof SchematicAttachment old && old.schematicPartner() != null) {
++                    return false;
++                }
++            }
++        }
 +        var allocated = new ArrayList<ServerSubLevel>(children.size());
 +        var previous = SubLevelSchematicSerializationContext.getCurrentContext();
 +        boolean complete = false;
@@ -576,6 +616,13 @@ index 0000000..f890b68
 +                populate(container, allocated.get(i), children.get(i), anchor, processNBT);
 +            }
 +            printRoot.run();
++            for (var entry : links.entrySet()) {
++                var source = resolve(context, entry.getKey());
++                if (!(level.getBlockEntity(source.pos()) instanceof SchematicAttachment actual)
++                        || !resolve(context, entry.getValue()).equals(actual.schematicPartner())) {
++                    throw new IllegalStateException("Missing printed connection at " + source);
++                }
++            }
 +            complete = true;
 +            return true;
 +        } catch (RuntimeException failure) {
@@ -590,6 +637,28 @@ index 0000000..f890b68
 +                }
 +            }
 +        }
++    }
++
++    // Root block entities are already transformed by the printer. Their saved partner
++    // coordinates are not. Child grids stay local until the allocator assigns a plot.
++    private static void collect(Map<Endpoint, Endpoint> links, SchematicLevel grid,
++                                UUID frame, SubLevelSchematicSerializationContext context) {
++        for (var be : grid.getBlockEntities()) {
++            if (!(be instanceof SchematicAttachment attachment)) continue;
++            var target = attachment.schematicPartner();
++            if (target == null) continue;
++            if (target.frame() == null) {
++                var rotated = context.getSetupTransform().apply(target.pos());
++                target = new Endpoint(null, context.getPlaceTransform().apply(rotated));
++            }
++            links.put(new Endpoint(frame, be.getBlockPos()), target);
++        }
++    }
++
++    private static Endpoint resolve(SubLevelSchematicSerializationContext context, Endpoint endpoint) {
++        if (endpoint.frame() == null) return new Endpoint(context.getRootId(), endpoint.pos());
++        var mapping = context.getMapping(endpoint.frame());
++        return new Endpoint(mapping.newUUID(), mapping.transform().apply(endpoint.pos()));
 +    }
 +
 +    private static boolean valid(ServerSubLevelContainer container, List<SchematicSubLevel> children) {

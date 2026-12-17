@@ -4772,11 +4772,14 @@ index b20e1bb..3b06cec 100644
          }
 
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/spring/SpringBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/spring/SpringBlockEntity.java
-index a63ab56..12b6058 100644
+index a63ab56..10a52d9 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/spring/SpringBlockEntity.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/spring/SpringBlockEntity.java
-@@ -6,7 +6,7 @@ import dev.ryanhcode.sable.Sable;
+@@ -4,9 +4,10 @@ import dev.simulated_team.simulated.compat.create.SmartBlockEntity;
+ import com.zurrtum.create.api.behaviour.BlockEntityBehaviour;
+ import dev.ryanhcode.sable.Sable;
  import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
++import dev.ryanhcode.sable.api.schematic.SchematicAttachment;
  import dev.ryanhcode.sable.api.physics.force.ForceTotal;
  import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 -import dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext;
@@ -4784,7 +4787,28 @@ index a63ab56..12b6058 100644
  import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
  import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
  import dev.ryanhcode.sable.companion.math.JOMLConversion;
-@@ -386,60 +386,9 @@ public class SpringBlockEntity extends SmartBlockEntity implements BlockEntitySu
+@@ -38,7 +39,7 @@ import org.joml.Vector3dc;
+ import java.util.List;
+ import java.util.UUID;
+
+-public class SpringBlockEntity extends SmartBlockEntity implements BlockEntitySubLevelActor {
++public class SpringBlockEntity extends SmartBlockEntity implements BlockEntitySubLevelActor, SchematicAttachment {
+     private static final Vector3d frictionForce = new Vector3d();
+     private static final Vector3d frictionTorque = new Vector3d();
+     private static final Vector3d localLinearVelocity = new Vector3d();
+@@ -379,6 +380,11 @@ public class SpringBlockEntity extends SmartBlockEntity implements BlockEntitySu
+         this.partnerPos = null;
+     }
+
++    @Override
++    public @Nullable Endpoint schematicPartner() {
++        return this.partnerPos == null ? null : new Endpoint(this.partnerSubLevel, this.partnerPos);
++    }
++
+     @Override
+     protected void write(final CompoundTag tag, final HolderLookup.Provider registries, final boolean clientPacket) {
+         super.write(tag, registries, clientPacket);
+@@ -386,60 +392,9 @@ public class SpringBlockEntity extends SmartBlockEntity implements BlockEntitySu
          tag.putBoolean("Controller", this.isController);
          tag.putDouble("DesiredLength", this.desiredLength);
 
@@ -4848,7 +4872,7 @@ index a63ab56..12b6058 100644
      }
 
      @Override
-@@ -453,44 +402,10 @@ public class SpringBlockEntity extends SmartBlockEntity implements BlockEntitySu
+@@ -453,44 +408,10 @@ public class SpringBlockEntity extends SmartBlockEntity implements BlockEntitySu
              this.renderLength.setValue(this.desiredLength);
          }
 
@@ -5021,10 +5045,14 @@ index d88e304..7cb5e1f 100644
          }
 
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java
-index d885651..98e9636 100644
+index d885651..be73098 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java
-@@ -19,6 +19,7 @@ import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
+@@ -16,9 +16,11 @@ import com.zurrtum.create.client.foundation.item.TooltipHelper;
+ import dev.ryanhcode.sable.Sable;
+ import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
+ import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
++import dev.ryanhcode.sable.api.schematic.SchematicAttachment;
  import dev.ryanhcode.sable.api.physics.PhysicsPipeline;
  import dev.ryanhcode.sable.api.physics.constraint.RotaryConstraintConfiguration;
  import dev.ryanhcode.sable.api.physics.constraint.RotaryConstraintHandle;
@@ -5032,7 +5060,16 @@ index d885651..98e9636 100644
  import dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext;
  import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
  import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
-@@ -195,7 +196,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+@@ -82,7 +84,7 @@ import java.util.function.BiPredicate;
+
+ import static net.minecraft.ChatFormatting.GOLD;
+
+-public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implements ExtraKinetics, IDisplayAssemblyExceptions, BlockEntitySubLevelActor {
++public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implements ExtraKinetics, IDisplayAssemblyExceptions, BlockEntitySubLevelActor, SchematicAttachment {
+     private static final MutableComponent SCROLL_OPTION_TITLE = Component.translatable(Simulated.MOD_ID + ".scroll_option.swivel_default_locked");
+
+     @NotNull
+@@ -195,7 +197,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
              if (attached != null && this.getPlatePos() != null) {
                  final BlockState plateBlock = this.level.getBlockState(this.getPlatePos());
 
@@ -5041,7 +5078,7 @@ index d885651..98e9636 100644
                      this.setTargetAngleFromCurrentOrientation(plateBlock, attached);
                  }
              }
-@@ -208,9 +209,9 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+@@ -208,9 +210,9 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
              }
          }
 
@@ -5054,7 +5091,7 @@ index d885651..98e9636 100644
          }
 
          // update our target angles
-@@ -525,18 +526,16 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+@@ -525,18 +527,16 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
          this.sendData();
      }
 
@@ -5077,7 +5114,7 @@ index d885651..98e9636 100644
          }
      }
 
-@@ -554,7 +553,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+@@ -554,7 +554,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
              }
 
              final BlockState plateState = this.level.getBlockState(platePos);
@@ -5086,7 +5123,7 @@ index d885651..98e9636 100644
 
              final Direction plateFacing = plateState.getValue(SwivelBearingPlateBlock.FACING);
              this.attachConstraints(plateSubLevel, JOMLConversion.toJOML(Vec3.atCenterOf(platePos.relative(plateFacing))));
-@@ -563,7 +562,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+@@ -563,7 +563,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
 
      public void associatePlateWithParent() {
          if (this.getPlatePos() != null) {
@@ -5095,7 +5132,7 @@ index d885651..98e9636 100644
                  final SwivelBearingPlateBlockEntity plate = (SwivelBearingPlateBlockEntity) this.getLevel().getBlockEntity(this.getPlatePos());
                  plate.setParent(this);
              }
-@@ -576,7 +575,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+@@ -576,7 +576,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
          if (platePos == null) return;
          final BlockState plateState = this.level.getBlockState(platePos);
 
@@ -5104,7 +5141,17 @@ index d885651..98e9636 100644
 
          final Vector3d anchorPos = JOMLConversion.toJOML(Vec3.atCenterOf(this.getBlockPos().relative(this.getBlockState().getValue(DirectionalKineticBlock.FACING))));
          final Vec3 facingVec = Vec3.atLowerCornerOf(this.getBlockState().getValue(DirectionalKineticBlock.FACING).getUnitVec3i());
-@@ -602,24 +601,9 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+@@ -597,29 +597,19 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+         this.handle = pipeline.addConstraint(containingSubLevel, plateSubLevel, constraint);
+     }
+
++    @Override
++    public @Nullable Endpoint schematicPartner() {
++        return this.getPlatePos() == null ? null : new Endpoint(this.getSubLevelID(), this.getPlatePos());
++    }
++
+     @Override
+     protected void write(final CompoundTag compound, final HolderLookup.Provider registries, final boolean clientPacket) {
          super.write(compound, registries, clientPacket);
          compound.putDouble("TargetAngle", this.targetAngleDegrees);
 
@@ -5132,7 +5179,7 @@ index d885651..98e9636 100644
          if (id != null) {
              compound.putString("SubLevelID", id.toString());
          }
-@@ -641,29 +625,27 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+@@ -641,29 +631,27 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
          super.read(compound, registries, clientPacket);
          this.targetAngleDegrees = compound.getDoubleOr("TargetAngle", 0);
 
@@ -5181,7 +5228,7 @@ index d885651..98e9636 100644
 
          this.sequencedAngleLimit = compound.contains("SequencedAngleLimit") ? compound.getDoubleOr("SequencedAngleLimit", 0) : -1;
          this.lastException = null;
-@@ -722,7 +704,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+@@ -722,7 +710,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
              final SubLevel subLevel = container.getSubLevel(this.subLevelID);
              if (this.subLevelID != null && subLevel == null) return;
 
@@ -5204,10 +5251,17 @@ index fb43a29..07c3f99 100644
          }
 
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/link_block/SwivelBearingPlateBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/link_block/SwivelBearingPlateBlockEntity.java
-index b4171cd..83ebd76 100644
+index b4171cd..17d3dd1 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/link_block/SwivelBearingPlateBlockEntity.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/link_block/SwivelBearingPlateBlockEntity.java
-@@ -11,6 +11,7 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+@@ -5,12 +5,14 @@ import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
+ import dev.simulated_team.simulated.compat.create.LegacyKineticBlockEntity;
+ import dev.ryanhcode.sable.Sable;
+ import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
++import dev.ryanhcode.sable.api.schematic.SchematicAttachment;
+ import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
+ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
  import dev.ryanhcode.sable.sublevel.SubLevel;
  import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlockEntity;
  import dev.simulated_team.simulated.index.SimBlocks;
@@ -5215,7 +5269,16 @@ index b4171cd..83ebd76 100644
  import net.minecraft.core.BlockPos;
  import net.minecraft.core.HolderLookup;
  import net.minecraft.core.UUIDUtil;
-@@ -52,7 +53,7 @@ public class SwivelBearingPlateBlockEntity extends LegacyKineticBlockEntity impl
+@@ -24,7 +26,7 @@ import org.jetbrains.annotations.Nullable;
+ import java.util.List;
+ import java.util.UUID;
+
+-public class SwivelBearingPlateBlockEntity extends LegacyKineticBlockEntity implements BlockEntitySubLevelActor {
++public class SwivelBearingPlateBlockEntity extends LegacyKineticBlockEntity implements BlockEntitySubLevelActor, SchematicAttachment {
+
+     private BlockPos parent;
+     private UUID parentSubLevelId;
+@@ -52,7 +54,7 @@ public class SwivelBearingPlateBlockEntity extends LegacyKineticBlockEntity impl
      }
 
      private void destroyBearing() {
@@ -5224,7 +5287,16 @@ index b4171cd..83ebd76 100644
              this.getLevel().destroyBlock(this.parent, false);
          }
      }
-@@ -92,31 +93,19 @@ public class SwivelBearingPlateBlockEntity extends LegacyKineticBlockEntity impl
+@@ -88,35 +90,28 @@ public class SwivelBearingPlateBlockEntity extends LegacyKineticBlockEntity impl
+         return super.addPropagationLocations(block, state, neighbours);
+     }
+
++    @Override
++    public @Nullable Endpoint schematicPartner() {
++        return this.parent == null ? null : new Endpoint(this.parentSubLevelId, this.parent);
++    }
++
+     @Override
      protected void write(final CompoundTag compound, final HolderLookup.Provider registries, final boolean clientPacket) {
          super.write(compound, registries, clientPacket);
 
