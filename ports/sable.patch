@@ -4056,10 +4056,10 @@ index 0000000..152b61e
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicAndQuillHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicAndQuillHandlerMixin.java
 new file mode 100644
-index 0000000..31565ff
+index 0000000..1df4abf
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicAndQuillHandlerMixin.java
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,140 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
 +
 +import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
@@ -4070,8 +4070,8 @@ index 0000000..31565ff
 +import dev.ryanhcode.sable.companion.math.BoundingBox3d;
 +import dev.ryanhcode.sable.sublevel.SubLevel;
 +import net.minecraft.client.Minecraft;
++import net.minecraft.client.multiplayer.ClientLevel;
 +import net.minecraft.core.BlockPos;
-+import net.minecraft.core.Direction;
 +import net.minecraft.world.phys.AABB;
 +import net.minecraft.world.phys.Vec3;
 +import org.objectweb.asm.Opcodes;
@@ -4082,6 +4082,7 @@ index 0000000..31565ff
 +import org.spongepowered.asm.mixin.injection.At;
 +import org.spongepowered.asm.mixin.injection.Inject;
 +import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 +
 +import java.util.UUID;
 +
@@ -4090,29 +4091,65 @@ index 0000000..31565ff
 +    @Shadow public BlockPos firstPos;
 +    @Shadow public BlockPos secondPos;
 +    @Shadow private BlockPos selectedPos;
-+    @Shadow private Direction selectedFace;
++    @Shadow public abstract void clearSelection();
 +    @Shadow @Final private Object outlineSlot;
 +    @Unique private UUID sable$outlineFrame;
 +
++    @Unique private ClientLevel sable$selectionLevel;
++    @Unique private UUID sable$selectionOwner;
++
++    @Inject(method = "clearSelection", at = @At("TAIL"))
++    private void sable$forgetOwner(CallbackInfo ci) {
++        sable$selectionLevel = null;
++        sable$selectionOwner = null;
++        sable$outlineFrame = null;
++    }
++
++    @Inject(method = "onMouseInput", at = @At(value = "FIELD", opcode = Opcodes.PUTFIELD,
++            target = "Lcom/zurrtum/create/client/content/schematics/client/SchematicAndQuillHandler;firstPos:Lnet/minecraft/core/BlockPos;",
++            shift = At.Shift.AFTER))
++    private void sable$bindOwner(Minecraft mc, int button, CallbackInfoReturnable<Boolean> cir) {
++        var owner = Sable.HELPER.getContaining(mc.level, firstPos);
++        sable$selectionLevel = mc.level;
++        sable$selectionOwner = owner == null ? null : owner.getUniqueId();
++        if (!sable$matchesOwner(firstPos)) clearSelection();
++    }
++
 +    @Unique
-+    private static boolean sable$unloaded(Minecraft mc, BlockPos pos) {
-+        return pos != null && Sable.HELPER.isInPlotGrid(mc.level, pos.getX() >> 4, pos.getZ() >> 4)
-+                && Sable.HELPER.getContaining(mc.level, pos) == null;
++    private boolean sable$matchesOwner(BlockPos pos) {
++        var owner = Sable.HELPER.getContaining(sable$selectionLevel, pos);
++        if (owner != null) return owner.getUniqueId().equals(sable$selectionOwner);
++        // A missing plot is not a world-space corner.
++        return sable$selectionOwner == null
++                && !Sable.HELPER.isInPlotGrid(sable$selectionLevel, pos.getX() >> 4, pos.getZ() >> 4);
++    }
++
++    @Unique
++    private boolean sable$validate(Minecraft mc) {
++        if (firstPos == null) return true;
++        if (mc.level != null && mc.level == sable$selectionLevel && sable$matchesOwner(firstPos)
++                && (secondPos == null || sable$matchesOwner(secondPos))) return true;
++        clearSelection();
++        return false;
 +    }
 +
 +    @Inject(method = "tick", at = @At("HEAD"))
-+    private void sable$clearUnloadedCorners(Minecraft mc, CallbackInfo ci) {
-+        if (mc.level == null || sable$unloaded(mc, firstPos) || sable$unloaded(mc, secondPos)) {
-+            firstPos = secondPos = selectedPos = null;
-+            selectedFace = null;
++    private void sable$checkSelection(Minecraft mc, CallbackInfo ci) {
++        sable$validate(mc);
++    }
++
++    @Inject(method = "onMouseInput", at = @At("HEAD"), cancellable = true)
++    private void sable$checkClick(Minecraft mc, int button, CallbackInfoReturnable<Boolean> cir) {
++        if (!sable$validate(mc)) cir.setReturnValue(false);
++        else if (firstPos != null && secondPos == null && selectedPos != null && !sable$matchesOwner(selectedPos)) {
++            selectedPos = null;
 +        }
 +    }
 +
-+    // The prompt can stay open while a plot unloads.
++    // The prompt can stay open across unload and reuse without an intervening tick.
 +    @Inject(method = "saveSchematic", at = @At("HEAD"), cancellable = true)
 +    private void sable$validateCorners(Minecraft mc, String name, boolean convert, CallbackInfo ci) {
-+        if (firstPos == null || secondPos == null || mc.level == null
-+                || sable$unloaded(mc, firstPos) || sable$unloaded(mc, secondPos)) ci.cancel();
++        if (!sable$validate(mc) || firstPos == null || secondPos == null) ci.cancel();
 +    }
 +
 +    @ModifyExpressionValue(method = "tick", at = @At(value = "INVOKE",

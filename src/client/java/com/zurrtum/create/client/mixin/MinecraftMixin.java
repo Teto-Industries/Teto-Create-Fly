@@ -306,6 +306,7 @@ public abstract class MinecraftMixin {
     private void onUnloadWorld(CallbackInfo ci) {
         LevelAttached.invalidateLevel(level);
         Create.SCHEMATIC_HANDLER.deactivate();
+        Create.SCHEMATIC_AND_QUILL_HANDLER.clearSelection();
         Create.SOUL_PULSE_EFFECT_HANDLER.refresh();
         AnimationTickHolder.reset();
         ControlsHandler.levelUnloaded();

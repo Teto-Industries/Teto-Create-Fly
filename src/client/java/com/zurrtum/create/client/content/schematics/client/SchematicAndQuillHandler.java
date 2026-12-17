@@ -134,9 +134,14 @@ public class SchematicAndQuillHandler {
         return true;
     }
 
+    public void clearSelection() {
+        firstPos = secondPos = selectedPos = null;
+        selectedFace = null;
+        outliner().remove(outlineSlot);
+    }
+
     public void discard(Minecraft mc) {
-        firstPos = null;
-        secondPos = null;
+        clearSelection();
         CreateLang.translate("schematicAndQuill.abort").sendStatus(mc.player);
     }
 
@@ -221,8 +226,7 @@ public class SchematicAndQuillHandler {
         }
         Path file = result.file();
         CreateLang.translate("schematicAndQuill.saved", file.getFileName().toString()).sendStatus(player);
-        firstPos = null;
-        secondPos = null;
+        clearSelection();
         if (!convertImmediately) {
             return;
         }

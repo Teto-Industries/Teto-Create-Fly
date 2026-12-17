@@ -8,15 +8,18 @@ import com.zurrtum.create.client.Create;
 import com.zurrtum.create.client.catnip.render.SuperByteBufferRenderState;
 import com.zurrtum.create.client.content.schematics.client.SchematicAndQuillHandler;
 import com.zurrtum.create.client.content.schematics.client.SchematicHandler;
+import com.zurrtum.create.client.content.schematics.client.SchematicPromptScreen;
 import com.zurrtum.create.client.content.schematics.client.tools.DeployTool;
 import com.zurrtum.create.client.content.schematics.client.tools.ToolType;
 import com.zurrtum.create.content.schematics.SchematicItem;
 import com.zurrtum.create.foundation.utility.CreatePaths;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import dev.ryanhcode.sable.util.SableNBTUtils;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
@@ -65,7 +68,10 @@ public final class PlotSchematicClientGameTest implements FabricClientGameTest {
             var file = Files.createTempFile(CreatePaths.SCHEMATICS_DIR, "plot-preview-", ".nbt");
             try {
                 previewInFirstWorld(context, file);
-                context.runOnClient(mc -> assertReleased());
+                context.runOnClient(mc -> {
+                    assertReleased();
+                    if (Create.SCHEMATIC_AND_QUILL_HANDLER.firstPos != null) throw new AssertionError("Cross-world corner");
+                });
                 try (var next = context.worldBuilder().create()) {
                     context.waitFor(mc -> mc.player != null && mc.gui.screen() == null);
                     context.runOnClient(mc -> checkReopened(mc, file));
@@ -132,9 +138,40 @@ public final class PlotSchematicClientGameTest implements FabricClientGameTest {
                 handler.tick(mc);
                 assertReleased();
                 if (!render(mc).draws.isEmpty()) throw new AssertionError("Ghost preview");
+                checkPlotReplacement(mc, first);
+                clickCorner(mc, Create.SCHEMATIC_AND_QUILL_HANDLER, 0, 90);
+                if (Create.SCHEMATIC_AND_QUILL_HANDLER.firstPos == null) throw new AssertionError("Missing world corner");
                 // Leave this preview active through a real disconnect.
                 checkReopened(mc, file);
             });
+        }
+    }
+
+    private static void checkPlotReplacement(Minecraft mc, BlockPos first) {
+        var selection = Create.SCHEMATIC_AND_QUILL_HANDLER;
+        clickCorner(mc, selection, 0);
+        clickCorner(mc, selection, 0);
+        if (!first.equals(selection.firstPos) || !first.equals(selection.secondPos)) {
+            throw new AssertionError("Expected both corners on original plot");
+        }
+        mc.gui.setScreen(new SchematicPromptScreen());
+        try {
+            // Replay removal and tracking in one client task: no quill tick sees the empty slot.
+            var container = SubLevelContainer.getContainer(mc.level);
+            var old = plotAt(mc, first);
+            var slot = old.getPlot().plotPos;
+            var origin = container.getOrigin();
+            container.removeSubLevel(old, SubLevelRemovalReason.REMOVED);
+            var replacement = container.allocateSubLevel(UUID.randomUUID(), slot.x() - origin.x, slot.z() - origin.y, old.logicalPose());
+            if (plotAt(mc, first) != replacement) throw new AssertionError("Plot slot not reused");
+            var name = "reused-" + UUID.randomUUID();
+            selection.saveSchematic(mc, name, false);
+            if (selection.firstPos != null || selection.secondPos != null
+                    || Files.exists(CreatePaths.SCHEMATICS_DIR.resolve(name + ".nbt"))) {
+                throw new AssertionError("Quill rebound to replacement plot");
+            }
+        } finally {
+            mc.gui.setScreen(null);
         }
     }
 
@@ -274,10 +311,14 @@ public final class PlotSchematicClientGameTest implements FabricClientGameTest {
     }
 
     private static void clickCorner(Minecraft mc, SchematicAndQuillHandler selection, float yaw) {
+        clickCorner(mc, selection, yaw, 0);
+    }
+
+    private static void clickCorner(Minecraft mc, SchematicAndQuillHandler selection, float yaw, float pitch) {
         var previous = mc.player.getMainHandItem();
         try {
             mc.player.setItemInHand(InteractionHand.MAIN_HAND, AllItems.SCHEMATIC_AND_QUILL.getDefaultInstance());
-            mc.player.setXRot(0);
+            mc.player.setXRot(pitch);
             mc.player.setYRot(yaw);
             selection.tick(mc);
             if (!selection.onMouseInput(mc, InputConstants.MOUSE_BUTTON_RIGHT)) throw new AssertionError("Quill inactive");
