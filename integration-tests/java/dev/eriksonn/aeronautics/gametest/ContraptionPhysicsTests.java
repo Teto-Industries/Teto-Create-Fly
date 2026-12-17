@@ -203,6 +203,12 @@ public final class ContraptionPhysicsTests {
                 || Math.abs(shift.z) > 1e-4) {
             throw helper.assertionException("Deck contact at " + start + ": displacement=" + shift);
         }
+        // A unit-elastic bounce reflects the velocity relative to the moving surface.
+        cargo.setDeltaMovement(-1, 0, 0);
+        if (!com.zurrtum.create.content.contraptions.ContraptionCollider.bounceEntity(cargo, new Vec3(1, 0, 0), rotor, 1)
+                || Math.abs(cargo.getDeltaMovement().x - (body == null ? 1 : 1.5)) > 1e-4) {
+            throw helper.assertionException("Wrong deck bounce " + cargo.getDeltaMovement());
+        }
         return cargo;
     }
 

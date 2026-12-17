@@ -1691,9 +1691,45 @@ index 0000000..dc87b2a
 +        return true;
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderClientMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderClientMixin.java
+new file mode 100644
+index 0000000..9fd4e3b
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderClientMixin.java
+@@ -0,0 +1,30 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.contraptions;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.llamalad7.mixinextras.sugar.Local;
++import com.zurrtum.create.client.content.contraptions.ContraptionColliderClient;
++import com.zurrtum.create.content.contraptions.AbstractContraptionEntity;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(ContraptionColliderClient.class)
++public abstract class ContraptionColliderClientMixin {
++    // Safety locks transmit a vertical offset. Both peers must measure it from the physical anchor.
++    @WrapOperation(method = {"collideEntities", "saveClientPlayerFromClipping", "saveRemotePlayerFromClipping",
++            "savePlayerFromClipping"}, require = 4, at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity;getY()D"))
++    private static double sable$lockHeight(AbstractContraptionEntity entity, Operation<Double> original) {
++        if (Sable.HELPER.getContaining(entity) == null) return original.call(entity);
++        return Sable.HELPER.projectOutOfSubLevel(entity.level(), entity.position()).y;
++    }
++
++    @ModifyExpressionValue(method = "savePlayerFromClipping", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity;toGlobalVector(Lnet/minecraft/world/phys/Vec3;F)Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$worldSurface(Vec3 hit, @Local(argsOnly = true) AbstractContraptionEntity entity) {
++        return Sable.HELPER.projectOutOfSubLevel(entity.level(), hit);
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderMixin.java
 new file mode 100644
-index 0000000..913afbf
+index 0000000..de94905
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderMixin.java
 @@ -0,0 +1,107 @@
@@ -1793,11 +1829,11 @@ index 0000000..913afbf
 +        return original.call(entity, point, tick);
 +    }
 +
-+    @WrapOperation(method = "collideEntities", at = @At(value = "INVOKE",
++    // The shared bounce path also samples a world contact, before ordinary surface motion.
++    @WrapOperation(method = {"collideEntities", "bounceEntity"}, at = @At(value = "INVOKE",
 +            target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity;getContactPointMotion(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"))
-+    private static Vec3 sable$contactMotion(AbstractContraptionEntity entity, Vec3 world, Operation<Vec3> original,
-+                                            @Share("parent") LocalRef<SubLevel> parent) {
-+        var plot = parent.get();
++    private static Vec3 sable$contactMotion(AbstractContraptionEntity entity, Vec3 world, Operation<Vec3> original) {
++        var plot = Sable.HELPER.getContaining(entity);
 +        if (plot == null) return original.call(entity, world);
 +        var pose = plot.logicalPose();
 +        Vec3 local = pose.transformPositionInverse(world);
@@ -10940,7 +10976,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..2ac0354 100644
+index 039132e..33106e5 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -10951,10 +10987,11 @@ index 039132e..2ac0354 100644
    "client": [
      "block_decal_render.LevelExtractorMixin",
      "block_decal_render.LevelRendererMixin",
-@@ -18,14 +19,25 @@
+@@ -18,14 +19,26 @@
      "clip_overwrite.GameRendererMixin",
      "clip_overwrite.LocalPlayerMixin",
      "compatibility.create.ValueBoxMixin",
++    "compatibility.create.contraptions.ContraptionColliderClientMixin",
 +    "compatibility.create.raycast.RaycastHelperMixin",
 +    "compatibility.create.big_outlines_interaction.BigOutlinesMixin",
 +    "compatibility.create.contraptions.ContraptionHandlerClientMixin",
@@ -10979,7 +11016,7 @@ index 039132e..2ac0354 100644
      "compatibility.create.SuperGlueSelectionHandlerMixin",
      "entity.entities_stick_sublevels.ClientPacketListenerMixin",
      "entity.entities_stick_sublevels.EntityHitboxDebugRendererMixin",
-@@ -51,6 +63,7 @@
+@@ -51,6 +64,7 @@
      "particle.ParticleGroupMixin",
      "particle.ParticleMixin",
      "particle.SuspendedParticleMixin",
@@ -10987,7 +11024,7 @@ index 039132e..2ac0354 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -63,10 +76,16 @@
+@@ -63,10 +77,16 @@
      "sublevel_render.AltModelBlockRendererImplMixin",
      "sublevel_render.BlockEntityRenderDispatcherMixin",
      "sublevel_render.LevelRendererMixin",
@@ -11004,7 +11041,7 @@ index 039132e..2ac0354 100644
      "sublevel_render.impl.vanilla.ChunkSectionsToRenderMixin",
      "sublevel_render.impl.vanilla.CompileTaskMixin",
      "sublevel_render.impl.vanilla.LevelRendererMixin",
-@@ -77,6 +96,10 @@
+@@ -77,6 +97,10 @@
      "sublevel_sounds.ClientLevelMixin",
      "sublevel_sounds.SoundEngineMixin",
      "toast.IntegratedServerMixin",
@@ -11015,7 +11052,7 @@ index 039132e..2ac0354 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +119,53 @@
+@@ -96,10 +120,53 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
@@ -11069,7 +11106,7 @@ index 039132e..2ac0354 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +255,7 @@
+@@ -189,6 +256,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -11077,7 +11114,7 @@ index 039132e..2ac0354 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +270,7 @@
+@@ -203,6 +271,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -11085,7 +11122,7 @@ index 039132e..2ac0354 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +280,8 @@
+@@ -212,6 +281,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",

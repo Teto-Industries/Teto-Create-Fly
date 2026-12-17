@@ -113,6 +113,21 @@ public final class PlotSailClientGameTest implements FabricClientGameTest {
                 rotor.prevAngle = 0;
                 rotor.setAngle(0);
                 var stand = pose.transformPosition(Vec3.atCenterOf(plotHub).add(.15, .51, 0));
+                // The elevator safety lock probes the same surface with four vertical rays.
+                mc.player.setPos(stand.add(0, -0.15, 0));
+                try {
+                    var correct = com.zurrtum.create.client.content.contraptions.ContraptionColliderClient.class
+                            .getDeclaredMethod("savePlayerFromClipping", net.minecraft.world.entity.player.Player.class,
+                                    com.zurrtum.create.content.contraptions.AbstractContraptionEntity.class, Vec3.class, double.class);
+                    correct.setAccessible(true);
+                    double offset = stand.y - pose.transformPosition(rotor.position()).y;
+                    if (!(boolean) correct.invoke(null, mc.player, rotor, Vec3.ZERO, offset)
+                            || Math.abs(mc.player.getY() - (stand.y - .01)) > 0.001) {
+                        throw new AssertionError("Safety lock missed the physical deck: " + mc.player.position());
+                    }
+                } catch (ReflectiveOperationException ex) {
+                    throw new AssertionError(ex);
+                }
                 mc.player.setPos(stand);
                 mc.player.setDeltaMovement(0, -.05, 0);
                 ContraptionHandlerClient.tick(mc.level);
