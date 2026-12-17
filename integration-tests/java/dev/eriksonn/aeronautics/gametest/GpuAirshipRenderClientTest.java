@@ -96,7 +96,9 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             var ship = assemble(context, server, blocks);
             context.waitTicks(120);
             screenshot(context, "deck");
-            if (FabricLoader.getInstance().isModLoaded("iris")) context.runOnClient(client -> checkTerrainAliases());
+            if (Boolean.getBoolean("teto.requireShaders") || FabricLoader.getInstance().isModLoaded("iris")) {
+                context.runOnClient(client -> checkTerrainAliases());
+            }
             var before = context.computeOnClient(client -> Submissions.current());
             var steady = context.computeOnClient(client -> MeshStats.current());
             flight(context, server, ship);
@@ -286,15 +288,28 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
     private static void checkTerrainAliases() {
         try {
             var iris = Class.forName("net.irisshaders.iris.Iris");
-            if (!(boolean) iris.getMethod("isPackInUseQuick").invoke(null)) return;
+            if (!(boolean) iris.getMethod("isPackInUseQuick").invoke(null)) throw new AssertionError("Inactive shader pack");
             var manager = iris.getMethod("getPipelineManager").invoke(null);
             var pack = manager.getClass().getMethod("getPipelineNullable").invoke(manager);
             var mappings = Class.forName("net.irisshaders.iris.pipeline.IrisPipelines");
-            for (var lookup : mappings.getDeclaredMethods()) {
-                if (!lookup.getName().equals("getPipeline")) continue;
+            var version = FabricLoader.getInstance().getModContainer("iris").orElseThrow()
+                    .getMetadata().getVersion().getFriendlyString();
+            var pipeline = Class.forName("net.irisshaders.iris.pipeline.IrisRenderingPipeline");
+            var type = com.mojang.renderpearl.api.pipeline.RenderPipeline.class;
+            var lookups = new ArrayList<java.lang.reflect.Method>();
+            lookups.add(mappings.getDeclaredMethod("getPipeline", pipeline, type));
+            if (!version.startsWith("1.11.")) {
+                var phase = Class.forName("net.irisshaders.iris.targets.WorldRenderTargets$Phase");
+                lookups.add(mappings.getDeclaredMethod("getPipeline", pipeline, type, phase));
+            }
+            for (var lookup : lookups) {
+                if (!lookup.getReturnType().getName().equals("net.irisshaders.iris.pipeline.programs.ShaderKey")) {
+                    throw new AssertionError("Unexpected Iris descriptor: " + lookup);
+                }
                 var args = new Object[lookup.getParameterCount()];
                 args[0] = pack;
                 var phases = args.length == 2 ? new Object[]{null} : lookup.getParameterTypes()[2].getEnumConstants();
+                if (phases.length == 0) throw new AssertionError("No Iris phases");
                 for (var phase : phases) {
                     if (phase != null) args[2] = phase;
                     for (String layer : List.of("SOLID", "CUTOUT", "TRANSLUCENT")) {
@@ -551,7 +566,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             var iris = Class.forName("net.irisshaders.iris.Iris");
             var active = iris.getMethod("isPackInUseQuick");
             var toggle = iris.getMethod("toggleShaders", Minecraft.class, boolean.class);
-            if (!(boolean) active.invoke(null)) return;
+            if (!(boolean) active.invoke(null)) throw new AssertionError("Lost active pack before reload");
             for (boolean enabled : new boolean[]{false, true}) {
                 long previous = context.computeOnClient(client -> data(client, ship).publication(node).serial());
                 context.runOnClient(client -> {
@@ -566,6 +581,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
                 if ((boolean) active.invoke(null) != enabled || (enabled && context.computeOnClient(client -> PlotSectionMesh.liveBufferCount()) != expected)) {
                     throw new AssertionError("Shader transition failed: enabled=" + enabled);
                 }
+                if (enabled) context.runOnClient(client -> checkTerrainAliases());
                 checkReloadedPool(read(screenshot(context, enabled ? "pack-on" : "pack-off")));
             }
         } catch (ReflectiveOperationException e) {
@@ -621,14 +637,23 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
         // Plot center X is 8. Removing the x=15 deck exposes the x=0 section's west face.
         var edge = ship.plot.offset(7, 2, 5);
         if ((edge.getX() & 15) != 15) throw new AssertionError("Expected section border at " + edge);
+        context.waitFor(client -> settled(client, ship, edge, edge.east()));
+        var neighbor = SectionPos.asLong(edge.east());
+        int closed = context.computeOnClient(client -> data(client, ship).publication(neighbor).solidQuads());
         var before = read(screenshot(context, "before"));
         server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(edge, Blocks.AIR.defaultBlockState()));
         context.waitFor(client -> client.level.isEmptyBlock(edge));
         context.waitFor(client -> settled(client, ship, edge, edge.east()));
+        if (context.computeOnClient(client -> data(client, ship).publication(neighbor).solidQuads()) != closed + 1) {
+            throw new AssertionError("Expected one exposed face in the neighboring section");
+        }
         var open = read(screenshot(context, "open"));
         server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(edge, Blocks.GOLD_BLOCK.defaultBlockState()));
         context.waitFor(client -> client.level.getBlockState(edge).is(Blocks.GOLD_BLOCK));
         context.waitFor(client -> settled(client, ship, edge, edge.east()));
+        if (context.computeOnClient(client -> data(client, ship).publication(neighbor).solidQuads()) != closed) {
+            throw new AssertionError("Neighbor face still present behind gold");
+        }
         var gold = read(screenshot(context, "gold"));
         server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(edge, Blocks.OAK_PLANKS.defaultBlockState()));
         context.waitFor(client -> client.level.getBlockState(edge).is(Blocks.OAK_PLANKS));

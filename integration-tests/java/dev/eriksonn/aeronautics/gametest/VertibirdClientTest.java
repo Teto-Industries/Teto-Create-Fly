@@ -18,6 +18,8 @@ import javax.imageio.ImageIO;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 
 public final class VertibirdClientTest implements FabricClientGameTest {
@@ -47,7 +49,24 @@ public final class VertibirdClientTest implements FabricClientGameTest {
                 context.waitTicks(60);
                 server.runOnServer(s -> rig.checkDrive());
                 var before = context.computeOnClient(mc -> hubs.stream().map(hub -> blade(mc.level, hub)).toList());
-                context.runOnClient(mc -> checkHull(mc.level));
+                var expected = server.computeOnServer(s -> {
+                    var sections = new HashSet<HullSection>();
+                    for (var body : SubLevelContainer.getContainer(s.overworld()).getAllSubLevels()) {
+                        for (var holder : body.getPlot().getLoadedChunks()) {
+                            var chunk = holder.getChunk();
+                            var pos = chunk.getPos();
+                            for (int i = 0; i < chunk.getSections().length; i++) {
+                                if (!chunk.getSections()[i].hasOnlyAir()) {
+                                    int y = chunk.getSectionYFromSectionIndex(i);
+                                    sections.add(new HullSection(body.getUniqueId(), SectionPos.asLong(pos.x(), y, pos.z())));
+                                }
+                            }
+                        }
+                    }
+                    if (sections.size() != 7) throw new AssertionError("Unexpected VB-01 server hull: " + sections);
+                    return Set.copyOf(sections);
+                });
+                context.runOnClient(mc -> checkHull(mc.level, expected));
                 var first = context.takeScreenshot("vb01-flight");
                 context.waitTicks(8);
                 var second = context.takeScreenshot("vb01-turned");
@@ -72,10 +91,12 @@ public final class VertibirdClientTest implements FabricClientGameTest {
         AirAnchorRotorClientTest.run(context);
     }
 
-    private static void checkHull(ClientLevel level) {
+    private record HullSection(UUID owner, long node) {}
+
+    private static void checkHull(ClientLevel level, Set<HullSection> expected) {
         // Several sections receive light and machinery changes every few frames.
         // Visible rotors alone do not prove that the fuselage ever finished building.
-        int ready = 0;
+        var ready = new HashSet<HullSection>();
         for (ClientSubLevel body : SubLevelContainer.getContainer(level).getAllSubLevels()) {
             for (var holder : body.getPlot().getLoadedChunks()) {
                 var chunk = holder.getChunk();
@@ -87,11 +108,12 @@ public final class VertibirdClientTest implements FabricClientGameTest {
                     if (!body.getRenderData().isSectionCompiled(pos.x(), y, pos.z())) {
                         throw new AssertionError("Uncompiled VB-01 hull section " + pos + " at " + y);
                     }
-                    ready++;
+                    ready.add(new HullSection(body.getUniqueId(), SectionPos.asLong(pos.x(), y, pos.z())));
                 }
             }
         }
-        System.out.println("TETO_GPU VB-01 readySections=" + ready);
+        if (!ready.equals(expected)) throw new AssertionError("Expected " + expected + ", got " + ready);
+        System.out.println("TETO_GPU VB-01 readySections=" + ready.size());
     }
 
     private record Blade(UUID id, float angle) {}
