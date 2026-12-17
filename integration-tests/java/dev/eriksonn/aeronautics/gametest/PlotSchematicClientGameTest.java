@@ -1,0 +1,256 @@
+package dev.eriksonn.aeronautics.gametest;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.zurrtum.create.AllDataComponents;
+import com.zurrtum.create.AllItems;
+import com.zurrtum.create.client.Create;
+import com.zurrtum.create.client.catnip.render.SuperByteBufferRenderState;
+import com.zurrtum.create.client.content.schematics.client.SchematicAndQuillHandler;
+import com.zurrtum.create.client.content.schematics.client.tools.DeployTool;
+import com.zurrtum.create.client.content.schematics.client.tools.ToolType;
+import com.zurrtum.create.content.schematics.SchematicItem;
+import com.zurrtum.create.foundation.utility.CreatePaths;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
+import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import dev.ryanhcode.sable.util.SableNBTUtils;
+import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.UUIDUtil;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
+import org.joml.Quaterniond;
+import org.joml.Quaternionf;
+import org.joml.Vector3d;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+public final class PlotSchematicClientGameTest implements FabricClientGameTest {
+    private static final BlockPos STAND = new BlockPos(8, -56, 8);
+    private static final BlockPos MOVED = STAND.above().south(4);
+
+    @Override
+    public void runTest(ClientGameTestContext context) {
+        try (var world = context.worldBuilder().create()) {
+            context.waitFor(mc -> mc.player != null && mc.gui.screen() == null);
+            var feet = Vec3.atBottomCenterOf(STAND);
+            var plots = world.getServer().computeOnServer(server -> {
+                var level = server.overworld();
+                level.setBlockAndUpdate(STAND.below(), Blocks.STONE.defaultBlockState());
+                server.getPlayerList().getPlayers().getFirst().teleportTo(feet.x, feet.y, feet.z);
+                return List.of(plot(level, STAND.above().south(2)), plot(level, MOVED.east(4)));
+            });
+            context.waitFor(mc -> mc.player.position().distanceToSqr(feet) < .001 && mc.player.onGround()
+                    && mc.level.getBlockState(STAND.below()).is(Blocks.STONE)
+                    && plots.stream().allMatch(pos -> mc.level.getBlockState(pos).is(Blocks.STONE)));
+            context.waitTicks(4);
+            var selection = new SchematicAndQuillHandler();
+            var first = plots.getFirst();
+            context.runOnClient(mc -> {
+                clickCorner(mc, selection, 0);
+                if (!first.equals(selection.firstPos)) throw new AssertionError("First corner: " + selection.firstPos);
+            });
+            world.getServer().runOnServer(server -> movePlot(server.overworld(), first));
+            context.waitFor(mc -> plotAt(mc, first).renderPose().transformPosition(Vec3.atCenterOf(first))
+                    .distanceTo(Vec3.atCenterOf(MOVED)) < .01);
+            context.waitTicks(4);
+            context.runOnClient(mc -> {
+                clickCorner(mc, selection, -45);
+                var plot = plotAt(mc, first);
+                var target = plotAt(mc, plots.getLast()).logicalPose().transformPosition(Vec3.atCenterOf(plots.getLast()));
+                var expected = BlockPos.containing(plot.logicalPose().transformPositionInverse(target));
+                if (!first.equals(selection.firstPos) || !expected.equals(selection.secondPos)) {
+                    throw new AssertionError("Cross-plot corners: " + selection.firstPos + ", " + selection.secondPos
+                            + "; expected " + first + ", " + expected);
+                }
+                mc.player.setYRot(0);
+                if (selection.pickSelectionFace(mc.player) != Direction.EAST) {
+                    throw new AssertionError("Resize ray missed rotated selection entry");
+                }
+                selection.discard(mc);
+                if (selection.firstPos != null || selection.secondPos != null) throw new AssertionError("Stale corners");
+            });
+            var previous = context.computeOnClient(mc -> mc.player.getMainHandItem());
+            try {
+                context.runOnClient(mc -> preview(mc, first));
+                // Leave the preview equipped for the real level render loop as well as probing submissions.
+                context.waitTicks(3);
+                context.runOnClient(mc -> {
+                    var handler = Create.SCHEMATIC_HANDLER;
+                    if (!handler.isActive()) throw new AssertionError("Preview disappeared before cancel");
+                    mc.player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                    handler.tick(mc);
+                    if (handler.isActive() || !render(mc).draws.isEmpty()) throw new AssertionError("Ghost preview");
+                });
+            } finally {
+                context.runOnClient(mc -> {
+                    mc.player.setItemInHand(InteractionHand.MAIN_HAND, previous);
+                    Create.SCHEMATIC_HANDLER.tick(mc);
+                });
+            }
+        }
+    }
+
+    private static BlockPos plot(ServerLevel level, BlockPos pos) {
+        level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+        var body = SubLevelAssemblyHelper.assembleBlocks(level, pos, List.of(pos), new BoundingBox3i(pos, pos));
+        PhysicsStaffServerHandler.get(level).toggleLock(body.getUniqueId());
+        return body.getPlot().getCenterBlock();
+    }
+
+    private static void movePlot(ServerLevel level, BlockPos first) {
+        var body = (ServerSubLevel) Sable.HELPER.getContaining(level, first);
+        var staff = PhysicsStaffServerHandler.get(level);
+        staff.toggleLock(body.getUniqueId());
+        var pose = body.logicalPose();
+        pose.position().add(0, 0, 2);
+        pose.orientation().rotationY(Math.PI / 2);
+        SubLevelPhysicsSystem.get(level).getPipeline().teleport(body, pose.position(), pose.orientation());
+        body.updateLastPose();
+        body.updateBoundingBox();
+        staff.toggleLock(body.getUniqueId());
+    }
+
+    private static ClientSubLevel plotAt(Minecraft mc, BlockPos pos) {
+        return (ClientSubLevel) Sable.HELPER.getContaining(mc.level, pos);
+    }
+
+    private static void clickCorner(Minecraft mc, SchematicAndQuillHandler selection, float yaw) {
+        var previous = mc.player.getMainHandItem();
+        try {
+            mc.player.setItemInHand(InteractionHand.MAIN_HAND, AllItems.SCHEMATIC_AND_QUILL.getDefaultInstance());
+            mc.player.setXRot(0);
+            mc.player.setYRot(yaw);
+            selection.tick(mc);
+            if (!selection.onMouseInput(mc, InputConstants.MOUSE_BUTTON_RIGHT)) throw new AssertionError("Quill inactive");
+        } finally {
+            mc.player.setItemInHand(InteractionHand.MAIN_HAND, previous);
+        }
+    }
+
+    private static void preview(Minecraft mc, BlockPos first) {
+        try {
+            Files.createDirectories(CreatePaths.SCHEMATICS_DIR);
+            var file = Files.createTempFile(CreatePaths.SCHEMATICS_DIR, "plot-preview-", ".nbt");
+            try {
+                var block = new StructureTemplate();
+                block.fillFromWorld(mc.level, STAND.below(), new BlockPos(1, 1, 1), false, List.of(Blocks.AIR));
+                var root = block.save(new CompoundTag());
+                var child = root.copy();
+                child.store("uuid", UUIDUtil.CODEC, UUID.randomUUID());
+                child.put("position", SableNBTUtils.writeVector3d(new Vector3d(1.25, 2, -.5)));
+                child.put("orientation", SableNBTUtils.writeQuaternion(new Quaterniond().rotationX(Math.PI / 3)));
+                var children = new ListTag();
+                children.add(child);
+                root.put("sub_levels", children);
+                try (var out = Files.newOutputStream(file)) {
+                    NbtIo.writeCompressed(root, out);
+                }
+                deploy(mc, first, SchematicItem.create(mc.level, file.getFileName().toString(), "preview"));
+            } finally {
+                Files.deleteIfExists(file);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void deploy(Minecraft mc, BlockPos first, ItemStack item) {
+        var handler = Create.SCHEMATIC_HANDLER;
+        mc.player.setItemInHand(InteractionHand.MAIN_HAND, item);
+        handler.equip(ToolType.DEPLOY);
+        // Force the chaser across frames; the very first plot outline must already be aligned.
+        mc.player.setXRot(90);
+        handler.tick(mc);
+        mc.player.setXRot(0);
+        handler.tick(mc);
+        var pose = plotAt(mc, first).renderPose();
+        var offset = pose.transformPosition(Vec3.atLowerCornerOf(first)).subtract(mc.player.getEyePosition());
+        var expected = new Matrix4f().translation((float) offset.x, (float) offset.y, (float) offset.z)
+                .rotate(new Quaternionf(pose.orientation()));
+        var outline = render(mc).getOnlyOutline();
+        checkPose("Deploy outline", outline, expected);
+        if (!handler.onMouseInput(mc, InputConstants.MOUSE_BUTTON_RIGHT) || !handler.isDeployed()
+                || !first.equals(item.get(AllDataComponents.SCHEMATIC_ANCHOR))) {
+            throw new AssertionError("Deploy anchor: " + item.get(AllDataComponents.SCHEMATIC_ANCHOR));
+        }
+        var nested = new Matrix4f(expected).translate(1.25f, 2, -.5f).rotateX((float) (Math.PI / 3));
+        var childMesh = render(mc).checkModels(expected, nested);
+        if (render(mc).checkModels(expected, nested) != childMesh) {
+            throw new AssertionError("Unchanged child mesh rebuilt between submissions");
+        }
+        new SelectionProbe().check(mc);
+    }
+
+    private static final class SelectionProbe extends DeployTool {
+        void check(Minecraft mc) {
+            init();
+            updateSelection(mc);
+            if (!schematicSelected || selectedFace != Direction.EAST) {
+                throw new AssertionError("Deployed schematic ray: " + selectedFace);
+            }
+        }
+    }
+
+    private static void checkPose(String label, Matrix4f actual, Matrix4f expected) {
+        if (!actual.equals(expected, .001f)) throw new AssertionError(label + ": " + actual + " expected " + expected);
+    }
+
+    private record Draw(Matrix4f pose, Object geometry) {}
+
+    private record Frame(List<Draw> draws) {
+        Matrix4f getOnlyOutline() {
+            if (draws.size() != 1 || draws.getFirst().geometry instanceof SuperByteBufferRenderState) {
+                throw new AssertionError("Expected only deploy outline: " + draws);
+            }
+            return draws.getFirst().pose;
+        }
+
+        Object checkModels(Matrix4f root, Matrix4f child) {
+            var models = draws.stream().filter(draw -> draw.geometry instanceof SuperByteBufferRenderState).toList();
+            if (models.size() != 2) throw new AssertionError("Expected root and child models: " + draws);
+            var nested = models.getFirst().pose.equals(child, .001f) ? models.getFirst() : models.getLast();
+            checkPose("Child preview", nested.pose, child);
+            checkPose("Root preview", (nested == models.getFirst() ? models.getLast() : models.getFirst()).pose, root);
+            return nested.geometry;
+        }
+    }
+
+    private static Frame render(Minecraft mc) {
+        var camera = new CameraRenderState();
+        camera.pos = mc.player.getEyePosition();
+        var draws = new ArrayList<Draw>();
+        var collector = (SubmitNodeCollector) Proxy.newProxyInstance(SubmitNodeCollector.class.getClassLoader(),
+                new Class<?>[]{SubmitNodeCollector.class}, (proxy, method, args) -> {
+                    if (!method.getName().equals("submitCustomGeometry")) throw new AssertionError(method);
+                    draws.add(new Draw(new Matrix4f(((PoseStack) args[0]).last().pose()), args[2]));
+                    return null;
+                });
+        Create.SCHEMATIC_HANDLER.render(mc, new PoseStack(), collector, camera);
+        return new Frame(draws);
+    }
+}
