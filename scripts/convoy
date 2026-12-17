@@ -62,7 +62,10 @@ launch server flight "${server_args[@]}"; server=$!
 until [[ -e sync/airborne ]]; do kill -0 "$server"; sleep 1; done
 client PairFirst "$pilot" false; first=$!
 client PairLate "$observer" false; late=$!
-until [[ -e sync/left ]]; do kill -0 "$server" "$first" "$late"; sleep 1; done
+until [[ -e sync/left ]]; do
+    for pid in "$server" "$first" "$late"; do kill -0 "$pid"; done
+    sleep 1
+done
 wait "$late"
 client PairLate "$observer" true; late=$!
 wait "$server"; wait "$first"; wait "$late"
