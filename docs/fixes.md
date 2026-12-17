@@ -2,6 +2,31 @@
 
 ## Current verification snapshot
 
+Wave 3B review · `3e866246` → `2b6add1c`. Desktop build passed, **46/46** Create standalone, **229/229** integrated (+5), **3/3** restart JVMs (light 14 → 0 → 14). Logs: `desktop:~/develop/wave3br/`. The 20 changed source, test and patch files match the desktop inputs by SHA-256. Both patch exports match their applied sources on both machines. `scripts/dev prepare` and the root ast-grep scan passed.
+
+RX 7700 XT on headless sway: **4/4 full client suites passed** (`vanilla`, `low`, `voxy-opengl` with Iris 1.11.7, `dh-opengl` with Iris 1.12.3). Each ran the 24-entry manifest and logged `TETO_GPU_OK` for the 1,001-block flight. Voxy still logs the pre-existing `inIceCaves` shader compilation error; suite success is not a clean shader log.
+
+The comparison is against the independent source and bytecode review, not paired gameplay runs. Local changes on Create, LyXith Sable `113035f3` and Aeronautics `943753a3`; no upstream PRs opened. Include `sable.mixins.json` with the new placement hooks.
+
+| Finding / Teto commit | Owner / extraction point | Reproduction and regression |
+|---|---|---|
+| 1 · `f3775d28` | Sable `SchematicAttachment`, `SchematicPlacement`; Simulated swivel, plate and spring BEs | Repeat a print at the same anchor or obstruct only the second pivot. Neither attempt allocates a plot or changes the original links. Check reciprocal endpoints again after writing. |
+| 2 · `ec164846` | Sable `PrintJournal`, `SchematicPlacement`, `SchematicBlockMixin`, `SchematicEntityMixin` | Abort after a real pivot replaces a loaded barrel, with a plot stand and a root stand present. Compare original state, BE data, live entities, plots, occupancy and context. |
+| 3 · `25d86844` | Create `SchematicHandler` | Move, turn, unflip and click Print in the same tick. The server writes the two distinct cells at the new destination and leaves the stale anchor empty. |
+| 4 · `d943eab6` | Sable `StructureTemplateMixin` | Save an occupied deck. Check one world-space rider and one plot-local stand at their own offsets, then reload the file. |
+| 5 · `315ad6ab` | Sable `SubLevelTemplates` | Corrupt one stone entry in an otherwise valid child. Reject a missing identifier and an unresolved identifier in the second selectable palette before allocating. |
+| 6 · `839e42da` | Create `SchematicItem` | Upgrade an old child beside a future sibling under a skipped root. Compare the backup, disk versions, UUID and pose. |
+| 7 · `a47b1c28` | Create `SchematicHandler`, `MinecraftMixin`; Sable `SchematicHandlerMixin` | Unequip, print and disconnect. Inspect renderer slots and item ownership, then reopen the same filename in another level. |
+| 8 · `424f23ff` | Create `SchematicAndQuillHandler`, `MinecraftMixin`; Sable `SchematicAndQuillHandlerMixin` | Replace a plot in the same slot while the prompt is open. The old selection cannot save the replacement or cross a disconnect. |
+| 9 · `0220d5af` | Create `SchematicTransformation` | Flip 2×1×1 bounds in both orders. Compare submitted cell centers, inverse picking and actual printed blocks. |
+| 10 · `a578db40` | Create `AllHandle`, both link handlers, `ServerLevelMixin`, `ServerPlayerMixin`; Sable `MovingRedstoneLinksMixin`, `RedstoneLinkNetworkHandlerMixin` | Batch movement and release between samples. Check the old and current neighborhoods without updating a remote receiver. Test disconnect, death and Nether transfer on joined server players. |
+| 11 · `6dc79957` | Create `LinkedControllerServerHandler` | Two players press the same frequency in one tick on opposite sides of range. Release the nearby transmitter; only the distant one remains. |
+| 12 · `0d8eb619` | Sable `SubLevelContainer`; Teto `SchematicServerTests`, `SchematicFile`, `SchematicRig` | Count synchronous additions: zero for invalid prints including oversize and second-level nesting, one before exhaustion. Check both offsets and both ends of each link through all four rotations and restart. |
+
+Fixture-only change `2b6add1c`: the VB-01 import repeatedly timed out within its 20-tick budget. `PhysicsTestChunk` now lets `VertibirdTests` check the static import when entities are ready; only physics scenes wait another ten ticks for colliders. The deadline and import assertions are unchanged.
+
+### Earlier Wave 3B checks
+
 Wave 3B · `153555ed` → `a4e1e7d6`. Desktop build passed, **46/46** Create standalone, **224/224** integrated (+4), **3/3** restart JVMs (light 14 → 0 → 14). Logs: `desktop:~/develop/wave3b/{build,create-server,server,restart,*-final}.log`. Both patch exports match their applied sources on both machines. `scripts/dev prepare` and the root ast-grep scan passed.
 
 RX 7700 XT, headless sway, OpenGL: **4/4 full client suites passed** (vanilla, low, Voxy/Iris 1.11.7, DH/Iris 1.12.3). Each ran the 24-entry manifest and logged `TETO_GPU_OK` for the 1,001-block flight. Voxy still logs the pre-existing `inIceCaves` shader compilation error; suite success is not a clean shader log.
