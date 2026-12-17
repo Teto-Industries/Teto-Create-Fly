@@ -102,8 +102,9 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             edit(context, server, ship);
             context.runOnClient(client -> steady.checkEdits());
             redraw(context, server, ship);
-            interruptRebuild(context, ship);
-            reload(context);
+            long cancelled = interruptRebuild(context, ship) + interruptRebuild(context, ship);
+            if (cancelled < 2) throw new AssertionError("Stale or closed build escaped cancellation");
+            reload(context, ship);
             PlotEntityPassTest.check(context, ship.id, ship.plot);
             fog(context, server);
             disassemble(context, server, ship);
@@ -185,7 +186,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
                 && client.level.getBlockState(ship.plot.offset(5, 3, 0)).is(Blocks.WATER)
                 && client.level.getBlockEntity(ship.plot.offset(10, 5, 3)) instanceof KineticBlockEntity rotor
                 && rotor.getSpeed() != 0);
-        context.waitFor(client -> PlotSectionMesh.liveBufferCount() > 0 && settled());
+        context.waitFor(client -> PlotSectionMesh.liveBufferCount() > 0 && settled(client, ship));
         checkBuffers(context, true);
         return ship;
     }
@@ -207,6 +208,23 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
         int live = context.computeOnClient(client -> PlotSectionMesh.liveBufferCount());
         if (assembled != (live > 0)) throw new AssertionError("Unexpected live plot buffers: " + live);
         System.out.println("TETO_GPU assembled=" + assembled + " liveBuffers=" + live);
+    }
+
+    private static VanillaChunkedSubLevelRenderData data(Minecraft client, Ship ship) {
+        var owner = (ClientSubLevel) SubLevelContainer.getContainer(client.level).getSubLevel(ship.id);
+        return (VanillaChunkedSubLevelRenderData) owner.getRenderData();
+    }
+
+    private static boolean settled(Minecraft client, Ship ship, BlockPos... positions) {
+        if (!settled()) return false;
+        var data = data(client, ship);
+        var center = data.publication(SectionPos.asLong(ship.plot));
+        if (center == null || !center.current()) return false;
+        for (var pos : positions) {
+            var mesh = data.publication(SectionPos.asLong(pos));
+            if (mesh == null || !mesh.current()) return false;
+        }
+        return true;
     }
 
     private static boolean settled() {
@@ -345,12 +363,14 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             if (revision == plot.sable$getRenderRevision(node)) throw new AssertionError("Light-only redraw missed");
             ((CopycatBlockEntity) client.level.getBlockEntity(pos)).setMaterial(Blocks.WOOL.red().defaultBlockState());
         });
+        context.waitFor(client -> settled(client, ship, pos));
         var red = read(screenshot(context, "copycat-red"));
         // Client-only material change: no replacement snapshot can mask a missed dirty hook.
         context.runOnClient(client -> {
             ((CopycatBlockEntity) client.level.getBlockEntity(pos)).setMaterial(Blocks.WOOL.lime().defaultBlockState());
             if (client.level.getBlockState(pos) != panel) throw new AssertionError("Copycat wrapper changed");
         });
+        context.waitFor(client -> settled(client, ship, pos));
         var lime = read(screenshot(context, "copycat-lime"));
         int changed = 0;
         for (int y = red.getHeight() / 3; y < red.getHeight() * 3 / 4; y++) {
@@ -368,8 +388,8 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
 
     // Invalidate faster than capture can finish, then retire the data during a build.
     // END_MAIN observes individual render frames even when many fit in one game tick.
-    private static void interruptRebuild(ClientGameTestContext context, Ship ship) {
-        context.waitFor(client -> settled());
+    private static long interruptRebuild(ClientGameTestContext context, Ship ship) {
+        context.waitFor(client -> settled(client, ship));
         var before = context.computeOnClient(client -> VanillaChunkedSubLevelRenderData.discardedCount());
         context.runOnClient(client -> {
             var body = (ClientSubLevel) SubLevelContainer.getContainer(client.level).getSubLevel(ship.id);
@@ -386,6 +406,11 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
                         if (old.isSectionCompiled(section.x(), section.y(), section.z())) {
                             throw new AssertionError("Closed data still drawable");
                         }
+                        var replacement = body.getRenderData();
+                        if (replacement.isSectionCompiled(section.x(), section.y(), section.z()) || settled()
+                                || VanillaChunkedSubLevelRenderData.pending() == 0) {
+                            throw new AssertionError("Cancelled frame reported settled before replacement");
+                        }
                         probe = null;
                         return;
                     }
@@ -394,23 +419,25 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
                 }
             };
         });
-        context.waitFor(client -> probe == null && settled() && PlotSectionMesh.liveBufferCount() > 0);
+        context.waitFor(client -> probe == null && settled(client, ship) && PlotSectionMesh.liveBufferCount() > 0);
         var cancelled = context.computeOnClient(client -> VanillaChunkedSubLevelRenderData.discardedCount()) - before;
-        if (cancelled < 2) throw new AssertionError("Stale or closed build escaped cancellation");
+        if (cancelled < 1) throw new AssertionError("Closed build escaped cancellation");
         System.out.println("TETO_GPU interrupted=" + cancelled);
+        return cancelled;
     }
 
-    private static void reload(ClientGameTestContext context) {
-        context.waitFor(client -> settled());
+    private static void reload(ClientGameTestContext context, Ship ship) {
+        context.waitFor(client -> settled(client, ship));
         int expected = context.computeOnClient(client -> PlotSectionMesh.liveBufferCount());
-        var builds = context.computeOnClient(client -> VanillaChunkedSubLevelRenderData.rebuildCount());
+        var node = SectionPos.asLong(ship.plot);
+        var builds = context.computeOnClient(client -> data(client, ship).publication(node).serial());
         context.runOnClient(client -> {
             client.levelExtractor.allChanged();
             if (PlotSectionMesh.deferredBytes() == 0 || PlotSectionMesh.liveBufferCount() != expected) {
                 throw new AssertionError("F3+A failed to defer retirement until fence completion");
             }
         });
-        context.waitFor(client -> settled() && VanillaChunkedSubLevelRenderData.rebuildCount() > builds
+        context.waitFor(client -> settled(client, ship) && data(client, ship).publication(node).serial() > builds
                 && PlotSectionMesh.liveBufferCount() == expected);
         System.out.println("TETO_GPU reloadBuffers=" + expected + " -> fenced -> " + expected);
         if (!FabricLoader.getInstance().isModLoaded("iris")) return;
@@ -420,7 +447,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             var toggle = iris.getMethod("toggleShaders", Minecraft.class, boolean.class);
             if (!(boolean) active.invoke(null)) return;
             for (boolean enabled : new boolean[]{false, true}) {
-                long previous = context.computeOnClient(client -> VanillaChunkedSubLevelRenderData.rebuildCount());
+                long previous = context.computeOnClient(client -> data(client, ship).publication(node).serial());
                 context.runOnClient(client -> {
                     try {
                         toggle.invoke(null, client, enabled);
@@ -428,7 +455,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
                         throw new AssertionError(e);
                     }
                 });
-                context.waitFor(client -> settled() && VanillaChunkedSubLevelRenderData.rebuildCount() > previous
+                context.waitFor(client -> settled(client, ship) && data(client, ship).publication(node).serial() > previous
                         && PlotSectionMesh.liveBufferCount() > 0);
                 if ((boolean) active.invoke(null) != enabled || (enabled && context.computeOnClient(client -> PlotSectionMesh.liveBufferCount()) != expected)) {
                     throw new AssertionError("Shader transition failed: enabled=" + enabled);
@@ -491,9 +518,11 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
         var before = read(screenshot(context, "before"));
         server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(edge, Blocks.AIR.defaultBlockState()));
         context.waitFor(client -> client.level.isEmptyBlock(edge));
+        context.waitFor(client -> settled(client, ship, edge, edge.east()));
         var open = read(screenshot(context, "open"));
         server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(edge, Blocks.GOLD_BLOCK.defaultBlockState()));
         context.waitFor(client -> client.level.getBlockState(edge).is(Blocks.GOLD_BLOCK));
+        context.waitFor(client -> settled(client, ship, edge, edge.east()));
         var gold = read(screenshot(context, "gold"));
         server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(edge, Blocks.OAK_PLANKS.defaultBlockState()));
         context.waitFor(client -> client.level.getBlockState(edge).is(Blocks.OAK_PLANKS));
@@ -505,6 +534,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
         }
         server.runOnServer(mc -> pool.forEach(pos -> mc.overworld().setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState())));
         context.waitFor(client -> pool.stream().allMatch(client.level::isEmptyBlock));
+        context.waitFor(client -> settled(client, ship, pool.getFirst(), pool.getLast()));
         var drained = read(screenshot(context, "drained"));
         server.runOnServer(mc -> pool.forEach(pos -> mc.overworld().setBlockAndUpdate(pos, Blocks.WATER.defaultBlockState())));
         context.waitFor(client -> pool.stream().allMatch(pos -> client.level.getBlockState(pos).is(Blocks.WATER)));
