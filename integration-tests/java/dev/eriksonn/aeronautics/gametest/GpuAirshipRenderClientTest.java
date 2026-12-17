@@ -1,8 +1,13 @@
 package dev.eriksonn.aeronautics.gametest;
 
+import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
+
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.content.decoration.copycat.CopycatBlockEntity;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
+import com.zurrtum.create.content.kinetics.belt.BeltBlock;
+import com.zurrtum.create.content.kinetics.belt.BeltPart;
+import com.zurrtum.create.content.kinetics.belt.BeltSlope;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import dev.eriksonn.aeronautics.index.AeroBlocks;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
@@ -49,17 +54,18 @@ import java.util.UUID;
 
 /** JAVA_TOOL_OPTIONS='-Dteto.gpu=true -Dteto.gpuCycles=100' scripts/dev client */
 public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
+    private static final boolean FACTORY = Boolean.getBoolean("teto.factory");
     private static final BlockPos SITE = new BlockPos(8, 96, 8);
     private static final BlockPos VIEW = SITE.offset(5, 14, 19);
     private static final BlockPos MIN = SITE.offset(-12, 0, -5);
-    private static final BlockPos MAX = SITE.offset(12, 6, 5);
+    private static final BlockPos MAX = SITE.offset(12, FACTORY ? 7 : 6, 5);
     private static volatile Frames recording;
     private static Runnable probe;
     private static Runnable tickEdit;
 
     @Override
     public void runTest(ClientGameTestContext context) {
-        if (!Boolean.getBoolean("teto.gpu")) return;
+        if (!FACTORY && !Boolean.getBoolean("teto.gpu")) return;
         context.runOnClient(client -> {
             client.options.renderDistance().set(8);
             client.options.enableVsync().set(false);
@@ -95,6 +101,13 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             });
             var ship = assemble(context, server, blocks);
             context.waitTicks(120);
+            if (FACTORY) {
+                context.runOnClient(client -> verifyFactory(client, ship.plot));
+                flight(context, server, ship);
+                context.runOnClient(client -> verifyFactory(client, ship.plot));
+                System.out.println("TETO_GPU_OK factory");
+                return;
+            }
             screenshot(context, "deck");
             if (Boolean.getBoolean("teto.requireShaders") || FabricLoader.getInstance().isModLoaded("iris")) {
                 context.runOnClient(client -> checkTerrainAliases());
@@ -103,7 +116,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             var steady = context.computeOnClient(client -> MeshStats.current());
             flight(context, server, ship);
             context.runOnClient(client -> {
-                before.checkFlight();
+                before.checkFlight(client, ship);
                 steady.checkMotion();
             });
             edit(context, server, ship);
@@ -172,12 +185,76 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             level.setBlockAndUpdate(motor.above(2), AeroBlocks.ANDESITE_PROPELLER.getDefaultState()
                     .setValue(BlockStateProperties.FACING, Direction.UP));
         }
+        if (FACTORY) buildFactory(level);
         List<BlockPos> blocks = new ArrayList<>();
         for (BlockPos pos : BlockPos.betweenClosed(MIN, MAX)) {
             if (!level.isEmptyBlock(pos)) blocks.add(pos.immutable());
         }
         if (blocks.size() < 1000) throw new AssertionError("Undersized airship: " + blocks.size());
         return blocks;
+    }
+
+    private static void buildFactory(ServerLevel level) {
+        // Independent overhead line shafts: leave a gap between rows so cogs cannot cross-drive.
+        for (int z = -4; z <= 4; z += 2) {
+            for (int x : new int[]{-10, 10}) {
+                for (int y = 3; y < 7; y++) {
+                    var pos = SITE.offset(x, y, z);
+                    if (level.isEmptyBlock(pos)) level.setBlockAndUpdate(pos, Blocks.OAK_LOG.defaultBlockState());
+                }
+            }
+            var start = SITE.offset(-10, 7, z);
+            for (int i = 1; i <= 20; i++) {
+                var state = switch (i) {
+                    case 2, 6, 10, 14, 18 -> AllBlocks.COGWHEEL.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+                    case 4, 12 -> AllBlocks.GEARBOX.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.Y);
+                    case 8, 16 -> AllBlocks.MECHANICAL_PRESS.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST);
+                    case 20 -> AllBlocks.ENCASED_FAN.defaultBlockState().setValue(BlockStateProperties.FACING, Direction.EAST);
+                    default -> AllBlocks.SHAFT.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+                };
+                level.setBlockAndUpdate(start.east(i), state);
+            }
+            drive(level, start, Direction.EAST, 64);
+        }
+        var start = SITE.offset(-7, 4, 4);
+        var belt = AllBlocks.BELT.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST)
+                .setValue(BeltBlock.SLOPE, BeltSlope.HORIZONTAL);
+        for (int i = 0; i < 15; i++) {
+            var part = i == 0 ? BeltPart.START : i == 14 ? BeltPart.END : BeltPart.MIDDLE;
+            level.setBlockAndUpdate(start.east(i), belt.setValue(BeltBlock.PART, part));
+        }
+        BeltBlock.initBelt(level, start);
+        drive(level, start.north(), Direction.SOUTH, 16);
+    }
+
+    private static void drive(ServerLevel level, BlockPos pos, Direction facing, int speed) {
+        level.setBlockAndUpdate(pos, AllBlocks.CREATIVE_MOTOR.defaultBlockState().setValue(BlockStateProperties.FACING, facing));
+        ((CreativeMotorBlockEntity) level.getBlockEntity(pos)).generatedSpeed.setValue(speed);
+    }
+
+    private static void verifyFactory(Minecraft client, BlockPos plot) {
+        int active = 0;
+        for (var pos : BlockPos.betweenClosed(plot.offset(-10, 7, -4), plot.offset(10, 7, 4))) {
+            if ((pos.getZ() - plot.getZ()) % 2 == 0 && pos.getX() != plot.getX() - 10) {
+                requireSpeed(client, pos, 64);
+                active++;
+            }
+        }
+        for (int x = -7; x <= 7; x++) {
+            requireSpeed(client, plot.offset(x, 4, 4), 16);
+            active++;
+        }
+        for (int x : new int[]{-10, 10}) {
+            requireSpeed(client, plot.offset(x, 5, 3), 128);
+            active++;
+        }
+        System.out.println("TETO_GPU factory activeDriven=" + active);
+    }
+
+    private static void requireSpeed(Minecraft client, BlockPos pos, int rpm) {
+        if (!(client.level.getBlockEntity(pos) instanceof KineticBlockEntity be) || Math.abs(be.getSpeed()) != rpm) {
+            throw new AssertionError("Expected " + rpm + " RPM at " + pos + ": " + client.level.getBlockState(pos));
+        }
     }
 
     private record Ship(UUID id, BlockPos plot, Vector3d origin) {}
@@ -272,12 +349,20 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
                     PlotBlockEntities.duplicateSubmissions());
         }
 
-        void checkFlight() {
+        void checkFlight(Minecraft client, Ship ship) {
             var end = current();
             System.out.println("TETO_GPU plotBE main=" + (end.main - main) + " shadow=" + (end.shadow - shadow)
                     + " duplicates=" + (end.duplicates - duplicates));
             if (end.duplicates != duplicates) throw new AssertionError("Duplicate plot BE in one pass");
-            if (end.main <= main) throw new AssertionError("Missing main plot BE pass");
+            if (VisualizationManagerImpl.get(client.level) == null) {
+                if (end.main <= main) throw new AssertionError("Missing main plot BE pass");
+            } else {
+                // Seven chests and both motor/shaft/propeller stacks are fully instanced.
+                var stats = VisualizationManagerImpl.sceneStats(client.level, client.level.getBlockEntity(ship.plot.offset(10, 4, 3)));
+                if (end.main != main || !stats.active() || !stats.skip() || stats.members() != 13) {
+                    throw new AssertionError("Unexpected flight ownership: " + stats);
+                }
+            }
             // The flight has no emissive BEs; the controlled frame below adds one.
             if (Boolean.getBoolean("teto.beShadows") != (end.shadow > shadow)) {
                 throw new AssertionError("Iris plot BE submissions do not match shadowBlockEntities");

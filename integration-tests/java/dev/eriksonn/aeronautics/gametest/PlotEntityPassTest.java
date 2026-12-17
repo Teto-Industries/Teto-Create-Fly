@@ -1,5 +1,7 @@
 package dev.eriksonn.aeronautics.gametest;
 
+import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
+
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.zurrtum.create.AllBlockEntityTypes;
 import com.zurrtum.create.AllBlocks;
@@ -102,14 +104,31 @@ final class PlotEntityPassTest implements PlotBlockEntities.Observer {
         });
         context.waitFor(client -> sampling == null);
         context.runOnClient(client -> {
+            for (var be : instanced) {
+                var stats = VisualizationManagerImpl.sceneStats(body.getLevel(), be);
+                if (!stats.active() || !stats.skip()) throw new AssertionError(stage + " missing visual: " + be);
+            }
+            instanced.clear();
             if (!remaining.isEmpty()) throw new AssertionError(stage + " missing BE events: " + remaining);
             System.out.println("TETO_GPU plotBE frame=" + stage + " shadows=" + shadows);
         });
     }
 
+    private final java.util.List<BlockEntity> instanced = new java.util.ArrayList<>();
+
     private void expect(BlockPos pos, BlockEntityType<?> type) {
-        remaining.add(new Event(false, false, pos, type));
-        remaining.add(new Event(false, true, pos, type));
+        var level = body.getLevel();
+        var be = level.getBlockEntity(pos);
+        if (be == null || be.getType() != type) throw new AssertionError("Missing fixture at " + pos);
+        boolean chest = pos.equals(lamp) || pos.equals(slot);
+        if (chest && VisualizationManagerImpl.get(level) != null) {
+            // Ownership commits at extraction, after this frame's fixture mutation.
+            // The observer rejects duplicate BER events; check admission at END_MAIN.
+            instanced.add(be);
+        } else {
+            remaining.add(new Event(false, false, pos, type));
+            remaining.add(new Event(false, true, pos, type));
+        }
         if (shadows.equals("false")) return;
         // Iris extracts inside the gate, then filters states by emission before submission.
         remaining.add(new Event(true, false, pos, type));

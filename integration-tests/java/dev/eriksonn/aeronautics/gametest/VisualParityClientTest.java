@@ -2,6 +2,7 @@ package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
+import com.zurrtum.create.client.flywheel.lib.util.ShadersModHelper;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.BeltBlock;
 import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
@@ -18,7 +19,6 @@ import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
-import dev.simulated_team.simulated.compat.create.PlotKinetics;
 import dev.simulated_team.simulated.content.end_sea.EndSeaPhysicsData;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
@@ -45,8 +45,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
+import java.util.Locale;
 import java.util.UUID;
 import javax.imageio.ImageIO;
 
@@ -68,6 +68,7 @@ public final class VisualParityClientTest implements FabricClientGameTest {
             client.getWindow().setWindowed(1280, 720);
             // Only time completed main passes, not extractions or Iris shadow passes.
             LevelRenderEvents.END_MAIN.register(ignored -> {
+                MixedPlotTest.endFrame();
                 Frames frames = recording;
                 if (frames != null) frames.sample();
             });
@@ -91,20 +92,21 @@ public final class VisualParityClientTest implements FabricClientGameTest {
             });
             var ship = assemble(context, server, blocks);
             context.waitTicks(120);
-            checkInstances(context, 170);
+            checkScenes(context, 1, 180);
             screenshot(context, "shafts");
             flight(context, server, ship);
             tilt(context, server, ship);
             disassemble(context, server, ship);
-            checkInstances(context, 0);
+            checkScenes(context, 0, 0);
             for (int i = 0; i < Integer.getInteger("teto.visualCycles", 0); i++) {
                 var cycle = assemble(context, server, blocks);
-                checkInstances(context, 170);
+                checkScenes(context, 1, 180);
                 disassemble(context, server, cycle);
-                checkInstances(context, 0);
+                checkScenes(context, 0, 0);
             }
             levitite(context, server);
             movingBelt(context, server);
+            MixedPlotTest.run(context, server);
             balloon(context, server);
             endSea(context, server);
             System.out.println("VISUAL_OK");
@@ -122,27 +124,30 @@ public final class VisualParityClientTest implements FabricClientGameTest {
         }
     }
 
-    private static void checkInstances(ClientGameTestContext context, int expected) {
+    static void checkScenes(ClientGameTestContext context, int bodies, int members) {
         context.runOnClient(client -> {
             var manager = VisualizationManagerImpl.get(client.level);
-            if (manager == null) {
-                System.out.println("VISUAL Flywheel disabled");
+            if (ShadersModHelper.isShaderPackInUse()) {
+                if (manager != null) throw new AssertionError("Flywheel enabled under Iris shaders");
                 return;
             }
-            int count = ((PlotKinetics.Owner) manager).simulated$kinetics().instanceCount();
+            if (manager == null) throw new AssertionError("Expected Flywheel without shaders");
+            var stats = VisualizationManagerImpl.sceneStats(client.level, null);
+            if (stats.embeddings() != bodies || stats.members() != members
+                    || (bodies == 0 ? stats.lightSections() != 0 : stats.lightSections() < bodies)) {
+                throw new AssertionError("Expected " + bodies + " scenes and " + members + " visuals: " + stats);
+            }
             // Check Flywheel's tracked environments too: an empty plot map alone
             // wouldn't catch a missing VisualEmbedding.delete().
-            var storage = manager.getEngineImpl().environmentStorage();
-            try {
-                var field = storage.getClass().getDeclaredField("environments");
-                field.setAccessible(true);
-                int live = ((Set<?>) field.get(storage)).size();
-                System.out.println("VISUAL embedded=" + count + " environments=" + live);
-                if (live != (expected == 0 ? 0 : 1)) throw new AssertionError("Unexpected live embeddings: " + live);
-            } catch (ReflectiveOperationException e) {
-                throw new AssertionError(e);
+            var engine = manager.getEngineImpl();
+            int live = engine.environmentStorage().size();
+            int instances = engine.drawManager().instancers().values().stream()
+                    .filter(i -> i.environment instanceof com.zurrtum.create.client.flywheel.api.visualization.VisualEmbedding)
+                    .mapToInt(i -> i.instanceCount()).sum();
+            System.out.println("VISUAL " + stats + " environments=" + live + " instances=" + instances);
+            if (live != bodies || (bodies == 0 ? instances != 0 : instances < members)) {
+                throw new AssertionError("Unexpected live embeddings or instances: " + live + "/" + instances);
             }
-            if (count != expected) throw new AssertionError("Expected " + expected + " embedded shafts, saw " + count);
         });
     }
 
@@ -309,6 +314,9 @@ public final class VisualParityClientTest implements FabricClientGameTest {
             PhysicsStaffServerHandler.get(mc.overworld()).toggleLock(ship.id);
             SubLevelContainer.getContainer(mc.overworld()).getSubLevel(ship.id).markRemoved();
         });
+        context.waitFor(c -> SubLevelContainer.getContainer(c.level).getSubLevel(ship.id) == null);
+        context.waitTicks(4);
+        checkScenes(context, 0, 0);
     }
 
     private static void balloon(ClientGameTestContext context, TestServerContext server) {
@@ -430,7 +438,7 @@ public final class VisualParityClientTest implements FabricClientGameTest {
         return blocks;
     }
 
-    private record Ship(UUID id, BlockPos plot, Vector3d origin) {}
+    record Ship(UUID id, BlockPos plot, Vector3d origin) {}
 
     private static Ship assemble(ClientGameTestContext context, TestServerContext server, List<BlockPos> blocks) {
         var ship = server.computeOnServer(mc -> {
@@ -480,7 +488,7 @@ public final class VisualParityClientTest implements FabricClientGameTest {
         });
     }
 
-    private static void flyTo(ServerLevel level, Ship ship, double phase) {
+    static void flyTo(ServerLevel level, Ship ship, double phase) {
         var body = (ServerSubLevel) SubLevelContainer.getContainer(level).getSubLevel(ship.id);
         var pipeline = SubLevelPhysicsSystem.get(level).getPipeline();
         var pose = body.logicalPose();
