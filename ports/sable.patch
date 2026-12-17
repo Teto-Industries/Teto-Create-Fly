@@ -6268,6 +6268,109 @@ index 0000000..0a3f6e8
 +        }
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotCaptureView.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotCaptureView.java
+new file mode 100644
+index 0000000..4468b30
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotCaptureView.java
+@@ -0,0 +1,97 @@
++package dev.ryanhcode.sable.sublevel.render;
++
++import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
++import net.minecraft.client.multiplayer.ClientLevel;
++import net.minecraft.client.renderer.block.BlockAndTintGetter;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.CardinalLighting;
++import net.minecraft.world.level.ColorResolver;
++import net.minecraft.world.level.LightLayer;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.level.lighting.LevelLightEngine;
++import net.minecraft.world.level.material.FluidState;
++
++import java.util.ArrayList;
++
++/** Read set for one indivisible model batch, including samples outside its section. */
++final class PlotCaptureView implements BlockAndTintGetter {
++    private final ClientLevel level;
++    private final Long2ObjectOpenHashMap<Sample> samples = new Long2ObjectOpenHashMap<>();
++    private record Tint(BlockPos pos, ColorResolver resolver, int value) {}
++    private final ArrayList<Tint> tints = new ArrayList<>();
++    private boolean opaque;
++
++    PlotCaptureView(ClientLevel level) {
++        this.level = level;
++    }
++
++    private static final class Sample {
++        BlockState state;
++        int sky = -1, block = -1;
++    }
++
++    private Sample at(BlockPos pos) {
++        return samples.computeIfAbsent(pos.asLong(), key -> new Sample());
++    }
++
++    @Override public BlockState getBlockState(BlockPos pos) {
++        var sample = at(pos);
++        if (sample.state == null) sample.state = level.getBlockState(pos);
++        return sample.state;
++    }
++
++    @Override public FluidState getFluidState(BlockPos pos) {
++        return getBlockState(pos).getFluidState();
++    }
++
++    @Override public int getBrightness(LightLayer layer, BlockPos pos) {
++        var sample = at(pos);
++        if (layer == LightLayer.SKY) {
++            if (sample.sky < 0) sample.sky = level.getBrightness(layer, pos);
++            return sample.sky;
++        }
++        if (sample.block < 0) sample.block = level.getBrightness(layer, pos);
++        return sample.block;
++    }
++
++    // Mutable attachments can't be compared by identity. Re-emit these batches at
++    // the cut rather than retaining live objects, including direct engine access.
++    @Override public BlockEntity getBlockEntity(BlockPos pos) {
++        opaque = true;
++        return level.getBlockEntity(pos);
++    }
++
++    @Override public LevelLightEngine getLightEngine() {
++        opaque = true;
++        return level.getLightEngine();
++    }
++
++    @Override public int getBlockTint(BlockPos pos, ColorResolver resolver) {
++        int value = level.getBlockTint(pos, resolver);
++        tints.add(new Tint(pos.immutable(), resolver, value));
++        return value;
++    }
++
++    @Override public CardinalLighting cardinalLighting() { return level.cardinalLighting(); }
++    @Override public int getHeight() { return level.getHeight(); }
++    @Override public int getMinY() { return level.getMinY(); }
++
++    boolean current() {
++        if (opaque) return false;
++        for (var tint : tints) {
++            if (level.getBlockTint(tint.pos, tint.resolver) != tint.value) return false;
++        }
++        var cursor = new BlockPos.MutableBlockPos();
++        var it = samples.long2ObjectEntrySet().fastIterator();
++        while (it.hasNext()) {
++            var entry = it.next();
++            cursor.set(entry.getLongKey());
++            var sample = entry.getValue();
++            if (sample.state != null && sample.state != level.getBlockState(cursor)
++                    || sample.sky >= 0 && sample.sky != level.getBrightness(LightLayer.SKY, cursor)
++                    || sample.block >= 0 && sample.block != level.getBrightness(LightLayer.BLOCK, cursor)) return false;
++        }
++        return true;
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotEntityCandidates.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotEntityCandidates.java
 new file mode 100644
 index 0000000..8cc4d2a
@@ -6394,10 +6497,10 @@ index 0000000..889d68e
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotMeshCompiler.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotMeshCompiler.java
 new file mode 100644
-index 0000000..0d156cf
+index 0000000..855e4be
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotMeshCompiler.java
-@@ -0,0 +1,382 @@
+@@ -0,0 +1,442 @@
 +package dev.ryanhcode.sable.sublevel.render;
 +
 +import com.mojang.blaze3d.vertex.BufferBuilder;
@@ -6414,6 +6517,8 @@ index 0000000..0d156cf
 +import net.fabricmc.fabric.api.client.renderer.v1.Renderer;
 +import net.fabricmc.fabric.api.client.renderer.v1.mesh.MutableQuadView;
 +import net.minecraft.client.Minecraft;
++import net.minecraft.client.multiplayer.ClientLevel;
++import net.minecraft.client.renderer.block.BlockAndTintGetter;
 +import net.minecraft.client.renderer.texture.OverlayTexture;
 +import net.minecraft.client.renderer.block.FluidRenderer;
 +import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
@@ -6449,6 +6554,12 @@ index 0000000..0d156cf
 +    private Capture capture;
 +    private Payload result;
 +    private boolean published, closed;
++    private long revision;
++    private int replayed;
++
++    public int replayedCells() { return replayed; }
++
++    public long revision() { return revision; }
 +
 +    public static int backlog() { return CAPACITY - credits.availablePermits(); }
 +    public static void shutdown() { workers.close(); }
@@ -6470,7 +6581,7 @@ index 0000000..0d156cf
 +    }
 +
 +    /** A budgeted capture or upload slice. Never wait for a worker. */
-+    public boolean advance(long deadline, Vec3 sortEye) {
++    public boolean advance(long deadline, Vec3 sortEye, long currentRevision) {
 +        if (capture != null) {
 +            if (!capture.indexed) {
 +                var indexed = mailbox.take();
@@ -6479,6 +6590,8 @@ index 0000000..0d156cf
 +                capture.indexed = true;
 +            }
 +            if (capture.emit(deadline)) {
++                revision = currentRevision;
++                replayed = capture.replayed;
 +                capture.payload.eye = sortEye;
 +                mailbox.schedule(capture.payload, false);
 +                capture = null;
@@ -6644,8 +6757,17 @@ index 0000000..0d156cf
 +    private static final class Capture {
 +        final Builders output;
 +        final Payload payload;
-+        final java.util.function.IntConsumer emitCell;
-+        int cursor;
++        final ClientLevel level;
++        final LevelChunkSection section;
++        final CellEmitter emitCell;
++        final ArrayDeque<Batch> batches = new ArrayDeque<>();
++
++        interface CellEmitter {
++            void emit(int index, BlockAndTintGetter view);
++        }
++
++        record Batch(int from, int to, PlotCaptureView view, EnumMap<ChunkSectionLayer, Geometry> data) {}
++        int cursor, replayed;
 +        boolean indexed;
 +
 +        Capture(ClientSubLevel body, long node, LevelChunkSection section, PlotSectionMesh.Layout layout) {
@@ -6653,7 +6775,8 @@ index 0000000..0d156cf
 +            var origin = SectionPos.of(node).origin();
 +            payload = new Payload(origin.subtract(body.getPlot().getCenterBlock()), states);
 +            var client = Minecraft.getInstance();
-+            var level = body.getLevel();
++            this.section = section;
++            level = body.getLevel();
 +            var models = client.getModelManager().getBlockStateModelSet();
 +            var renderer = Renderer.get();
 +            var blocks = renderer.altModelBlockRenderer(layout.ao(), true, client.getBlockColors());
@@ -6664,43 +6787,83 @@ index 0000000..0d156cf
 +                quad.buffer(OverlayTexture.NO_OVERLAY, output.get(quad.chunkLayer()));
 +            });
 +            var pos = new BlockPos.MutableBlockPos();
-+            emitCell = i -> {
++            emitCell = (i, view) -> {
 +                int x = i & 15, z = (i >> 4) & 15, y = i >> 8;
-+                var state = states.get(x, y, z);
 +                pos.setWithOffset(origin, x, y, z);
++                var state = view.getBlockState(pos);
++                if (state.isAir()) return;
 +                var fluid = state.getFluidState();
 +                if (!fluid.isEmpty()) {
 +                    if (output.ids != null) output.begin(fluid.createLegacyBlock(), true, state.getLightEmission(), x, y, z);
 +                    try {
-+                        fluids.tesselate(level, pos, output::get, state, fluid);
++                        fluids.tesselate(view, pos, output::get, state, fluid);
 +                    } finally { output.end(); }
 +                }
 +                if (state.getRenderShape() == RenderShape.MODEL) {
 +                    if (output.ids != null) output.begin(state, false, state.getLightEmission(), x, y, z);
 +                    try {
-+                        blocks.tesselateBlock(emitter, x, y, z, level, pos, state, models.get(state), state.getSeed(pos));
++                        blocks.tesselateBlock(emitter, x, y, z, view, pos, state, models.get(state), state.getSeed(pos));
 +                    } finally { output.end(); }
 +                }
 +            };
 +        }
 +
 +        boolean emit(long deadline) {
-+            try (var slice = output) {
-+                int limit = Math.min(payload.size, cursor + 256);
-+                while (cursor < limit) {
-+                    emitCell.accept(payload.occupied[cursor++]);
-+                    if ((cursor & 15) == 0 && System.nanoTime() >= deadline) break;
++            int limit = Math.min(payload.size, cursor + 256);
++            while (cursor < limit) {
++                int from = cursor;
++                cursor = Math.min(cursor + 16, limit);
++                var view = new PlotCaptureView(level);
++                var data = new EnumMap<ChunkSectionLayer, Geometry>(ChunkSectionLayer.class);
++                try (var slice = output) {
++                    for (int i = from; i < cursor; i++) emitCell.emit(payload.occupied[i], view);
++                    finish(slice, data);
 +                }
-+                slice.builders.forEach((layer, builder) -> {
-+                    try (var data = builder.build()) {
-+                        if (data == null) return;
-+                        var format = data.drawState().format();
-+                        if (format != slice.layout.format(layer)) throw new IllegalStateException("Plot format: " + layer);
-+                        payload.data.computeIfAbsent(layer, key -> new Geometry(format)).append(data.vertexBuffer());
-+                    }
-+                });
-+                return cursor == payload.size;
++                batches.add(new Batch(from, cursor, view, data));
++                if (System.nanoTime() >= deadline) break;
 +            }
++            if (cursor != payload.size) return false;
++            reconcile();
++            return true;
++        }
++
++        // The admission palette is an occupancy hint, not the publication snapshot.
++        // Seal on one owner-thread turn. Reuse only batches whose complete read set
++        // still matches; replay mutable attachments and changed batches at this cut.
++        private void reconcile() {
++            try (var slice = output) {
++                for (var batch : batches) {
++                    if (batch.view.current()) {
++                        batch.data.forEach((layer, geometry) -> {
++                            var target = payload.data.computeIfAbsent(layer, key -> new Geometry(geometry.format));
++                            target.pages.addAll(geometry.pages);
++                            target.bytes = Math.addExact(target.bytes, geometry.bytes);
++                        });
++                    } else {
++                        replayed += batch.to - batch.from;
++                        for (int i = batch.from; i < batch.to; i++) emitCell.emit(payload.occupied[i], level);
++                    }
++                }
++                // A previously empty cell has no read set of its own.
++                for (int i = 0; i < 4096; i++) {
++                    int x = i & 15, z = (i >> 4) & 15, y = i >> 8;
++                    if (!section.getBlockState(x, y, z).isAir() && payload.states.get(x, y, z).isAir()) {
++                        emitCell.emit(i, level);
++                    }
++                }
++                finish(slice, payload.data);
++            }
++        }
++
++        private void finish(Builders slice, EnumMap<ChunkSectionLayer, Geometry> destination) {
++            slice.builders.forEach((layer, builder) -> {
++                try (var data = builder.build()) {
++                    if (data == null) return;
++                    var format = data.drawState().format();
++                    if (format != slice.layout.format(layer)) throw new IllegalStateException("Plot format: " + layer);
++                    destination.computeIfAbsent(layer, key -> new Geometry(format)).append(data.vertexBuffer());
++                }
++            });
 +        }
 +    }
 +
@@ -6976,10 +7139,10 @@ index 0000000..cab55f3
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java
 new file mode 100644
-index 0000000..9f585a9
+index 0000000..338031f
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,280 @@
 +package dev.ryanhcode.sable.sublevel.render;
 +
 +import com.mojang.blaze3d.systems.RenderSystem;
@@ -7106,6 +7269,11 @@ index 0000000..9f585a9
 +
 +    private static void write(GpuBuffer buffer, int offset, ByteBuffer bytes) {
 +        RenderSystem.getDevice().createCommandEncoder().writeToBuffer(buffer.slice(offset, bytes.remaining()), bytes);
++    }
++
++    public int solidQuads() {
++        var solid = layers.get(ChunkSectionLayer.SOLID);
++        return solid == null ? 0 : solid.slots[0].indexCount() / 6;
 +    }
 +
 +    public StagedVertexBuffer.ExecuteInfo draw(ChunkSectionLayer layer) {
@@ -8231,10 +8399,10 @@ index c90ac2b..daa609e 100644
      }
  }
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
-index e5fb954..719ff6c 100644
+index e5fb954..909b5d6 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
-@@ -1,435 +1,336 @@
+@@ -1,435 +1,330 @@
  package dev.ryanhcode.sable.sublevel.render.vanilla;
 
 -import dev.ryanhcode.sable.companion.math.BoundingBox3i;
@@ -8410,7 +8578,7 @@ index e5fb954..719ff6c 100644
 -        if (relX < 0 || relY < 0 || relZ < 0) {
 -            return null;
 -        }
-+    public record Publication(long serial, long revision, boolean current) {}
++    public record Publication(long serial, long revision, boolean current, int solidQuads, int replayedCells) {}
 
 -        if (relX >= size.x() || relY >= size.y() || relZ >= size.z()) {
 -            return null;
@@ -8420,7 +8588,7 @@ index e5fb954..719ff6c 100644
 +        var layout = Layout.current();
 +        for (var entry : variants) {
 +            if (entry.active != null && entry.valid(layout)) {
-+                return new Publication(entry.serial, entry.built, entry.revision() == entry.built);
++                return new Publication(entry.serial, entry.built, entry.revision() == entry.built, entry.active.solidQuads(), entry.replayed);
 +            }
          }
 -
@@ -8575,11 +8743,7 @@ index e5fb954..719ff6c 100644
 +                    entries.remove();
 +                    continue;
                  }
-+                if (entry.job != null && (entry.target != entry.revision() || entry.seen + 2 < frame)) {
-+                    // A continuously changing section must yield its credit to other cold misses.
-+                    entry.cancel();
-+                    entry.retry = frame + 1;
-+                }
++                if (entry.job != null && entry.seen + 2 < frame) entry.cancel();
 +                if (entry.active != null && entry.sorted == frame - 1) sorts.add(entry);
 +                if (!entry.demanded()) entry.since = 0;
 +                else if (entry.since == 0) entry.since = frame;
@@ -8603,8 +8767,8 @@ index e5fb954..719ff6c 100644
 +        PlotMeshCompiler job;
 +        Vec3 eye;
 +        double distance;
-+        long seen, sorted = -1, since, built, target, retry, serial;
-+        int dirty;
++        long seen, sorted = -1, since, built, retry, serial;
++        int dirty, replayed;
 +        boolean playerChanged;
 +
 +        Entry(long node, PlotChunkHolder holder, LevelChunkSection section, Layout layout) {
@@ -8720,28 +8884,26 @@ index e5fb954..719ff6c 100644
 -            return true;
 +        void advance(long deadline) {
 +            try {
-+                long desired = revision();
-+                if (job != null && target != desired) {
-+                    cancel();
-+                    return;
-+                }
 +                if (job == null) {
-+                    target = desired;
 +                    job = PlotMeshCompiler.start(body, node, section, layout);
 +                    if (job == null) return;
 +                }
 +                var token = job;
-+                if (!token.advance(deadline, sorted == frame - 1 ? eye : null)) return;
-+                if (job != token || !valid(Layout.current()) || target != revision()) {
++                if (!token.advance(deadline, sorted == frame - 1 ? eye : null, revision())) return;
++                var current = Layout.current();
++                if (job != token || !valid(current) || !layout.matches(current)) {
 +                    if (job == token) cancel();
 +                    return;
 +                }
 +                var previous = active;
 +                active = token.publish(); // An empty layer map is a completed mesh too.
 +                job = null;
-+                built = target;
++                // One job per entry. Publish the coherent cut, not the latest
++                // requested revision; intervening edits still demand a successor.
++                built = token.revision();
++                replayed = token.replayedCells();
 +                since = 0;
-+                playerChanged = false;
++                if (built == revision()) playerChanged = false;
 +                serial = ++rebuilds;
 +                if (previous != null) previous.close();
 +            } catch (RuntimeException failure) {

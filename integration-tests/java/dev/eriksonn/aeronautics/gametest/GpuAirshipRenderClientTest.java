@@ -20,6 +20,7 @@ import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
@@ -54,6 +55,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
     private static final BlockPos MAX = SITE.offset(12, 6, 5);
     private static volatile Frames recording;
     private static Runnable probe;
+    private static Runnable tickEdit;
 
     @Override
     public void runTest(ClientGameTestContext context) {
@@ -63,6 +65,9 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             client.options.enableVsync().set(false);
             client.options.framerateLimit().set(Options.UNLIMITED_FRAMERATE_CUTOFF);
             client.getWindow().setWindowed(1280, 720);
+            ClientTickEvents.END_CLIENT_TICK.register(ignored -> {
+                if (tickEdit != null) tickEdit.run();
+            });
             // Only time completed main passes, not extractions or Iris shadow passes.
             LevelRenderEvents.END_MAIN.register(ignored -> {
                 Frames frames = recording;
@@ -102,6 +107,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             edit(context, server, ship);
             context.runOnClient(client -> steady.checkEdits());
             redraw(context, server, ship);
+            denseUpdates(context, ship);
             long cancelled = interruptRebuild(context, ship) + interruptRebuild(context, ship);
             if (cancelled < 2) throw new AssertionError("Stale or closed build escaped cancellation");
             reload(context, ship);
@@ -384,6 +390,106 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
         server.runOnServer(mc -> mc.overworld().setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState()));
         context.waitFor(client -> client.level.isEmptyBlock(pos));
         context.waitTicks(5);
+    }
+
+    private static void denseUpdates(ClientGameTestContext context, Ship ship) {
+        var node = SectionPos.asLong(ship.plot);
+        var start = SectionPos.of(node).origin().above(8);
+        var marker = start.offset(7, 4, 7);
+        var end = start.offset(15, 3, 15);
+        context.waitFor(client -> settled(client, ship));
+        int base = context.computeOnClient(client -> data(client, ship).publication(node).solidQuads());
+        class Churn implements Runnable {
+            int ticks, frames, publications;
+            long serial, revision;
+            long started;
+
+            void tick() {
+                var lamp = (++ticks & 1) == 0 ? Blocks.GLOWSTONE : Blocks.AIR;
+                Minecraft.getInstance().level.setBlockAndUpdate(marker, lamp.defaultBlockState());
+            }
+
+            @Override public void run() {
+                var client = Minecraft.getInstance();
+                // Even on an uncapped test client no two advances share a revision.
+                client.level.setSectionDirtyWithNeighbors(SectionPos.x(node), SectionPos.y(node), SectionPos.z(node));
+                frames++;
+                var mesh = data(client, ship).publication(node);
+                if (mesh == null) {
+                    if (serial != 0) throw new AssertionError("Lost warm dense plot mesh");
+                    return;
+                }
+                if (mesh.serial() == serial) return;
+                if (serial != 0 && (mesh.serial() < serial || mesh.revision() <= revision)) {
+                    throw new AssertionError("Non-monotonic dense publication: " + mesh);
+                }
+                // The isolated slab contributes 768 faces. The marker covers one
+                // and contributes five: a torn neighbor sample cannot pass.
+                int faces = mesh.solidQuads() - base;
+                if (faces != 768 && faces != 772) throw new AssertionError("Torn dense cut: " + faces);
+                serial = mesh.serial();
+                revision = mesh.revision();
+                if (++publications == 1) System.out.println("TETO_GPU denseColdFrames=" + frames
+                        + " coldMs=" + (System.nanoTime() - started) / 1e6);
+            }
+        }
+        var churn = new Churn();
+        context.runOnClient(client -> {
+            client.options.framerateLimit().set(60);
+            for (var pos : BlockPos.betweenClosed(start, end)) {
+                if (!client.level.isEmptyBlock(pos)) throw new AssertionError("Occupied slab site " + pos);
+                client.level.setBlockAndUpdate(pos.immutable(), Blocks.STONE.defaultBlockState());
+            }
+            var data = data(client, ship);
+            data.rebuild();
+            if (data.publication(node) != null) throw new AssertionError("Expected cold start");
+            churn.started = System.nanoTime();
+            tickEdit = churn::tick;
+            probe = churn;
+        });
+        try {
+            context.waitTicks(60);
+        } finally {
+            context.runOnClient(client -> {
+                tickEdit = null;
+                probe = null;
+                client.options.framerateLimit().set(Options.UNLIMITED_FRAMERATE_CUTOFF);
+            });
+        }
+        context.runOnClient(client -> {
+            System.out.println("TETO_GPU denseTicks=" + churn.ticks + " frames=" + churn.frames
+                    + " publications=" + churn.publications);
+            if (churn.ticks < 50 || churn.publications < 3) throw new AssertionError("Starved cold/warm builds");
+            client.level.setBlockAndUpdate(marker, Blocks.GOLD_BLOCK.defaultBlockState());
+            client.level.setBlockAndUpdate(marker.east(), Blocks.GOLD_BLOCK.defaultBlockState());
+        });
+        context.waitFor(client -> settled(client, ship));
+        context.runOnClient(client -> {
+            var mesh = data(client, ship).publication(node);
+            if (mesh.serial() <= churn.serial || mesh.revision() <= churn.revision || mesh.solidQuads() != base + 774) {
+                throw new AssertionError("Final dense edit missing: " + mesh);
+            }
+            for (var pos : BlockPos.betweenClosed(start, end.above())) {
+                client.level.setBlockAndUpdate(pos.immutable(), Blocks.AIR.defaultBlockState());
+            }
+        });
+        context.waitFor(client -> settled(client, ship));
+        // Four exposed, biome-tinted surfaces. A read of the tint cache must not
+        // force the entire slab back through tessellation on the sealing frame.
+        var grass = BlockPos.betweenClosedStream(start, end.above(3))
+                .filter(p -> (p.getY() & 1) == 0).map(BlockPos::immutable).toList();
+        if (grass.size() != 1024) throw new AssertionError("Expected 1024 grass blocks");
+        context.runOnClient(client -> grass.forEach(p -> client.level.setBlockAndUpdate(p, Blocks.GRASS_BLOCK.defaultBlockState())));
+        context.waitFor(client -> settled(client, ship));
+        context.runOnClient(client -> data(client, ship).rebuild());
+        context.waitFor(client -> settled(client, ship));
+        context.runOnClient(client -> {
+            var mesh = data(client, ship).publication(node);
+            System.out.println("TETO_GPU tinted=1024 replayedCells=" + mesh.replayedCells());
+            if (mesh.replayedCells() > 256) throw new AssertionError("Unbounded tinted replay: " + mesh);
+            grass.forEach(p -> client.level.setBlockAndUpdate(p, Blocks.AIR.defaultBlockState()));
+        });
+        context.waitFor(client -> settled(client, ship));
     }
 
     // Invalidate faster than capture can finish, then retire the data during a build.
