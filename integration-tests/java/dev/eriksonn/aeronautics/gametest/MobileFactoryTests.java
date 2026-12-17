@@ -30,6 +30,7 @@ import dev.ryanhcode.sable.api.SubLevelHelper;
 import dev.ryanhcode.sable.api.block.BlockEntitySubLevelReactionWheel;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.ryanhcode.sable.physics.config.block_properties.PhysicsBlockPropertyHelper;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
@@ -47,6 +48,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.Vec3;
@@ -118,6 +120,45 @@ public final class MobileFactoryTests {
             checkSpin(helper, restored, 0);
             level.removeBlock(rig.plot(), false);
             if (manager.needsTicking()) throw helper.assertionException("Removed wheel retained momentum");
+            helper.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = 120)
+    public void assemblyDoesNotReplayStoredSpin(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 220, fixture -> {
+            var level = helper.getLevel();
+            var rig = platform(helper, fixture, 220);
+            var state = AllBlocks.FLYWHEEL.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+            var impulse = new Vector3d();
+            var handle = new RigidBodyHandle(rig.body(), SubLevelPhysicsSystem.get(level)) {
+                @Override
+                public void applyLinearAndAngularImpulse(Vector3dc linear, Vector3dc angular, boolean wakeUp) {
+                    impulse.set(angular);
+                }
+            };
+            for (int delta : new int[]{0, -2}) {
+                level.setBlockAndUpdate(rig.destination(), state);
+                var source = (FlywheelBlockEntity) level.getBlockEntity(rig.destination());
+                source.setSpeed(128);
+                source.tick();
+                var move = new SubLevelAssemblyHelper.AssemblyTransform(rig.destination(), rig.plot(), 0, Rotation.NONE, level);
+                SubLevelAssemblyHelper.moveBlocks(level, move, List.of(rig.destination()));
+                var wheel = (FlywheelBlockEntity) level.getBlockEntity(rig.plot());
+                checkSpin(helper, wheel, 4);
+                wheel.setSpeed(4 + 32 * delta);
+                wheel.tick();
+                checkSpin(helper, wheel, 4 + delta);
+                impulse.zero();
+                rig.body().getReactionWheelManager().physicsTick(handle);
+                var inertia = PhysicsBlockPropertyHelper.getInertia(level, rig.plot(), state);
+                double expected = -delta * Math.TAU / 60 * PhysicsBlockPropertyHelper.getMass(level, rig.plot(), state)
+                        * (inertia == null ? 1.0 / 6 : inertia.x);
+                if (impulse.distance(expected, 0, 0) > 1e-8) {
+                    throw helper.assertionException("First impulse for " + delta + " RPM change: " + impulse + " expected " + expected);
+                }
+                level.removeBlock(rig.plot(), false);
+            }
             helper.succeed();
         });
     }

@@ -155,10 +155,18 @@ index 6a1780f..2140162 100644
                  .comment("Whether sub-levels can split when parts are separated")
                  .define("sub_level_splitting", true);
 diff --git a/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java b/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java
-index a734d81..b2996e3 100644
+index a734d81..9c80047 100644
 --- a/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java
 +++ b/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java
-@@ -38,6 +38,7 @@ import net.minecraft.world.level.Level;
+@@ -1,6 +1,7 @@
+ package dev.ryanhcode.sable.api;
+
+ import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.api.block.BlockEntitySubLevelReactionWheel;
+ import dev.ryanhcode.sable.api.block.BlockSubLevelAssemblyListener;
+ import dev.ryanhcode.sable.api.physics.PhysicsPipeline;
+ import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
+@@ -38,6 +39,7 @@ import net.minecraft.world.level.Level;
  import net.minecraft.world.level.block.BellBlock;
  import net.minecraft.world.level.block.Block;
  import net.minecraft.world.level.block.Blocks;
@@ -166,7 +174,7 @@ index a734d81..b2996e3 100644
  import net.minecraft.world.level.block.Rotation;
  import net.minecraft.world.level.block.entity.BlockEntity;
  import net.minecraft.world.level.block.state.BlockState;
-@@ -368,6 +369,7 @@ public class SubLevelAssemblyHelper {
+@@ -368,6 +370,7 @@ public class SubLevelAssemblyHelper {
          }
 
          final SubLevel subLevel = Sable.HELPER.getContaining(level, transform.apply(firstBlock));
@@ -174,7 +182,30 @@ index a734d81..b2996e3 100644
          if (subLevel != null) {
              final LevelPlot plot = subLevel.getPlot();
 
-@@ -478,12 +480,24 @@ public class SubLevelAssemblyHelper {
+@@ -432,8 +435,20 @@ public class SubLevelAssemblyHelper {
+                 final BlockEntity newBlockEntity = resultingLevel.getBlockEntity(newPos);
+
+                 if (newBlockEntity != null && tag != null) {
+-                    // PORT-NOTE(mc26.1): loadWithComponents now takes a ValueInput.
+-                    newBlockEntity.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), tag));
++                    final var input = TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), tag);
++                    // setBlockState already registered the empty wheel. Its saved spin is not acceleration.
++                    if (newBlockEntity instanceof BlockEntitySubLevelReactionWheel wheel
++                            && subLevel instanceof ServerSubLevel body) {
++                        final var manager = body.getReactionWheelManager();
++                        manager.wheelChanged(newPos, wheel, false);
++                        try {
++                            newBlockEntity.loadWithComponents(input);
++                        } finally {
++                            manager.wheelChanged(newPos, wheel, true);
++                        }
++                    } else {
++                        newBlockEntity.loadWithComponents(input);
++                    }
+                 }
+
+                 if (state.getBlock() instanceof final BlockSubLevelAssemblyListener listener) {
+@@ -478,12 +493,24 @@ public class SubLevelAssemblyHelper {
                  final LevelChunk chunk = accelerator.getChunk(SectionPos.blockToSectionCoord(block.getX()),
                          SectionPos.blockToSectionCoord(block.getZ()));
 
