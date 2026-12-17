@@ -66,7 +66,7 @@ public class SchematicTransformation {
         // Rotation & Mirror
         float fb = getScaleFB().getValue(pt);
         float lr = getScaleLR().getValue(pt);
-        float rot = rotation.getValue(pt) + (fb < 0 && lr < 0 ? 180 : 0);
+        float rot = normalizedRotation(rotation.getValue(pt), fb, lr);
         float x = (float) xOrigin;
         float z = (float) zOrigin;
         pose.translate(x, 0, z);
@@ -92,7 +92,7 @@ public class SchematicTransformation {
             boolean xGreaterZ = xOrigin > zOrigin;
             float xIn = xGreaterZ ? 0 : 0.5f;
             float zIn = !xGreaterZ ? 0 : 0.5f;
-            if (!ignoreMirrors) {
+            if (!ignoreMirrors && isFlipped()) {
                 xIn *= getMirrorModifier(Axis.X);
                 zIn *= getMirrorModifier(Axis.Z);
             }
@@ -107,9 +107,15 @@ public class SchematicTransformation {
 
         vec = vec.subtract(VecHelper.lerp(pt, prevChasingPos, chasingPos));
         vec = vec.subtract(xOrigin + rotationOffset.x, 0, zOrigin + rotationOffset.z);
-        vec = VecHelper.rotate(vec, -rotation.getValue(pt), Axis.Y);
+        float fb = getScaleFB().getValue(pt);
+        float lr = getScaleLR().getValue(pt);
+        vec = VecHelper.rotate(vec, -normalizedRotation(rotation.getValue(pt), fb, lr), Axis.Y);
         vec = vec.add(rotationOffset.x, 0, rotationOffset.z);
-        vec = vec.multiply(getScaleFB().getValue(pt), 1, getScaleLR().getValue(pt));
+        if (fb < 0 && lr < 0) {
+            vec = vec.multiply(-fb, 1, -lr);
+        } else {
+            vec = vec.multiply(fb, 1, lr);
+        }
         vec = vec.add(xOrigin, 0, zOrigin);
 
         return vec;
@@ -118,13 +124,12 @@ public class SchematicTransformation {
     public StructurePlaceSettings toSettings() {
         StructurePlaceSettings settings = new StructurePlaceSettings();
 
-        int i = (int) rotation.getChaseTarget();
+        int i = (int) targetRotation();
 
         boolean mirrorlr = getScaleLR().getChaseTarget() < 0;
         boolean mirrorfb = getScaleFB().getChaseTarget() < 0;
         if (mirrorlr && mirrorfb) {
             mirrorlr = mirrorfb = false;
-            i += 180;
         }
         i = i % 360;
         if (i < 0) {
@@ -156,27 +161,31 @@ public class SchematicTransformation {
         return settings;
     }
 
+    // Two reflections are a half-turn about the rotation pivot, not the bounds center.
+    private static float normalizedRotation(float angle, float fb, float lr) {
+        return fb < 0 && lr < 0 ? angle + 180 : angle;
+    }
+
+    private float targetRotation() {
+        return normalizedRotation(rotation.getChaseTarget(), getScaleFB().getChaseTarget(), getScaleLR().getChaseTarget());
+    }
+
+    private BlockPos anchorOffset() {
+        Vec3 offset = getRotationOffset(true);
+        Vec3 first = new Vec3(.5 - xOrigin, 0, .5 - zOrigin);
+        if (isFlipped()) {
+            first = first.multiply(getMirrorModifier(Axis.X), 1, getMirrorModifier(Axis.Z));
+        }
+        Vec3 rotated = VecHelper.rotate(first.subtract(offset), targetRotation(), Axis.Y);
+        return BlockPos.containing(rotated.add(offset).add(xOrigin, 0, zOrigin));
+    }
+
     public BlockPos getAnchor() {
-        Vec3 vec = Vec3.ZERO.add(0.5, 0, 0.5);
-        Vec3 rotationOffset = getRotationOffset(false);
-        vec = vec.subtract(xOrigin, 0, zOrigin);
-        vec = vec.subtract(rotationOffset.x, 0, rotationOffset.z);
-        vec = vec.multiply(getScaleFB().getChaseTarget(), 1, getScaleLR().getChaseTarget());
-        vec = VecHelper.rotate(vec, rotation.getChaseTarget(), Axis.Y);
-        vec = vec.add(xOrigin, 0, zOrigin);
-        vec = vec.add(target.getX(), target.getY(), target.getZ());
-        return BlockPos.containing(vec.x, vec.y, vec.z);
+        return target.offset(anchorOffset());
     }
 
     public BlockPos fromAnchor(BlockPos pos) {
-        Vec3 vec = Vec3.ZERO.add(0.5, 0, 0.5);
-        Vec3 rotationOffset = getRotationOffset(false);
-        vec = vec.subtract(xOrigin, 0, zOrigin);
-        vec = vec.subtract(rotationOffset.x, 0, rotationOffset.z);
-        vec = vec.multiply(getScaleFB().getChaseTarget(), 1, getScaleLR().getChaseTarget());
-        vec = VecHelper.rotate(vec, rotation.getChaseTarget(), Axis.Y);
-        vec = vec.add(xOrigin, 0, zOrigin);
-        return pos.subtract(BlockPos.containing(vec.x, vec.y, vec.z));
+        return pos.subtract(anchorOffset());
     }
 
     public int getRotationTarget() {
@@ -192,7 +201,7 @@ public class SchematicTransformation {
 
     public float getCurrentRotation() {
         float pt = AnimationTickHolder.getPartialTicks();
-        return rotation.getValue(pt);
+        return normalizedRotation(rotation.getValue(pt), getScaleFB().getValue(pt), getScaleLR().getValue(pt));
     }
 
     public void tick() {

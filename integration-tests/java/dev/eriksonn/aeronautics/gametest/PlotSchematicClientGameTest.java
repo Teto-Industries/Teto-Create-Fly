@@ -43,6 +43,7 @@ import org.joml.Matrix4f;
 import org.joml.Quaterniond;
 import org.joml.Quaternionf;
 import org.joml.Vector3d;
+import org.joml.Vector3f;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -158,6 +159,8 @@ public final class PlotSchematicClientGameTest implements FabricClientGameTest {
                         throw new AssertionError("Instant print wrote the stale destination");
                     }
                 });
+                checkDoubleFlip(context, file, stale.north(3), Direction.Axis.X, Direction.Axis.Z);
+                checkDoubleFlip(context, file, stale.north(6), Direction.Axis.Z, Direction.Axis.X);
             } finally {
                 Files.deleteIfExists(serverFile);
                 Files.deleteIfExists(file);
@@ -165,6 +168,35 @@ public final class PlotSchematicClientGameTest implements FabricClientGameTest {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    private static void checkDoubleFlip(ClientGameTestContext context, Path file, BlockPos target,
+                                        Direction.Axis first, Direction.Axis second) {
+        var stone = target.east().south();
+        var gold = target.south();
+        context.runOnClient(mc -> {
+            mc.player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            Create.SCHEMATIC_HANDLER.tick(mc);
+            var handler = equip(mc, file, target, Mirror.NONE);
+            handler.equip(ToolType.PRINT);
+            var transform = handler.getTransformation();
+            transform.flip(first);
+            transform.flip(second);
+            for (int tick = 0; tick < 40; tick++) transform.tick();
+            var model = render(mc).draws.stream().filter(draw -> draw.geometry instanceof SuperByteBufferRenderState)
+                    .findFirst().orElseThrow().pose;
+            for (int x = 0; x < 2; x++) {
+                var center = model.transformPosition(new Vector3f(x + .5f, .5f, .5f));
+                var world = mc.player.getEyePosition().add(center.x, center.y, center.z);
+                if (world.distanceTo(Vec3.atCenterOf(x == 0 ? stone : gold)) > .001
+                        || transform.toLocalSpace(world).distanceTo(new Vec3(x + .5, .5, .5)) > .001) {
+                    throw new AssertionError("Double flip " + first + "/" + second + " at " + world);
+                }
+            }
+            handler.onMouseInput(mc, InputConstants.MOUSE_BUTTON_RIGHT);
+        });
+        context.waitFor(mc -> mc.level.getBlockState(stone).is(Blocks.STONE)
+                && mc.level.getBlockState(gold).is(Blocks.GOLD_BLOCK));
     }
 
     private static SchematicHandler equip(Minecraft mc, Path file, BlockPos anchor, Mirror mirror) {
