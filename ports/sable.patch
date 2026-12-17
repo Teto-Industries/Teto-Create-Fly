@@ -2256,6 +2256,63 @@ index 0000000..b5a3c29
 +        return heat != null ? heat : local;
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/flywheel/FlywheelBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/flywheel/FlywheelBlockEntityMixin.java
+new file mode 100644
+index 0000000..ae65ab4
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/flywheel/FlywheelBlockEntityMixin.java
+@@ -0,0 +1,51 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.flywheel;
++
++import com.zurrtum.create.content.kinetics.base.IRotate;
++import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
++import com.zurrtum.create.content.kinetics.flywheel.FlywheelBlockEntity;
++import dev.ryanhcode.sable.api.block.BlockEntitySubLevelReactionWheel;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
++import net.minecraft.world.level.block.entity.BlockEntityType;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.level.storage.ValueInput;
++import net.minecraft.world.level.storage.ValueOutput;
++import org.joml.Vector3d;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++@Mixin(FlywheelBlockEntity.class)
++abstract class FlywheelBlockEntityMixin extends KineticBlockEntity implements BlockEntitySubLevelReactionWheel {
++    @Unique private float sable$smoothedSpeed;
++
++    protected FlywheelBlockEntityMixin(BlockEntityType<?> type, BlockPos pos, BlockState state) {
++        super(type, pos, state);
++    }
++
++    @Inject(method = "tick", at = @At("HEAD"))
++    private void sable$spin(CallbackInfo ci) {
++        sable$smoothedSpeed += (getSpeed() - sable$smoothedSpeed) / 32f;
++    }
++
++    @Inject(method = "read", at = @At("TAIL"))
++    private void sable$readSpeed(ValueInput input, boolean clientPacket, CallbackInfo ci) {
++        sable$smoothedSpeed = input.getFloatOr("SmoothedSpeed", 0f);
++    }
++
++    @Override
++    protected void write(ValueOutput output, boolean clientPacket) {
++        super.write(output, clientPacket);
++        output.putFloat("SmoothedSpeed", sable$smoothedSpeed);
++    }
++
++    @Override
++    public void sable$getAngularVelocity(Vector3d velocity) {
++        var state = getBlockState();
++        var axis = ((IRotate) state.getBlock()).getRotationAxis(state);
++        var direction = Direction.get(Direction.AxisDirection.NEGATIVE, axis);
++        velocity.set(direction.getStepX(), direction.getStepY(), direction.getStepZ()).mul(sable$smoothedSpeed * Math.TAU / 60);
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/funnels/FunnelBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/funnels/FunnelBlockMixin.java
 new file mode 100644
 index 0000000..99e64b4
@@ -6854,7 +6911,7 @@ index 221a89d..448654a 100644
      }
 
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java b/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java
-index bbb0332..d6a555a 100644
+index bbb0332..5729336 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/plot/LevelPlot.java
 @@ -102,6 +102,12 @@ public abstract class LevelPlot {
@@ -6893,8 +6950,28 @@ index bbb0332..d6a555a 100644
 
      /**
       * Expands the plot if necessary to include the given block and adjacent neighbors
-@@ -479,8 +487,16 @@ public abstract class LevelPlot {
-                 serverSubLevel.getReactionWheelManager().wheelChanged(pos, reactionWheel, false);
+@@ -467,20 +475,26 @@ public abstract class LevelPlot {
+             this.blockEntityActors.remove(pos);
+         }
+
+-        if (blockEntity instanceof final BlockEntitySubLevelReactionWheel reactionWheel) {
+-            this.blockEntityReactionWheels.put(pos, reactionWheel);
+-
+-            if (this.subLevel instanceof final ServerSubLevel serverSubLevel)
+-                serverSubLevel.getReactionWheelManager().wheelChanged(pos, reactionWheel, true);
+-        } else {
+-            final BlockEntitySubLevelReactionWheel reactionWheel = this.blockEntityReactionWheels.remove(pos);
+-
+-            if (reactionWheel != null && this.subLevel instanceof final ServerSubLevel serverSubLevel)
+-                serverSubLevel.getReactionWheelManager().wheelChanged(pos, reactionWheel, false);
++        // A state update on the same wheel is not a second source of angular momentum.
++        final var wheel = blockEntity instanceof BlockEntitySubLevelReactionWheel w ? w : null;
++        final var previous = wheel == null ? this.blockEntityReactionWheels.remove(pos)
++                : this.blockEntityReactionWheels.put(pos.immutable(), wheel);
++        if (previous != wheel && this.subLevel instanceof ServerSubLevel serverSubLevel) {
++            final var manager = serverSubLevel.getReactionWheelManager();
++            if (previous != null) manager.wheelChanged(pos, previous, false);
++            if (wheel != null) manager.wheelChanged(pos, wheel, true);
          }
 
 -        final long sectionNode = SectionPos.of(pos).asLong();
@@ -10808,7 +10885,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..3977494 100644
+index 039132e..2ac0354 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -10883,10 +10960,11 @@ index 039132e..3977494 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +119,52 @@
+@@ -96,10 +119,53 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
++    "compatibility.create.flywheel.FlywheelBlockEntityMixin",
 +    "compatibility.create.contraptions.Matrix3dAccessor",
 +    "compatibility.create.contraptions.ContraptionColliderMixin",
 +    "compatibility.create.super_glue.LevelAccessor",
@@ -10936,7 +11014,7 @@ index 039132e..3977494 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +254,7 @@
+@@ -189,6 +255,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -10944,7 +11022,7 @@ index 039132e..3977494 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +269,7 @@
+@@ -203,6 +270,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -10952,7 +11030,7 @@ index 039132e..3977494 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +279,8 @@
+@@ -212,6 +280,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",

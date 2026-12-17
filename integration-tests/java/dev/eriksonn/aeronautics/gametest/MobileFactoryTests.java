@@ -8,6 +8,7 @@ import com.zurrtum.create.content.kinetics.belt.BeltPart;
 import com.zurrtum.create.content.kinetics.belt.BeltSlope;
 import com.zurrtum.create.content.kinetics.deployer.DeployerBlock;
 import com.zurrtum.create.content.kinetics.deployer.DeployerBlockEntity;
+import com.zurrtum.create.content.kinetics.flywheel.FlywheelBlockEntity;
 import com.zurrtum.create.content.kinetics.mechanicalArm.ArmBlockEntity;
 import com.zurrtum.create.content.kinetics.mechanicalArm.ArmInteractionPoint;
 import com.zurrtum.create.content.kinetics.millstone.MillstoneBlockEntity;
@@ -18,6 +19,8 @@ import com.zurrtum.create.content.redstone.displayLink.DisplayLinkBlockEntity;
 import com.zurrtum.create.content.redstone.nixieTube.NixieTubeBlockEntity;
 import com.zurrtum.create.infrastructure.packet.c2s.ArmPlacementPacket;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
+import dev.ryanhcode.sable.api.block.BlockEntitySubLevelReactionWheel;
+import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
@@ -27,6 +30,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.DyeColor;
@@ -35,7 +39,10 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3d;
+import org.joml.Vector3dc;
 
 import java.util.List;
 
@@ -59,6 +66,59 @@ public final class MobileFactoryTests {
             }
             helper.succeed();
         });
+    }
+
+    @GameTest(maxTicks = 120)
+    public void flywheelImpulsesFollowRpmChangesNotBlockUpdates(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 205, fixture -> {
+            var level = helper.getLevel();
+            var rig = platform(helper, fixture, 205);
+            var state = AllBlocks.FLYWHEEL.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.X);
+            level.setBlockAndUpdate(rig.plot(), state);
+            var wheel = (FlywheelBlockEntity) level.getBlockEntity(rig.plot());
+            var manager = rig.body().getReactionWheelManager();
+            var impulse = new Vector3d();
+            var handle = new RigidBodyHandle(rig.body(), SubLevelPhysicsSystem.get(level)) {
+                @Override
+                public void applyLinearAndAngularImpulse(Vector3dc linear, Vector3dc angular, boolean wakeUp) {
+                    impulse.set(angular);
+                }
+            };
+            float rpm = 0;
+            for (int drive : new int[]{128, 0, -256, -256}) {
+                wheel.setSpeed(drive);
+                wheel.tick();
+                float previous = rpm;
+                rpm += (drive - rpm) / 32f;
+                checkSpin(helper, wheel, rpm);
+                impulse.zero();
+                manager.physicsTick(handle);
+                if (impulse.x * (rpm - previous) >= 0 || Math.abs(impulse.y) + Math.abs(impulse.z) > 1e-8) {
+                    throw helper.assertionException("Wrong impulse at " + previous + " -> " + rpm + ": " + impulse);
+                }
+                rig.body().getPlot().onBlockChange(rig.plot(), state);
+                manager.physicsTick(handle);
+                if (impulse.lengthSquared() > 1e-12) throw helper.assertionException("Repeated wheel impulse " + impulse);
+            }
+            var saved = wheel.saveWithFullMetadata(level.registryAccess());
+            var restored = new FlywheelBlockEntity(rig.plot(), state);
+            restored.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), saved));
+            checkSpin(helper, restored, rpm);
+            saved.remove("SmoothedSpeed");
+            restored.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), saved));
+            checkSpin(helper, restored, 0);
+            level.removeBlock(rig.plot(), false);
+            if (manager.needsTicking()) throw helper.assertionException("Removed wheel retained momentum");
+            helper.succeed();
+        });
+    }
+
+    private static void checkSpin(GameTestHelper helper, FlywheelBlockEntity wheel, float rpm) {
+        var velocity = new Vector3d();
+        ((BlockEntitySubLevelReactionWheel) wheel).sable$getAngularVelocity(velocity);
+        if (velocity.distance(-rpm * Math.TAU / 60, 0, 0) > 1e-8) {
+            throw helper.assertionException("Wrong wheel velocity at " + rpm + " RPM: " + velocity);
+        }
     }
 
     @GameTest(maxTicks = 200)
