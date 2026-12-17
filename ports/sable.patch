@@ -6365,6 +6365,313 @@ index 0000000..84bf664
 +                pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/CarriageContraptionVisualMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/CarriageContraptionVisualMixin.java
+new file mode 100644
+index 0000000..b320488
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/CarriageContraptionVisualMixin.java
+@@ -0,0 +1,42 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.tracks;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.mojang.blaze3d.vertex.PoseStack;
++import com.zurrtum.create.client.content.contraptions.render.OrientedContraptionVisual;
++import com.zurrtum.create.client.content.trains.entity.CarriageContraptionVisual;
++import com.zurrtum.create.client.flywheel.api.visualization.VisualizationContext;
++import com.zurrtum.create.content.trains.entity.CarriageContraptionEntity;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.SubLevelOutlinePose;
++import net.minecraft.world.phys.Vec3;
++import org.joml.Matrix4f;
++import org.joml.Vector3fc;
++import org.spongepowered.asm.mixin.Final;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(CarriageContraptionVisual.class)
++public abstract class CarriageContraptionVisualMixin extends OrientedContraptionVisual<CarriageContraptionEntity> {
++    @Shadow @Final private PoseStack poseStack;
++
++    protected CarriageContraptionVisualMixin(VisualizationContext context, CarriageContraptionEntity entity, float tick) {
++        super(context, entity, tick);
++    }
++
++    @WrapOperation(method = "animate", at = @At(value = "INVOKE",
++            target = "Lorg/joml/Matrix4f;translate(Lorg/joml/Vector3fc;)Lorg/joml/Matrix4f;"))
++    private Matrix4f sable$placeBogeys(Matrix4f matrix, Vector3fc offset, Operation<Matrix4f> original, float tick) {
++        var body = Sable.HELPER.getContainingClient(entity);
++        if (body == null || body.isRemoved()) return original.call(matrix, offset);
++
++        // The Flywheel offset has already been narrowed to float in plot space.
++        var pose = body.extractedPose(tick);
++        var position = new Vec3(entity.xOld, entity.yOld, entity.zOld).lerp(entity.position(), tick);
++        var relative = pose.transformPosition(position).subtract(Vec3.atLowerCornerOf(renderOrigin()));
++        poseStack.translate(relative.x, relative.y, relative.z);
++        SubLevelOutlinePose.apply(pose, poseStack);
++        return matrix;
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackBlockItemMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackBlockItemMixin.java
+new file mode 100644
+index 0000000..7ed6e9f
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackBlockItemMixin.java
+@@ -0,0 +1,20 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.tracks;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.zurrtum.create.content.trains.track.TrackBlockItem;
++import com.zurrtum.create.content.trains.track.TrackTargetingBlockItem;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.world.item.context.UseOnContext;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin({TrackBlockItem.class, TrackTargetingBlockItem.class})
++public abstract class TrackBlockItemMixin {
++    @ModifyExpressionValue(method = "useOn", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/entity/player/Player;getLookAngle()Lnet/minecraft/world/phys/Vec3;"))
++    private Vec3 sable$trackLook(Vec3 look, UseOnContext context) {
++        var body = Sable.HELPER.getContaining(context.getLevel(), context.getClickedPos());
++        return body == null ? look : body.logicalPose().transformNormalInverse(look);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackBlockMixin.java
+new file mode 100644
+index 0000000..37a04a7
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackBlockMixin.java
+@@ -0,0 +1,19 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.tracks;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.zurrtum.create.content.trains.track.TrackBlock;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.world.item.context.BlockPlaceContext;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(TrackBlock.class)
++public abstract class TrackBlockMixin {
++    @ModifyExpressionValue(method = "getStateForPlacement", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/entity/player/Player;getLookAngle()Lnet/minecraft/world/phys/Vec3;"))
++    private Vec3 sable$trackLook(Vec3 look, BlockPlaceContext context) {
++        var body = Sable.HELPER.getContaining(context.getLevel(), context.getClickedPos());
++        return body == null ? look : body.logicalPose().transformNormalInverse(look);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackBlockOutlineMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackBlockOutlineMixin.java
+new file mode 100644
+index 0000000..424aa84
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackBlockOutlineMixin.java
+@@ -0,0 +1,90 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.tracks;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.sugar.Local;
++import com.llamalad7.mixinextras.sugar.Share;
++import com.llamalad7.mixinextras.sugar.ref.LocalDoubleRef;
++import com.llamalad7.mixinextras.sugar.ref.LocalRef;
++import com.mojang.blaze3d.vertex.PoseStack;
++import com.zurrtum.create.client.catnip.animation.AnimationTickHolder;
++import com.zurrtum.create.client.content.trains.track.TrackBlockOutline;
++import com.zurrtum.create.content.trains.track.TrackBlockEntity;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.companion.math.BoundingBox3d;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.SubLevelOutlinePose;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.player.LocalPlayer;
++import net.minecraft.client.renderer.SubmitNodeCollector;
++import net.minecraft.world.phys.AABB;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Redirect;
++
++@Mixin(TrackBlockOutline.class)
++public abstract class TrackBlockOutlineMixin {
++    @Redirect(method = "pickCurves", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/client/player/LocalPlayer;getEyePosition(F)Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$eye(LocalPlayer player, float tick) {
++        return Sable.HELPER.getEyePositionInterpolated(player, tick);
++    }
++
++    @Redirect(method = "pickCurves", at = @At(value = "INVOKE", ordinal = 0,
++            target = "Lnet/minecraft/world/phys/Vec3;distanceToSqr(Lnet/minecraft/world/phys/Vec3;)D"))
++    private static double sable$hitDistance(Vec3 hit, Vec3 eye) {
++        return Sable.HELPER.distanceSquaredWithSubLevels(Minecraft.getInstance().level, hit, eye);
++    }
++
++    @ModifyExpressionValue(method = "pickCurves", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/trains/track/BezierConnection;getBounds()Lnet/minecraft/world/phys/AABB;"))
++    private static AABB sable$curveRay(AABB bounds, Minecraft mc, @Local TrackBlockEntity track,
++            @Local(ordinal = 0) Vec3 eye, @Local(ordinal = 1) Vec3 target,
++            @Share("origin") LocalRef<Vec3> origin, @Share("ray") LocalRef<Vec3> ray,
++            @Share("distanceScale") LocalDoubleRef scale) {
++        var body = Sable.HELPER.getContainingClient(track);
++        if (body == null) {
++            origin.set(eye);
++            ray.set(target.subtract(eye));
++            scale.set(1);
++            return bounds;
++        }
++        var pose = body.renderPose(AnimationTickHolder.getPartialTicks(mc.level));
++        origin.set(pose.transformPositionInverse(eye));
++        ray.set(pose.transformPositionInverse(target).subtract(origin.get()));
++        // Segment clipping preserves the ray parameter, not distance under a scaled pose.
++        scale.set(target.distanceToSqr(eye) / ray.get().lengthSqr());
++        return new BoundingBox3d(bounds).transform(pose).toMojang();
++    }
++
++    @Redirect(method = "pickCurves", at = @At(value = "INVOKE", ordinal = 1,
++            target = "Lnet/minecraft/world/phys/Vec3;subtract(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$segmentOrigin(Vec3 eye, Vec3 anchor, @Share("origin") LocalRef<Vec3> origin) {
++        return origin.get().subtract(anchor);
++    }
++
++    @Redirect(method = "pickCurves", at = @At(value = "INVOKE", ordinal = 2,
++            target = "Lnet/minecraft/world/phys/Vec3;subtract(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$segmentDirection(Vec3 target, Vec3 eye, @Share("ray") LocalRef<Vec3> ray) {
++        return ray.get();
++    }
++
++    @ModifyExpressionValue(method = "pickCurves", at = @At(value = "INVOKE", ordinal = 1,
++            target = "Lnet/minecraft/world/phys/Vec3;distanceToSqr(Lnet/minecraft/world/phys/Vec3;)D"))
++    private static double sable$segmentDistance(double distance, @Share("distanceScale") LocalDoubleRef scale) {
++        return distance * scale.get();
++    }
++
++    @WrapMethod(method = "drawCurveSelection")
++    private static void sable$projectSelection(Minecraft mc, PoseStack stack, SubmitNodeCollector queue, Vec3 camera,
++                                               float width, Operation<Void> original) {
++        var selection = TrackBlockOutline.result;
++        var body = selection == null ? null : Sable.HELPER.getContainingClient(selection.blockEntity());
++        if (body == null) {
++            original.call(mc, stack, queue, camera, width);
++        } else {
++            SubLevelOutlinePose.runProjected(stack, body, camera, local -> original.call(mc, stack, queue, local, width));
++        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackGraphVisualizerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackGraphVisualizerMixin.java
+new file mode 100644
+index 0000000..c966a30
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackGraphVisualizerMixin.java
+@@ -0,0 +1,29 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.tracks;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.zurrtum.create.client.content.trains.graph.TrackGraphVisualizer;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.companion.math.BoundingBox3d;
++import net.minecraft.client.Minecraft;
++import net.minecraft.world.phys.AABB;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Redirect;
++
++@Mixin(TrackGraphVisualizer.class)
++public abstract class TrackGraphVisualizerMixin {
++    @ModifyExpressionValue(method = {"debugViewGraph", "visualiseSignalEdgeGroups"}, require = 2,
++            at = @At(value = "FIELD", target = "Lcom/zurrtum/create/content/trains/graph/TrackGraphBounds;box:Lnet/minecraft/world/phys/AABB;"))
++    private static AABB sable$graphBounds(AABB box, Minecraft mc) {
++        if (box == null) return null;
++        var body = Sable.HELPER.getContaining(mc.level, box.getCenter());
++        return body == null ? box : new BoundingBox3d(box).transform(body.logicalPose()).toMojang();
++    }
++
++    @Redirect(method = {"debugViewGraph", "visualiseSignalEdgeGroups"}, require = 3,
++            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/phys/Vec3;distanceTo(Lnet/minecraft/world/phys/Vec3;)D"))
++    private static double sable$nodeDistance(Vec3 node, Vec3 camera) {
++        return Math.sqrt(Sable.HELPER.distanceSquaredWithSubLevels(Minecraft.getInstance().level, node, camera));
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackPlacementMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackPlacementMixin.java
+new file mode 100644
+index 0000000..8838d10
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackPlacementMixin.java
+@@ -0,0 +1,21 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.tracks;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.zurrtum.create.content.trains.track.TrackPlacement;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.entity.player.Player;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(TrackPlacement.class)
++public abstract class TrackPlacementMixin {
++    @ModifyExpressionValue(method = "tryConnect", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/entity/player/Player;getLookAngle()Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$trackLook(Vec3 look, Level level, Player player, BlockPos pos2) {
++        var body = Sable.HELPER.getContaining(level, pos2);
++        return body == null ? look : body.logicalPose().transformNormalInverse(look);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackTargetingClientMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackTargetingClientMixin.java
+new file mode 100644
+index 0000000..052012e
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/tracks/TrackTargetingClientMixin.java
+@@ -0,0 +1,44 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.tracks;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.mojang.blaze3d.vertex.PoseStack;
++import com.zurrtum.create.client.content.trains.track.TrackBlockOutline;
++import com.zurrtum.create.client.content.trains.track.TrackTargetingClient;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.SubLevelOutlinePose;
++import dev.ryanhcode.sable.sublevel.ClientSubLevel;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.renderer.SubmitNodeCollector;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.phys.BlockHitResult;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(TrackTargetingClient.class)
++public abstract class TrackTargetingClientMixin {
++    @Shadow static BlockPos lastHovered;
++
++    @ModifyExpressionValue(method = "clientTick", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/client/player/LocalPlayer;getLookAngle()Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$previewLook(Vec3 look, Minecraft mc) {
++        var selection = TrackBlockOutline.result;
++        BlockPos pos = selection != null ? selection.blockEntity().getBlockPos()
++                : mc.hitResult instanceof BlockHitResult hit ? hit.getBlockPos() : null;
++        var body = pos == null ? null : Sable.HELPER.getContaining(mc.level, pos);
++        return body == null ? look : body.logicalPose().transformNormalInverse(look);
++    }
++
++    @WrapMethod(method = "render")
++    private static void sable$projectOverlay(Minecraft mc, PoseStack stack, SubmitNodeCollector queue, Vec3 camera,
++                                              Operation<Void> original) {
++        if (lastHovered != null && Sable.HELPER.getContaining(mc.level, lastHovered) instanceof ClientSubLevel body) {
++            SubLevelOutlinePose.runProjected(stack, body, camera, local -> original.call(mc, stack, queue, local));
++        } else {
++            original.call(mc, stack, queue, camera);
++        }
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/NearbyEntityTrackingMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/NearbyEntityTrackingMixin.java
 new file mode 100644
 index 0000000..64aa62d
@@ -7890,12 +8197,15 @@ index a41e066..9997dee 100644
      }
  }
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/vanilla/LevelRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/vanilla/LevelRendererMixin.java
-index 2df2641..856f486 100644
+index 2df2641..c552a8a 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/vanilla/LevelRendererMixin.java
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/vanilla/LevelRendererMixin.java
-@@ -2,57 +2,25 @@ package dev.ryanhcode.sable.mixin.sublevel_render.impl.vanilla;
+@@ -1,58 +1,28 @@
+ package dev.ryanhcode.sable.mixin.sublevel_render.impl.vanilla;
 
  import com.mojang.blaze3d.vertex.PoseStack;
++import com.zurrtum.create.client.content.trains.track.TrackBlockOutline;
++import net.fabricmc.loader.api.FabricLoader;
  import dev.ryanhcode.sable.Sable;
 -import dev.ryanhcode.sable.SableClientConfig;
  import dev.ryanhcode.sable.api.sublevel.ClientSubLevelContainer;
@@ -7951,7 +8261,7 @@ index 2df2641..856f486 100644
  import org.joml.Quaternionf;
  import org.joml.Vector3dc;
  import org.spongepowered.asm.mixin.Final;
-@@ -75,23 +43,6 @@ public abstract class LevelRendererMixin {
+@@ -75,23 +45,6 @@ public abstract class LevelRendererMixin {
      @Final
      private GameRenderer gameRenderer;
 
@@ -7975,7 +8285,23 @@ index 2df2641..856f486 100644
      @Shadow
      private void submitHitOutline(final PoseStack poseStack, final SubmitNodeCollector collector, final RenderType renderType, final BlockOutlineRenderState state, final int color, final float width, final boolean afterTerrain) {
      }
-@@ -155,211 +106,9 @@ public abstract class LevelRendererMixin {
+@@ -127,6 +80,15 @@ public abstract class LevelRendererMixin {
+         poseStack.scale((float) scale.x(), (float) scale.y(), (float) scale.z());
+         poseStack.translate(pos.getX() - rotationPoint.x(), pos.getY() - rotationPoint.y(), pos.getZ() - rotationPoint.z());
+
++        // This path cancels vanilla submission before Create can substitute its rail shape.
++        if (FabricLoader.getInstance().isModLoaded("create") && TrackBlockOutline.drawCustomBlockSelection(
++                Minecraft.getInstance(), pos, this.gameRenderer.gameRenderState().windowRenderState.appropriateLineWidth,
++                collector, poseStack)) {
++            poseStack.popPose();
++            ci.cancel();
++            return;
++        }
++
+         final boolean highContrast = state.highContrast();
+         if (highContrast) {
+             this.submitHitOutline(poseStack, collector, RenderTypes.secondaryBlockOutline(), state, -16777216, 7.0F, state.isTranslucent());
+@@ -155,211 +117,9 @@ public abstract class LevelRendererMixin {
          ci.cancel();
      }
 
@@ -14476,7 +14802,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..49fb311 100644
+index 039132e..98d1159 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -14487,7 +14813,7 @@ index 039132e..49fb311 100644
    "client": [
      "block_decal_render.LevelExtractorMixin",
      "block_decal_render.LevelRendererMixin",
-@@ -18,14 +19,44 @@
+@@ -18,14 +19,48 @@
      "clip_overwrite.GameRendererMixin",
      "clip_overwrite.LocalPlayerMixin",
      "compatibility.create.ValueBoxMixin",
@@ -14528,13 +14854,17 @@ index 039132e..49fb311 100644
 +    "compatibility.create.render_fixes.ChasingAABBOutlinerMixin",
 +    "compatibility.create.ContraptionEntityRendererMixin",
 +    "compatibility.create.ContraptionVisualMixin",
++    "compatibility.create.tracks.CarriageContraptionVisualMixin",
++    "compatibility.create.tracks.TrackBlockOutlineMixin",
++    "compatibility.create.tracks.TrackGraphVisualizerMixin",
++    "compatibility.create.tracks.TrackTargetingClientMixin",
 +    "compatibility.create.TurntableHandlerMixin",
 +    "compatibility.create.ElevatorControlsHandlerMixin",
 +    "compatibility.create.SymmetryHandlerClientMixin",
      "compatibility.create.SuperGlueSelectionHandlerMixin",
      "entity.entities_stick_sublevels.ClientPacketListenerMixin",
      "entity.entities_stick_sublevels.EntityHitboxDebugRendererMixin",
-@@ -51,6 +82,7 @@
+@@ -51,6 +86,7 @@
      "particle.ParticleGroupMixin",
      "particle.ParticleMixin",
      "particle.SuspendedParticleMixin",
@@ -14542,7 +14872,7 @@ index 039132e..49fb311 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -62,11 +94,18 @@
+@@ -62,11 +98,18 @@
      "stop_rain.LevelRenderMixin",
      "sublevel_render.AltModelBlockRendererImplMixin",
      "sublevel_render.BlockEntityRenderDispatcherMixin",
@@ -14561,7 +14891,7 @@ index 039132e..49fb311 100644
      "sublevel_render.impl.vanilla.ChunkSectionsToRenderMixin",
      "sublevel_render.impl.vanilla.CompileTaskMixin",
      "sublevel_render.impl.vanilla.LevelRendererMixin",
-@@ -77,6 +116,10 @@
+@@ -77,6 +120,10 @@
      "sublevel_sounds.ClientLevelMixin",
      "sublevel_sounds.SoundEngineMixin",
      "toast.IntegratedServerMixin",
@@ -14572,7 +14902,7 @@ index 039132e..49fb311 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +139,83 @@
+@@ -96,10 +143,86 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
@@ -14636,6 +14966,9 @@ index 039132e..49fb311 100644
 +    "compatibility.create.sticker.ContraptionMixin",
 +    "compatibility.create.sticker.StickerBlockEntityMixin",
 +    "compatibility.create.sticker.StickerBlockMixin",
++    "compatibility.create.tracks.TrackBlockMixin",
++    "compatibility.create.tracks.TrackBlockItemMixin",
++    "compatibility.create.tracks.TrackPlacementMixin",
 +    "compatibility.create.redstone_contacts.AllBlockEntityTypesMixin",
 +    "compatibility.create.redstone_contacts.RedstoneContactBlockMixin",
      "compatibility.create.RedstoneLinkNetworkHandlerMixin",
@@ -14656,7 +14989,7 @@ index 039132e..49fb311 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +305,7 @@
+@@ -189,6 +312,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -14664,7 +14997,7 @@ index 039132e..49fb311 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +320,7 @@
+@@ -203,6 +327,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -14672,7 +15005,7 @@ index 039132e..49fb311 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +330,8 @@
+@@ -212,6 +337,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",

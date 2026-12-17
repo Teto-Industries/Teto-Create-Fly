@@ -342,10 +342,10 @@ index 63f9019..74a5f4a 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..520ec0f 100644
+index d94a701..b8c3932 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,65 @@
+@@ -6,16 +6,66 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -389,6 +389,7 @@ index d94a701..520ec0f 100644
 -      "dev.eriksonn.aeronautics.gametest.PlungerLauncherClientGameTest",
 -      "dev.eriksonn.aeronautics.gametest.Issue6ClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.PlotSurvivalClientGameTest",
++      "dev.eriksonn.aeronautics.gametest.PlotTrackClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.TorsionSpringClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.ShaftClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.PlotCameraClientGameTest",
