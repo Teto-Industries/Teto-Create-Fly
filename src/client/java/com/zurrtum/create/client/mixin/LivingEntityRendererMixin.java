@@ -2,15 +2,13 @@ package com.zurrtum.create.client.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.zurrtum.create.AllSynchedDatas;
-import com.zurrtum.create.catnip.data.Iterate;
 import com.zurrtum.create.client.AllPartialModels;
 import com.zurrtum.create.client.content.equipment.armor.BacktankFeatureRenderer;
 import com.zurrtum.create.client.content.equipment.armor.CardboardArmorHandlerClient;
 import com.zurrtum.create.client.content.equipment.hats.HatFeatureRenderer;
 import com.zurrtum.create.client.content.equipment.hats.HatState;
 import com.zurrtum.create.client.flywheel.lib.model.baked.PartialModel;
-import com.zurrtum.create.content.contraptions.actors.seat.SeatEntity;
-import com.zurrtum.create.content.logistics.stockTicker.StockTickerBlock;
+import com.zurrtum.create.content.logistics.stockTicker.StockTickerInteractionHandler;
 import com.zurrtum.create.content.trains.entity.CarriageContraption;
 import com.zurrtum.create.content.trains.entity.CarriageContraptionEntity;
 import net.minecraft.client.model.EntityModel;
@@ -24,14 +22,12 @@ import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.parrot.Parrot;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -77,27 +73,9 @@ public class LivingEntityRendererMixin<T extends LivingEntity, S extends LivingE
                     hatState.create$updateHatInfo(entity);
                 }
             }
-            if (hat == null && vehicle instanceof SeatEntity) {
-                Level level = entity.level();
-                BlockPos pos = entity.blockPosition();
-                boolean find = false;
-                Find:
-                for (Direction d : Iterate.horizontalDirections) {
-                    for (int y : Iterate.zeroAndOne) {
-                        if (!(level.getBlockState(pos.relative(d).above(y)).getBlock() instanceof StockTickerBlock)) {
-                            continue;
-                        }
-                        if (find) {
-                            find = false;
-                            break Find;
-                        }
-                        find = true;
-                    }
-                }
-                if (find) {
-                    hat = AllPartialModels.LOGISTICS_HAT;
-                    hatState.create$updateHatInfo(entity);
-                }
+            if (hat == null && StockTickerInteractionHandler.getStockTickerPosition(entity) != null) {
+                hat = AllPartialModels.LOGISTICS_HAT;
+                hatState.create$updateHatInfo(entity);
             }
         } else if (entity instanceof Parrot parrot && entity.getItemBySlot(EquipmentSlot.HEAD)
             .isEmpty() && AllSynchedDatas.PARROT_TRAIN_HAT.get(parrot)) {

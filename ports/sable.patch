@@ -3329,6 +3329,33 @@ index 0000000..4202ddc
 +        return entity.getOnPos();
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/factory_panel/FactoryPanelConnectionHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/factory_panel/FactoryPanelConnectionHandlerMixin.java
+new file mode 100644
+index 0000000..2b86089
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/factory_panel/FactoryPanelConnectionHandlerMixin.java
+@@ -0,0 +1,21 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.factory_panel;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.client.content.logistics.factoryBoard.FactoryPanelConnectionHandler;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.client.Minecraft;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Vec3i;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(FactoryPanelConnectionHandler.class)
++abstract class FactoryPanelConnectionHandlerMixin {
++    @WrapOperation(method = "clientTick", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/core/BlockPos;closerThan(Lnet/minecraft/core/Vec3i;D)Z"))
++    private static boolean sable$withinReach(BlockPos from, Vec3i player, double range, Operation<Boolean> original, Minecraft mc) {
++        return Sable.HELPER.distanceSquaredWithSubLevels(mc.level, Vec3.atCenterOf(from), Vec3.atCenterOf(player)) < range * range;
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/fans_provide_force/EncasedFanBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/fans_provide_force/EncasedFanBlockEntityMixin.java
 new file mode 100644
 index 0000000..f332e0e
@@ -5577,6 +5604,31 @@ index 0000000..4215359
 +        if (destination.getBlockEntity(newPos) instanceof StickerBlockEntityExtension sticker) {
 +            sticker.sable$removeConstraint();
 +        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/stock_ticker/StockTickerInteractionHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/stock_ticker/StockTickerInteractionHandlerMixin.java
+new file mode 100644
+index 0000000..603b5e0
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/stock_ticker/StockTickerInteractionHandlerMixin.java
+@@ -0,0 +1,19 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.stock_ticker;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.zurrtum.create.content.logistics.stockTicker.StockTickerInteractionHandler;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.entity.Entity;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(StockTickerInteractionHandler.class)
++abstract class StockTickerInteractionHandlerMixin {
++    @ModifyExpressionValue(method = "getStockTickerPosition", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/entity/Entity;blockPosition()Lnet/minecraft/core/BlockPos;"))
++    private static BlockPos sable$seatPosition(BlockPos passenger, Entity entity) {
++        BlockPos seat = entity.getRootVehicle().blockPosition();
++        return Sable.HELPER.getContaining(entity.level(), seat) == null ? passenger : seat;
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/super_glue/LevelAccessor.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/super_glue/LevelAccessor.java
@@ -13664,7 +13716,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..37a16fe 100644
+index 039132e..77a5878 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -13675,7 +13727,7 @@ index 039132e..37a16fe 100644
    "client": [
      "block_decal_render.LevelExtractorMixin",
      "block_decal_render.LevelRendererMixin",
-@@ -18,14 +19,35 @@
+@@ -18,14 +19,36 @@
      "clip_overwrite.GameRendererMixin",
      "clip_overwrite.LocalPlayerMixin",
      "compatibility.create.ValueBoxMixin",
@@ -13700,6 +13752,7 @@ index 039132e..37a16fe 100644
 +    "compatibility.create.particles.AirParticleMixin",
 +    "compatibility.create.particles.AirFlowParticleMixin",
 +    "compatibility.create.particles.PipeConnectionMixin",
++    "compatibility.create.factory_panel.FactoryPanelConnectionHandlerMixin",
 +    "compatibility.create.ChainConveyorConnectionHandlerMixin",
      "compatibility.create.LineOutlineMixin",
      "compatibility.create.ItemOutlineMixin",
@@ -13713,7 +13766,7 @@ index 039132e..37a16fe 100644
      "compatibility.create.SuperGlueSelectionHandlerMixin",
      "entity.entities_stick_sublevels.ClientPacketListenerMixin",
      "entity.entities_stick_sublevels.EntityHitboxDebugRendererMixin",
-@@ -51,6 +73,7 @@
+@@ -51,6 +74,7 @@
      "particle.ParticleGroupMixin",
      "particle.ParticleMixin",
      "particle.SuspendedParticleMixin",
@@ -13721,7 +13774,7 @@ index 039132e..37a16fe 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -62,11 +85,18 @@
+@@ -62,11 +86,18 @@
      "stop_rain.LevelRenderMixin",
      "sublevel_render.AltModelBlockRendererImplMixin",
      "sublevel_render.BlockEntityRenderDispatcherMixin",
@@ -13740,7 +13793,7 @@ index 039132e..37a16fe 100644
      "sublevel_render.impl.vanilla.ChunkSectionsToRenderMixin",
      "sublevel_render.impl.vanilla.CompileTaskMixin",
      "sublevel_render.impl.vanilla.LevelRendererMixin",
-@@ -77,6 +107,10 @@
+@@ -77,6 +108,10 @@
      "sublevel_sounds.ClientLevelMixin",
      "sublevel_sounds.SoundEngineMixin",
      "toast.IntegratedServerMixin",
@@ -13751,10 +13804,11 @@ index 039132e..37a16fe 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +130,70 @@
+@@ -96,10 +131,71 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
++    "compatibility.create.stock_ticker.StockTickerInteractionHandlerMixin",
 +    "compatibility.create.flywheel.FlywheelBlockEntityMixin",
 +    "compatibility.create.contraptions.Matrix3dAccessor",
 +    "compatibility.create.contraptions.ContraptionColliderMixin",
@@ -13822,7 +13876,7 @@ index 039132e..37a16fe 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +283,7 @@
+@@ -189,6 +285,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -13830,7 +13884,7 @@ index 039132e..37a16fe 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +298,7 @@
+@@ -203,6 +300,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -13838,7 +13892,7 @@ index 039132e..37a16fe 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +308,8 @@
+@@ -212,6 +310,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
