@@ -2,6 +2,8 @@ package dev.eriksonn.aeronautics.gametest;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.client.catnip.render.CachedBuffers;
+import com.zurrtum.create.client.catnip.render.SuperByteBuffer;
 import com.zurrtum.create.client.content.kinetics.belt.BeltRenderer.BeltRenderState;
 import com.zurrtum.create.client.content.kinetics.deployer.DeployerRenderer.DeployerRenderState;
 import com.zurrtum.create.client.content.kinetics.simpleRelays.BracketedKineticBlockEntityRenderer.BracketedKineticRenderState;
@@ -18,6 +20,7 @@ import com.zurrtum.create.content.kinetics.deployer.DeployerBlockEntity;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import dev.eriksonn.aeronautics.gametest.VisualParityClientTest.Ship;
 import dev.eriksonn.aeronautics.index.AeroBlocks;
+import dev.eriksonn.aeronautics.index.AeroPartialModels;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
@@ -51,7 +54,7 @@ import java.util.List;
 import static dev.eriksonn.aeronautics.gametest.VisualParityClientTest.checkScenes;
 
 /** Matching plot-local samples must remain independent as the ships move, relight and reuse slots. */
-final class MixedPlotTest implements PlotBlockEntities.Observer {
+public final class MixedPlotTest implements PlotBlockEntities.Observer {
     private static final BlockPos HUB = new BlockPos(8, 144, 8);
     private static final BlockPos LEFT = HUB.west(9);
     private static final BlockPos RIGHT = HUB.east(9);
@@ -69,6 +72,8 @@ final class MixedPlotTest implements PlotBlockEntities.Observer {
     }
 
     private static final Machine CONTROLLER = belt(-1, BeltPart.START);
+    private static final Machine CANNON = new Machine(3, 2, AeroBlocks.MOUNTED_POTATO_CANNON.getDefaultState()
+            .setValue(BlockStateProperties.FACING, Direction.SOUTH), false);
     private static final List<Machine> MACHINES = List.of(
             new Machine(-1, 0, AllBlocks.CREATIVE_MOTOR.defaultBlockState().setValue(BlockStateProperties.FACING, Direction.EAST), true),
             new Machine(0, 0, AllBlocks.SHAFT.defaultBlockState().setValue(BlockStateProperties.AXIS, Direction.Axis.X), true),
@@ -80,6 +85,7 @@ final class MixedPlotTest implements PlotBlockEntities.Observer {
             new Machine(-3, -2, AeroBlocks.PROPELLER_BEARING.getDefaultState().setValue(BlockStateProperties.FACING, Direction.UP), true),
             new Machine(0, -2, AeroBlocks.ANDESITE_PROPELLER.getDefaultState().setValue(BlockStateProperties.FACING, Direction.UP), true),
             new Machine(3, -2, SimBlocks.STEERING_WHEEL.getDefaultState(), true),
+            CANNON,
             CONTROLLER, belt(0, BeltPart.MIDDLE), belt(1, BeltPart.END));
 
     static void run(ClientGameTestContext context, TestServerContext server) {
@@ -274,6 +280,9 @@ final class MixedPlotTest implements PlotBlockEntities.Observer {
         context.waitFor(c -> sampling == null);
         context.runOnClient(c -> {
             int expected = !probe.enabled || breaking ? 1 : 0;
+            if (probe.barrels != 1 || probe.bellows != 2 || probe.cogs != (probe.enabled ? 0 : 1)) {
+                throw new AssertionError("Cannon barrel/bellows/cog submissions: " + probe.barrels + "/" + probe.bellows + "/" + probe.cogs);
+            }
             if (probe.shafts != expected || probe.belts != 1 || probe.deployers != 1) {
                 throw new AssertionError("Expected " + expected + " shaft BERs and one belt and deployer BER; got "
                         + probe.shafts + "/" + probe.belts + "/" + probe.deployers);
@@ -303,6 +312,17 @@ final class MixedPlotTest implements PlotBlockEntities.Observer {
     private final boolean enabled, breaking;
     private boolean started;
     private int shafts, belts, deployers;
+    private boolean submittingCannon;
+    private int barrels, bellows, cogs;
+
+    public static void cannonSubmitted(SuperByteBuffer part) {
+        var probe = sampling;
+        if (probe == null || !probe.submittingCannon) return;
+        if (part.isEmpty()) throw new AssertionError("Empty cannon part");
+        if (part == CachedBuffers.partial(AeroPartialModels.CANNON_BARREL, CANNON.state)) probe.barrels++;
+        else if (part == CachedBuffers.partial(AeroPartialModels.CANNON_BELLOW, CANNON.state)) probe.bellows++;
+        else if (part == CachedBuffers.partial(AeroPartialModels.CANNON_COG, CANNON.state)) probe.cogs++;
+    }
 
     private MixedPlotTest(BlockPos shaft, boolean enabled, boolean breaking) {
         this.shaft = shaft;
@@ -329,6 +349,7 @@ final class MixedPlotTest implements PlotBlockEntities.Observer {
 
     @Override
     public void submitting(boolean shadow, BlockEntityRenderState state, PoseStack.Pose pose) {
+        submittingCannon = !shadow && CANNON.at(shaft).equals(state.blockPos);
         if (shadow) return;
         if (shaft.equals(state.blockPos)) {
             shafts++;

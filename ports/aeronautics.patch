@@ -313,10 +313,10 @@ index bcde8c6..be56006 100644
          return 1;
      }
 diff --git a/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json b/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
-index 63f9019..a2e2b5a 100644
+index 63f9019..48eee89 100644
 --- a/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
 +++ b/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
-@@ -4,15 +4,15 @@
+@@ -4,15 +4,16 @@
    "package": "dev.eriksonn.aeronautics.gametest.mixin",
    "compatibilityLevel": "JAVA_25",
    "mixins": [
@@ -332,6 +332,7 @@ index 63f9019..a2e2b5a 100644
 -    "PlungerRopeRenderProbe",
 -    "PlungerWorldProjectionProbe"
 +    "DedicatedClientEventIsolation",
++    "CannonSubmissionProbe",
 +    "NavigationItemProbe",
 +    "PlotTrackingProbe",
 +    "DirectEntityRenderProbe",
@@ -401,7 +402,7 @@ index d94a701..98f7c53 100644
      ]
    },
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/AeronauticsClient.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/AeronauticsClient.java
-index 1244658..c49a3dc 100644
+index 1244658..d3750f5 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/AeronauticsClient.java
 +++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/AeronauticsClient.java
 @@ -1,5 +1,8 @@
@@ -449,7 +450,7 @@ index 1244658..c49a3dc 100644
      private static void registerBlockEntityBehaviours() {
          AllBlockEntityBehaviours.add(AeroBlockEntityTypes.STEAM_VENT.get(), LegacyTooltipBehaviour::new, LegacyScrollValueClientBehaviour::new);
          AllBlockEntityBehaviours.add(AeroBlockEntityTypes.HOT_AIR_BURNER.get(), LegacyTooltipBehaviour::new, LegacyScrollValueClientBehaviour::new);
-@@ -82,6 +69,8 @@ public class AeronauticsClient {
+@@ -82,11 +69,14 @@ public class AeronauticsClient {
      }
 
      private static void registerVisuals() {
@@ -458,6 +459,13 @@ index 1244658..c49a3dc 100644
          SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.PROPELLER_BEARING.get()).factory(PropellerBearingVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.GYROSCOPIC_PROPELLER_BEARING.get()).factory(GyroscopicPropellerBearingVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.ENVELOPE_ENCASED_SHAFT.get()).factory(SingleAxisRotatingVisual::shaft).apply();
+         SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.ANDESITE_PROPELLER.get()).factory(AndesitePropellerVisual::new).apply();
+         SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.WOODEN_PROPELLER.get()).factory(WoodenPropellerVisual::new).apply();
+-        SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.MOUNTED_POTATO_CANNON.get()).factory(MountedPotatoCannonVisual::new).apply();
++        SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.MOUNTED_POTATO_CANNON.get())
++                .factory(MountedPotatoCannonVisual::new).neverSkipVanillaRender().apply();
+     }
+ }
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/ClientBalloon.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/ClientBalloon.java
 index 36eb2be..d0ec0ba 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/ClientBalloon.java
