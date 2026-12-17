@@ -8515,10 +8515,10 @@ index c90ac2b..daa609e 100644
      }
  }
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
-index e5fb954..561de74 100644
+index e5fb954..66a6f25 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
-@@ -1,435 +1,334 @@
+@@ -1,435 +1,337 @@
  package dev.ryanhcode.sable.sublevel.render.vanilla;
 
 -import dev.ryanhcode.sable.companion.math.BoundingBox3i;
@@ -8565,23 +8565,7 @@ index e5fb954..561de74 100644
 +import java.util.Comparator;
 +import java.util.LinkedHashSet;
  import java.util.List;
-+import java.util.Set;
-+
-+/** A data instance belongs to one body for life; each entry owns one section incarnation. */
-+public final class VanillaChunkedSubLevelRenderData implements SubLevelRenderData {
-+    private static final Set<VanillaChunkedSubLevelRenderData> owners = new LinkedHashSet<>();
-+    private static long frame, rebuilds, discarded, retained, failures;
-+    private final ClientSubLevel body;
-+    private final Long2ObjectOpenHashMap<List<Entry>> meshes = new Long2ObjectOpenHashMap<>();
-+    private final LongOpenHashSet anchors = new LongOpenHashSet();
-+    private long epoch;
-+    private boolean closed;
-+
-+    public VanillaChunkedSubLevelRenderData(ClientSubLevel body) {
-+        this.body = body;
-+        owners.add(this);
-+    }
-
+-
 -/**
 - * A renderer and view area for a {@link dev.ryanhcode.sable.sublevel.SubLevel}.
 - *
@@ -8649,6 +8633,49 @@ index e5fb954..561de74 100644
 -            this.positions = positions;
 -            this.states = states;
 -            this.biomes = biomes;
+-        }
+-    }
+-
+-    /**
+-     * Creates a new renderer for the given sub-level
+-     *
+-     * @param subLevel the sub-level to render
+-     */
+-    public VanillaChunkedSubLevelRenderData(final ClientSubLevel subLevel, final SectionRenderDispatcher sectionRenderDispatcher) {
+-        this.subLevel = subLevel;
+-        this.sectionRenderDispatcher = sectionRenderDispatcher;
+-        this.resize();
++import java.util.Set;
++
++/** A data instance belongs to one body for life; each entry owns one section incarnation. */
++public final class VanillaChunkedSubLevelRenderData implements SubLevelRenderData {
++    private static final Set<VanillaChunkedSubLevelRenderData> owners = new LinkedHashSet<>();
++    private static long frame, rebuilds, discarded, retained, failures;
++    private final ClientSubLevel body;
++    private final Long2ObjectOpenHashMap<List<Entry>> meshes = new Long2ObjectOpenHashMap<>();
++    private final LongOpenHashSet anchors = new LongOpenHashSet();
++    private long epoch;
++    private boolean closed;
++
++    public VanillaChunkedSubLevelRenderData(ClientSubLevel body) {
++        this.body = body;
++        owners.add(this);
+     }
+
+-    /**
+-     * Gets a section in global section coordinates
+-     */
+-    private static SectionRenderDispatcher.RenderSection getSection(final SectionRenderDispatcher.RenderSection[] sections, final Vector3i size, final Vector3i origin, final int x, final int y, final int z) {
+-        final int relX = (x - origin.x());
+-        final int relY = (y - origin.y());
+-        final int relZ = (z - origin.z());
+-
+-        if (relX < 0 || relY < 0 || relZ < 0) {
+-            return null;
+-        }
+-
+-        if (relX >= size.x() || relY >= size.y() || relZ >= size.z()) {
+-            return null;
 +    public static long rebuildCount() { return rebuilds; }
 +    public static long discardedCount() { return discarded; }
 +    public static long retainedDraws() { return retained; }
@@ -8666,53 +8693,9 @@ index e5fb954..561de74 100644
 +                if (entry.demanded() && !owner.anchors.contains(entry.node)) count++;
 +            }
          }
-+        return count;
-     }
-
--    /**
--     * Creates a new renderer for the given sub-level
--     *
--     * @param subLevel the sub-level to render
--     */
--    public VanillaChunkedSubLevelRenderData(final ClientSubLevel subLevel, final SectionRenderDispatcher sectionRenderDispatcher) {
--        this.subLevel = subLevel;
--        this.sectionRenderDispatcher = sectionRenderDispatcher;
--        this.resize();
-+    public static long oldestFrames() {
-+        long oldest = 0;
-+        for (var owner : owners) for (var variants : owner.meshes.values()) for (var entry : variants) {
-+            if (entry.demanded() && entry.since != 0) oldest = Math.max(oldest, frame - entry.since);
-+        }
-+        return oldest;
-     }
-
--    /**
--     * Gets a section in global section coordinates
--     */
--    private static SectionRenderDispatcher.RenderSection getSection(final SectionRenderDispatcher.RenderSection[] sections, final Vector3i size, final Vector3i origin, final int x, final int y, final int z) {
--        final int relX = (x - origin.x());
--        final int relY = (y - origin.y());
--        final int relZ = (z - origin.z());
-+    public record Publication(long serial, long revision, boolean current, int solidQuads, int replayedCells) {}
-
--        if (relX < 0 || relY < 0 || relZ < 0) {
--            return null;
--        }
--
--        if (relX >= size.x() || relY >= size.y() || relZ >= size.z()) {
--            return null;
-+    public Publication publication(long node) {
-+        var variants = meshes.get(node);
-+        if (variants == null) return null;
-+        var layout = Layout.current();
-+        for (var entry : variants) {
-+            if (entry.active != null && entry.valid(layout)) {
-+                return new Publication(entry.serial, entry.built, entry.revision() == entry.built, entry.active.solidQuads(), entry.replayed);
-+            }
-         }
 -
 -        return sections[relX + relY * size.x() + relZ * size.x() * size.y()];
-+        return null;
++        return count;
      }
 
 -    /**
@@ -8720,13 +8703,12 @@ index e5fb954..561de74 100644
 -     */
 -    private int getIndex(final int x, final int y, final int z) {
 -        return (x - this.chunkOrigin.x()) + (y - this.chunkOrigin.y()) * this.size.x() + (z - this.chunkOrigin.z()) * this.size.x() * this.size.y();
-+    public PlotSectionMesh observe(long node, PlotChunkHolder holder, LevelChunkSection section, Layout layout,
-+                                   Vec3 eye, boolean classic, double distance) {
-+        if (closed) return null;
-+        var entry = entryFor(node, holder, section, layout);
-+        entry.observe(eye, classic, distance);
-+        if (entry.active != null && entry.revision() != entry.built) retained++;
-+        return entry.active;
++    public static long oldestFrames() {
++        long oldest = 0;
++        for (var owner : owners) for (var variants : owner.meshes.values()) for (var entry : variants) {
++            if (entry.demanded() && entry.since != 0) oldest = Math.max(oldest, frame - entry.since);
++        }
++        return oldest;
      }
 
 -    /**
@@ -8738,19 +8720,10 @@ index e5fb954..561de74 100644
 -        final int localZ = z - this.chunkOrigin.z();
 -        return localX >= 0 && localY >= 0 && localZ >= 0 &&
 -                localX < this.size.x() && localY < this.size.y() && localZ < this.size.z();
--
-+    private Entry entryFor(long node, PlotChunkHolder holder, LevelChunkSection section, Layout layout) {
-+        var variants = meshes.computeIfAbsent(node, ignored -> new ArrayList<>(1));
-+        for (var entry : variants) {
-+            if (entry.holder != holder || entry.section != section || !entry.layout.matches(layout)
-+                    || !entry.center.equals(body.getPlot().getCenterBlock())) continue;
-+            return entry;
-+        }
-+        var entry = new Entry(node, holder, section, layout);
-+        variants.add(entry);
-+        return entry;
-     }
++    public record Publication(long serial, long revision, boolean current, int solidQuads, int replayedCells) {}
 
+-    }
+-
 -    public void resize() {
 -        final SectionRenderDispatcher.RenderSection[] oldRenderSections = this.renderSections;
 -        final Collection<SectionRenderDispatcher.RenderSection> oldRenderSectionsList = new ObjectArrayList<>(this.allRenderSections);
@@ -8799,36 +8772,8 @@ index e5fb954..561de74 100644
 -                        this.allRenderSections.add(newSection);
 -                    }
 -                }
-+    /** Called after Iris enters the level, before the frame graph or any shadow draws. */
-+    public static void prepare() {
-+        frame++;
-+        if (owners.isEmpty()) return;
-+        var client = Minecraft.getInstance();
-+        var layout = Layout.current();
-+        var work = new ArrayList<Entry>();
-+        var sorts = new ArrayList<Entry>();
-+        for (var owner : List.copyOf(owners)) {
-+            if (owner.body.isRemoved() || owner.body.getLevel() != client.level) owner.close();
-+            else owner.collect(layout, work, sorts);
-+        }
-+        // Finish admitted jobs even if new visible cold misses fill the queue.
-+        work.sort(Comparator.comparingDouble(Entry::priority));
-+        long deadline = System.nanoTime() + 1_500_000L;
-+        int slices = 0;
-+        for (var entry : work) {
-+            entry.advance(deadline);
-+            if (++slices == 8 || System.nanoTime() >= deadline) break;
-+        }
-+        if (!sorts.isEmpty()) {
-+            long sortDeadline = System.nanoTime() + 500_000L;
-+            for (int i = 0; i < sorts.size(); i++) {
-+                var entry = sorts.get((int) ((frame + i) % sorts.size()));
-+                if (entry.active != null) entry.active.prepareSort(entry.eye, sortDeadline);
-+                if (System.nanoTime() >= sortDeadline) break;
-             }
-+        }
-+    }
-
+-            }
+-
 -            // free old chunks
 -            if (oldRenderSections != null) {
 -                for (final SectionRenderDispatcher.RenderSection oldSection : oldRenderSectionsList) {
@@ -8840,63 +8785,32 @@ index e5fb954..561de74 100644
 -
 -                        oldSection.reset();
 -                    }
-+    private void collect(Layout layout, List<Entry> work, List<Entry> sorts) {
-+        // Entity extraction can run outside Iris level scope. Resolve its requests
-+        // here, where the actual terrain vertex layout is available.
-+        for (long node : anchors) {
-+            var holder = holder(SectionPos.x(node), SectionPos.z(node));
-+            var contents = section(holder, SectionPos.y(node));
-+            if (contents != null && !contents.hasOnlyAir()) {
-+                entryFor(node, holder, contents, layout).seen = frame - 1;
-+            }
-+        }
-+        anchors.clear();
-+        var it = meshes.values().iterator();
-+        while (it.hasNext()) {
-+            var variants = it.next();
-+            var entries = variants.iterator();
-+            while (entries.hasNext()) {
-+                var entry = entries.next();
-+                if (!entry.valid(layout) || (variants.size() > 1 && entry.seen + 2 < frame)) {
-+                    entry.retire();
-+                    entries.remove();
-+                    continue;
-                 }
-+                if (entry.job != null && entry.seen + 2 < frame) entry.cancel();
-+                if (entry.active != null && entry.sorted == frame - 1) sorts.add(entry);
-+                if (!entry.demanded()) entry.since = 0;
-+                else if (entry.since == 0) entry.since = frame;
-+                if (entry.job != null || (entry.demanded() && entry.retry <= frame)) work.add(entry);
+-                }
++    public Publication publication(long node) {
++        var variants = meshes.get(node);
++        if (variants == null) return null;
++        var layout = Layout.current();
++        for (var entry : variants) {
++            if (entry.active != null && entry.valid(layout)) {
++                return new Publication(entry.serial, entry.built, entry.revision() == entry.built, entry.active.solidQuads(), entry.replayed);
              }
-+            if (variants.isEmpty()) it.remove();
          }
++        return null;
      }
 
 -    @Override
 -    public void rebuild() {
 -        for (final SectionRenderDispatcher.RenderSection renderSection : this.allRenderSections) {
 -            this.sable$markDirty(renderSection, true);
-+    private final class Entry {
-+        final long node, incarnation = epoch;
-+        final BlockPos center = body.getPlot().getCenterBlock();
-+        final PlotChunkHolder holder;
-+        final LevelChunkSection section;
-+        final Layout layout;
-+        PlotSectionMesh active;
-+        PlotMeshCompiler job;
-+        Vec3 eye;
-+        double distance;
-+        long seen, sorted = -1, since, built, retry, serial;
-+        int dirty, replayed;
-+        boolean playerChanged;
-+
-+        Entry(long node, PlotChunkHolder holder, LevelChunkSection section, Layout layout) {
-+            this.node = node;
-+            this.holder = holder;
-+            this.section = section;
-+            this.layout = layout;
-         }
--    }
+-        }
++    public PlotSectionMesh observe(long node, PlotChunkHolder holder, LevelChunkSection section, Layout layout,
++                                   Vec3 eye, boolean classic, double distance) {
++        if (closed) return null;
++        var entry = entryFor(node, holder, section, layout);
++        entry.observe(eye, classic, distance);
++        if (entry.active != null && entry.revision() != entry.built) retained++;
++        return entry.active;
+     }
 
 -    /**
 -     * Marks a plot render section as needing a rebuild.
@@ -8907,25 +8821,38 @@ index e5fb954..561de74 100644
 -    private void sable$markDirty(final SectionRenderDispatcher.RenderSection renderSection, final boolean playerChanged) {
 -        if (playerChanged) {
 -            this.playerChangedSections.add(renderSection.getSectionNode());
-+        void observe(Vec3 eye, boolean classic, double distance) {
-+            this.eye = eye;
-+            this.distance = distance;
-+            seen = frame;
-+            if (classic) sorted = frame;
-         }
+-        }
 -        if (!this.dirtyRenderSections.contains(renderSection)) {
 -            this.dirtyRenderSections.add(renderSection);
--        }
--    }
++    private Entry entryFor(long node, PlotChunkHolder holder, LevelChunkSection section, Layout layout) {
++        var variants = meshes.computeIfAbsent(node, ignored -> new ArrayList<>(1));
++        for (var entry : variants) {
++            if (entry.holder != holder || entry.section != section || !entry.layout.matches(layout)
++                    || !entry.center.equals(body.getPlot().getCenterBlock())) continue;
++            return entry;
+         }
++        var entry = new Entry(node, holder, section, layout);
++        variants.add(entry);
++        return entry;
+     }
 
 -    @Override
 -    public void compileSections(final PrioritizeChunkUpdates chunkUpdates, final RenderRegionCache renderRegionCache, final Camera camera) {
 -        if (this.dirtyRenderSections.isEmpty()) {
 -            return;
-+        boolean demanded() {
-+            return seen >= frame - 1 && (active == null || built != revision());
++    /** Called after Iris enters the level, before the frame graph or any shadow draws. */
++    public static void prepare() {
++        frame++;
++        if (owners.isEmpty()) return;
++        var client = Minecraft.getInstance();
++        var layout = Layout.current();
++        var work = new ArrayList<Entry>();
++        var sorts = new ArrayList<Entry>();
++        for (var owner : List.copyOf(owners)) {
++            if (owner.body.isRemoved() || owner.body.getLevel() != client.level) owner.close();
++            else owner.collect(layout, work, sorts);
          }
-
+-
 -        final ProfilerFiller profiler = net.minecraft.util.profiling.Profiler.get();
 -        final Vector3d cameraPos = JOMLConversion.atCenterOf(camera.blockPosition()).sub(8, 8, 8);
 -        this.subLevel.logicalPose().transformPositionInverse(cameraPos);
@@ -8935,11 +8862,15 @@ index e5fb954..561de74 100644
 -            this.dirtyRenderSections.clear();
 -            this.playerChangedSections.clear();
 -            return;
-+        double priority() {
-+            return (job != null ? -10000 : active == null || playerChanged ? 0 : 30)
-+                    + Math.min(Math.sqrt(distance), 256) - (frame - since) * 2;
++        // Finish admitted jobs even if new visible cold misses fill the queue.
++        work.sort(Comparator.comparingDouble(Entry::priority));
++        long deadline = System.nanoTime() + 1_500_000L;
++        int slices = 0;
++        for (var entry : work) {
++            entry.advance(deadline);
++            if (++slices == 8 || System.nanoTime() >= deadline) break;
          }
-
+-
 -        for (final SectionRenderDispatcher.RenderSection renderSection : this.dirtyRenderSections) {
 -            ((RenderSectionExtension) renderSection).sable$setListening(false);
 -
@@ -8964,21 +8895,25 @@ index e5fb954..561de74 100644
 -                profiler.push("sublevel_schedule_async_compile");
 -                renderSection.compileAsync(region);
 -                profiler.pop();
--            }
++        if (!sorts.isEmpty()) {
++            long sortDeadline = System.nanoTime() + 500_000L;
++            for (int i = 0; i < sorts.size(); i++) {
++                var entry = sorts.get((int) ((frame + i) % sorts.size()));
++                if (entry.active != null) entry.active.prepareSort(entry.eye, sortDeadline);
++                if (System.nanoTime() >= sortDeadline) break;
+             }
 -
 -            ((RenderSectionExtension) renderSection).sable$setListening(true);
-+        long revision() {
-+            return ((long) dirty << 32) | Integer.toUnsignedLong(body.getPlot().sable$getRenderRevision(node));
          }
 -        this.dirtyRenderSections.clear();
 -        this.playerChangedSections.clear();
 -    }
-
+-
 -    @Override
 -    public int getVisibleSectionCount() {
 -        return this.allRenderSections.size();
--    }
--
+     }
+
 -    @Override
 -    public ClientSubLevel getSubLevel() {
 -        return this.subLevel;
@@ -8988,116 +8923,108 @@ index e5fb954..561de74 100644
 -    public boolean isSectionCompiled(final int x, final int y, final int z) {
 -        if (this.renderSections == null) {
 -            return false;
-+        boolean valid(Layout current) {
-+            if (closed || epoch != incarnation || section.hasOnlyAir() || body.isRemoved()
-+                    || current.models() != layout.models() || current.ao() != layout.ao()
-+                    || current.generation() != layout.generation()) return false;
-+            var plot = body.getPlot();
-+            var chunk = holder.getChunk();
-+            return chunk != null && center.equals(plot.getCenterBlock())
-+                    && holder == plot.getChunkHolder(plot.toLocal(chunk.getPos()))
-+                    && section == chunk.getSections()[chunk.getSectionIndexFromSectionY(SectionPos.y(node))];
-         }
-
--        if (!this.inBounds(x, y, z)) {
--            return true;
-+        void advance(long deadline) {
-+            try {
-+                if (job == null) {
-+                    job = PlotMeshCompiler.start(body, node, section, layout);
-+                    if (job == null) return;
-+                }
-+                var token = job;
-+                if (!token.advance(deadline, sorted == frame - 1 ? eye : null, revision())) return;
-+                var current = Layout.current();
-+                if (job != token || !valid(current) || !layout.matches(current)) {
-+                    if (job == token) cancel();
-+                    return;
-+                }
-+                var previous = active;
-+                active = token.publish(); // An empty layer map is a completed mesh too.
-+                job = null;
-+                // One job per entry. Publish the coherent cut, not the latest
-+                // requested revision; intervening edits still demand a successor.
-+                built = token.revision();
-+                replayed = token.replayedCells();
-+                since = 0;
-+                if (built == revision()) playerChanged = false;
-+                serial = ++rebuilds;
-+                if (previous != null) previous.close();
-+            } catch (RuntimeException failure) {
-+                cancel();
-+                failures++;
-+                retry = frame + 60;
-+                Sable.LOGGER.error("Failed to build plot section {}", SectionPos.of(node), failure);
++    private void collect(Layout layout, List<Entry> work, List<Entry> sorts) {
++        // Entity extraction can run outside Iris level scope. Resolve its requests
++        // here, where the actual terrain vertex layout is available.
++        for (long node : anchors) {
++            var holder = holder(SectionPos.x(node), SectionPos.z(node));
++            var contents = section(holder, SectionPos.y(node));
++            if (contents != null && !contents.hasOnlyAir()) {
++                entryFor(node, holder, contents, layout).seen = frame - 1;
 +            }
          }
-
+-
+-        if (!this.inBounds(x, y, z)) {
+-            return true;
++        anchors.clear();
++        var it = meshes.values().iterator();
++        while (it.hasNext()) {
++            var variants = it.next();
++            var entries = variants.iterator();
++            while (entries.hasNext()) {
++                var entry = entries.next();
++                if (!entry.valid(layout) || (variants.size() > 1 && entry.seen + 2 < frame)) {
++                    entry.retire();
++                    entries.remove();
++                    continue;
++                }
++                if (entry.job != null && entry.seen + 2 < frame) entry.cancel();
++                if (entry.active != null && entry.sorted == frame - 1) sorts.add(entry);
++                if (!entry.demanded()) entry.since = 0;
++                else if (entry.since == 0) entry.since = frame;
++                if (entry.job != null || (entry.demanded() && entry.retry <= frame)) work.add(entry);
++            }
++            if (variants.isEmpty()) it.remove();
+         }
+-
 -        final int index = this.getIndex(x, y, z);
 -        return index >= 0 && index < this.renderSections.length && this.renderSections[index].getSectionMesh() != CompiledSectionMesh.UNCOMPILED;
--    }
--
+     }
+
 -    @Override
 -    public void setDirty(final int x, final int y, final int z, final boolean playerChanged) {
 -        if (this.renderSections == null) {
 -            return;
-+        void cancel() {
-+            if (job == null) return;
-+            if (demanded()) cancelledFrame = frame;
-+            job.close();
-+            job = null;
-+            discarded++;
++    private final class Entry {
++        final long node, incarnation = epoch;
++        final BlockPos center = body.getPlot().getCenterBlock();
++        final PlotChunkHolder holder;
++        final LevelChunkSection section;
++        final Layout layout;
++        PlotSectionMesh active;
++        PlotMeshCompiler job;
++        Vec3 eye;
++        double distance;
++        long seen, sorted = -1, since, built, retry, serial;
++        int dirty, replayed;
++        boolean playerChanged;
++
++        Entry(long node, PlotChunkHolder holder, LevelChunkSection section, Layout layout) {
++            this.node = node;
++            this.holder = holder;
++            this.section = section;
++            this.layout = layout;
          }
 
 -        if (!this.inBounds(x, y, z)) {
 -            return;
-+        void retire() {
-+            cancel();
-+            if (active != null) active.close();
-+            active = null;
++        void observe(Vec3 eye, boolean classic, double distance) {
++            this.eye = eye;
++            this.distance = distance;
++            seen = frame;
++            if (classic) sorted = frame;
          }
-+    }
 
 -        final int index = this.getIndex(x, y, z);
 -        if (index >= 0 && index < this.renderSections.length) {
 -            this.sable$markDirty(this.renderSections[index], playerChanged);
-+    @Override public void setDirty(int x, int y, int z, boolean playerChanged) {
-+        var entries = meshes.get(SectionPos.asLong(x, y, z));
-+        if (entries == null) return;
-+        for (var entry : entries) {
-+            entry.dirty++;
-+            entry.playerChanged |= playerChanged;
++        boolean demanded() {
++            return seen >= frame - 1 && (active == null || built != revision());
          }
-     }
+-    }
 
 -    /**
 -     * @return all render sections this renderer stores
 -     */
 -    public ObjectList<SectionRenderDispatcher.RenderSection> allRenderSections() {
 -        return this.allRenderSections;
-+    @Override public void rebuild() {
-+        epoch++;
-+        PlotSectionMesh.batchRetirement(() -> {
-+            for (var variants : meshes.values()) for (var entry : variants) entry.retire();
-+            meshes.clear();
-+            anchors.clear();
-+        });
-     }
+-    }
++        double priority() {
++            return (job != null ? -10000 : active == null || playerChanged ? 0 : 30)
++                    + Math.min(Math.sqrt(distance), 256) - (frame - since) * 2;
++        }
 
 -    @Override
 -    public void close() {
 -        for (final SectionRenderDispatcher.RenderSection section : this.allRenderSections) {
 -            section.reset();
--        }
++        long revision() {
++            return ((long) dirty << 32) | Integer.toUnsignedLong(body.getPlot().sable$getRenderRevision(node));
+         }
 -        this.allRenderSections.clear();
 -        this.renderSections = null;
 -        this.sable$visibleBlocks.clear();
-+    @Override public void close() {
-+        if (closed) return;
-+        closed = true;
-+        owners.remove(this);
-+        rebuild();
-     }
+-    }
 
 -    /**
 -     * 返回指定 plot section 的可见方块列表（带缓存）。
@@ -9111,8 +9038,17 @@ index e5fb954..561de74 100644
 -        final VisibleBlocks cached = this.sable$visibleBlocks.get(sectionNode);
 -        if (cached != null && cached.revision == revision && cached.cullEnclosed == cullEnclosedEnabled) {
 -            return cached;
--        }
--
++        boolean valid(Layout current) {
++            if (closed || epoch != incarnation || section.hasOnlyAir() || body.isRemoved()
++                    || current.models() != layout.models() || current.ao() != layout.ao()
++                    || current.generation() != layout.generation()) return false;
++            var plot = body.getPlot();
++            var chunk = holder.getChunk();
++            return chunk != null && center.equals(plot.getCenterBlock())
++                    && holder == plot.getChunkHolder(plot.toLocal(chunk.getPos()))
++                    && section == chunk.getSections()[chunk.getSectionIndexFromSectionY(SectionPos.y(node))];
+         }
+
 -        final Level level = this.subLevel.getLevel();
 -        final List<BlockPos> positions = new ArrayList<>();
 -        final List<BlockState> states = new ArrayList<>();
@@ -9134,10 +9070,38 @@ index e5fb954..561de74 100644
 -                    positions.add(blockPos);
 -                    states.add(blockState);
 -                    biomes.add(level.getBiome(blockPos));
--                }
--            }
--        }
--
++        void advance(long deadline) {
++            try {
++                if (job == null) {
++                    job = PlotMeshCompiler.start(body, node, section, layout);
++                    if (job == null) return;
++                }
++                var token = job;
++                if (!token.advance(deadline, sorted == frame - 1 ? eye : null, revision())) return;
++                var current = Layout.current();
++                if (job != token || !valid(current) || !layout.matches(current)) {
++                    if (job == token) cancel();
++                    return;
+                 }
++                var previous = active;
++                active = token.publish(); // An empty layer map is a completed mesh too.
++                job = null;
++                // One job per entry. Publish the coherent cut, not the latest
++                // requested revision; intervening edits still demand a successor.
++                built = token.revision();
++                replayed = token.replayedCells();
++                since = 0;
++                if (built == revision()) playerChanged = false;
++                serial = ++rebuilds;
++                if (previous != null) previous.close();
++            } catch (RuntimeException failure) {
++                cancel();
++                failures++;
++                retry = frame + 60;
++                Sable.LOGGER.error("Failed to build plot section {}", SectionPos.of(node), failure);
+             }
+         }
+
 -        final VisibleBlocks built = new VisibleBlocks(
 -                revision,
 -                cullEnclosedEnabled,
@@ -9147,47 +9111,86 @@ index e5fb954..561de74 100644
 -        );
 -        this.sable$visibleBlocks.put(sectionNode, built);
 -        return built;
-+    public static void shutdown() {
-+        PlotSectionMesh.batchRetirement(() -> List.copyOf(owners).forEach(VanillaChunkedSubLevelRenderData::close));
-+        PlotMeshCompiler.shutdown();
-+        PlotSectionMesh.drain();
++        void cancel() {
++            if (demanded()) cancelledFrame = frame;
++            if (job == null) return;
++            job.close();
++            job = null;
++            discarded++;
++        }
++
++        void retire() {
++            cancel();
++            if (active != null) active.close();
++            active = null;
++        }
      }
 
 -    @SuppressWarnings("unchecked")
 -    private static Holder<Biome>[] sable$biomeArray(final List<Holder<Biome>> biomes) {
 -        return biomes.toArray(new Holder[0]);
-+    private PlotChunkHolder holder(int x, int z) {
-+        var plot = body.getPlot();
-+        return plot.getChunkHolder(plot.toLocal(new ChunkPos(x, z)));
++    @Override public void setDirty(int x, int y, int z, boolean playerChanged) {
++        var entries = meshes.get(SectionPos.asLong(x, y, z));
++        if (entries == null) return;
++        for (var entry : entries) {
++            entry.dirty++;
++            entry.playerChanged |= playerChanged;
++        }
      }
 
 -    private static boolean sable$isFullyEnclosed(final Level level, final BlockPos pos) {
 -        for (final Direction direction : Direction.values()) {
 -            if (!level.getBlockState(pos.relative(direction)).canOcclude()) {
 -                return false;
--            }
++    @Override public void rebuild() {
++        epoch++;
++        PlotSectionMesh.batchRetirement(() -> {
++            for (var variants : meshes.values()) for (var entry : variants) entry.retire();
++            meshes.clear();
++            if (!anchors.isEmpty() && !body.isRemoved() && body.getLevel() == Minecraft.getInstance().level) {
++                cancelledFrame = frame;
+             }
 -        }
 -        return true;
-+    private static LevelChunkSection section(PlotChunkHolder holder, int y) {
-+        var chunk = holder == null ? null : holder.getChunk();
-+        if (chunk == null) return null;
-+        int index = chunk.getSectionIndexFromSectionY(y);
-+        return index < 0 || index >= chunk.getSections().length ? null : chunk.getSections()[index];
++            anchors.clear();
++        });
      }
 
 -    public SectionRenderDispatcher.RenderSection getRenderSection(final SectionPos sectionPos) {
 -        if (this.renderSections == null) {
 -            return null;
 -        }
--
++    @Override public void close() {
++        if (closed) return;
++        closed = true;
++        owners.remove(this);
++        rebuild();
++    }
+
 -        // getIndex() is a flat linearisation and would silently alias an out-of-bounds
 -        // section onto a valid slot, so the bounds check has to come first.
 -        if (!this.inBounds(sectionPos.getX(), sectionPos.getY(), sectionPos.getZ())) {
 -            return null;
 -        }
--
++    public static void shutdown() {
++        PlotSectionMesh.batchRetirement(() -> List.copyOf(owners).forEach(VanillaChunkedSubLevelRenderData::close));
++        PlotMeshCompiler.shutdown();
++        PlotSectionMesh.drain();
++    }
++
++    private PlotChunkHolder holder(int x, int z) {
++        var plot = body.getPlot();
++        return plot.getChunkHolder(plot.toLocal(new ChunkPos(x, z)));
++    }
+
 -        final int index = this.getIndex(sectionPos.getX(), sectionPos.getY(), sectionPos.getZ());
--
++    private static LevelChunkSection section(PlotChunkHolder holder, int y) {
++        var chunk = holder == null ? null : holder.getChunk();
++        if (chunk == null) return null;
++        int index = chunk.getSectionIndexFromSectionY(y);
++        return index < 0 || index >= chunk.getSections().length ? null : chunk.getSections()[index];
++    }
+
 -        if (index < 0 || index >= this.renderSections.length) {
 -            return null;
 +    @Override public boolean isSectionCompiled(int x, int y, int z) {

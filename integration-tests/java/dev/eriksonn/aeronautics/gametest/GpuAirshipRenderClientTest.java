@@ -123,6 +123,8 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             context.runOnClient(client -> steady.checkEdits());
             redraw(context, server, ship);
             denseUpdates(context, ship);
+            coldCancellation(context, ship, false);
+            coldCancellation(context, ship, true);
             long cancelled = interruptRebuild(context, ship) + interruptRebuild(context, ship);
             if (cancelled < 2) throw new AssertionError("Stale or closed build escaped cancellation");
             reload(context, ship);
@@ -588,6 +590,34 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             System.out.println("TETO_GPU tinted=1024 replayedCells=" + mesh.replayedCells());
             if (mesh.replayedCells() > 256) throw new AssertionError("Unbounded tinted replay: " + mesh);
             grass.forEach(p -> client.level.setBlockAndUpdate(p, Blocks.AIR.defaultBlockState()));
+        });
+        context.waitFor(client -> settled(client, ship));
+    }
+
+    private static void coldCancellation(ClientGameTestContext context, Ship ship, boolean anchor) {
+        context.waitFor(client -> settled(client, ship));
+        context.runOnClient(client -> {
+            var body = (ClientSubLevel) SubLevelContainer.getContainer(client.level).getSubLevel(ship.id);
+            var section = SectionPos.of(ship.plot);
+            // A fresh cache after admission: no jobs, buffers or other demand to mask cancellation.
+            var cold = new VanillaChunkedSubLevelRenderData(body);
+            try {
+                if (!settled()) throw new AssertionError("Expected idle compiler before cold request");
+                if (anchor) {
+                    if (cold.isSectionCompiled(section.x(), section.y(), section.z())) throw new AssertionError("Warm anchor");
+                } else {
+                    var plot = body.getPlot();
+                    var holder = plot.getChunkHolder(plot.toLocal(new net.minecraft.world.level.ChunkPos(section.x(), section.z())));
+                    var chunk = holder.getChunk();
+                    cold.observe(section.asLong(), holder, chunk.getSections()[chunk.getSectionIndexFromSectionY(section.y())],
+                            PlotSectionMesh.Layout.current(), Vec3.ZERO, false, 0);
+                }
+                if (VanillaChunkedSubLevelRenderData.pending() != 1) throw new AssertionError("Expected one cold request");
+                cold.rebuild();
+                if (settled()) throw new AssertionError("Forgot cancelled cold request, anchor=" + anchor);
+            } finally {
+                cold.close();
+            }
         });
         context.waitFor(client -> settled(client, ship));
     }
