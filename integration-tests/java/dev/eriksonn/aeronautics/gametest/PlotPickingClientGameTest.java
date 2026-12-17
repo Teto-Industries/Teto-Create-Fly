@@ -68,6 +68,7 @@ public final class PlotPickingClientGameTest implements FabricClientGameTest {
                 check(mc, plots.getFirst(), plots.getLast(), 0, 0, Direction.NORTH);
                 check(mc, plots.getFirst(), plots.getLast(), Math.PI / 2, 0, Direction.EAST);
                 check(mc, plots.getFirst(), plots.getLast(), 0, 0.4, Direction.NORTH);
+                checkScaledObstruction(mc, plots.getFirst());
                 checkRider(mc, plots.getLast());
             });
         }
@@ -86,6 +87,37 @@ public final class PlotPickingClientGameTest implements FabricClientGameTest {
         }
         PhysicsStaffServerHandler.get(level).toggleLock(body.getUniqueId());
         return body.getPlot().getCenterBlock();
+    }
+
+    private static void checkScaledObstruction(Minecraft mc, BlockPos near) {
+        var provider = (LevelPoseProviderExtension) mc.level;
+        var body = Sable.HELPER.getContaining(mc.level, near);
+        var worldCell = STAND.above().south(3);
+        var eye = mc.player.getEyePosition();
+        var pose = new Pose3d(body.logicalPose());
+        pose.rotationPoint().set(near.getX() + 0.5, near.getY() + 0.5, near.getZ() + 0.5);
+        pose.orientation().identity();
+        pose.scale().set(0.4);
+        pose.position().set(eye.x, eye.y, eye.z + 2.9);
+        provider.sable$pushPoseSupplier(grid -> grid == body ? pose : ((dev.ryanhcode.sable.sublevel.SubLevel) grid).logicalPose());
+        try {
+            // World entry 2.5 precedes plot entry 2.7 despite the plot's closer center.
+            var cells = List.of(near, worldCell);
+            var first = RaycastHelper.rayTraceUntil(mc.player, 5, cells::contains);
+            if (first == null || !worldCell.equals(first.getPos()) || first.getFacing() != Direction.NORTH) {
+                throw new AssertionError("Expected first cell entry, not closest center");
+            }
+            mc.level.setBlockAndUpdate(worldCell, Blocks.STONE.defaultBlockState());
+            mc.level.setBlockAndUpdate(near, Blocks.STONE.defaultBlockState());
+            pose.position().set(eye.x, eye.y, eye.z + 2.2);
+            var hit = RaycastHelper.rayTraceRange(mc.level, mc.player, 5);
+            if (!near.equals(hit.getBlockPos()) || hit.getDirection() != Direction.NORTH
+                    || pose.transformPosition(hit.getLocation()).distanceTo(eye.add(0, 0, 2)) > 0.001) {
+                throw new AssertionError("Lost scaled solid obstruction: " + hit.getBlockPos() + " at " + hit.getLocation());
+            }
+        } finally {
+            provider.sable$popPoseSupplier();
+        }
     }
 
     private static void checkRider(Minecraft mc, BlockPos far) {

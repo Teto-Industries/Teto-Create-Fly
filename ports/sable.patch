@@ -554,6 +554,32 @@ index e30d9b1..c0d319e 100644
      }
 -
  }
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/clip_overwrite/BlockGetterMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/clip_overwrite/BlockGetterMixin.java
+index c151466..9112ff7 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/clip_overwrite/BlockGetterMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/clip_overwrite/BlockGetterMixin.java
+@@ -94,7 +94,7 @@ public interface BlockGetterMixin {
+             minResult = BlockHitResult.miss(clipContext.getTo(), Direction.getApproximateNearest(diff.x, diff.y, diff.z), BlockPos.containing(clipContext.getTo()));
+         } else {
+             minResult = originalClip(self, clipContext);
+-            minDistance = minResult.getLocation().distanceTo(clipContext.getFrom());
++            minDistance = minResult.getLocation().distanceToSqr(clipContext.getFrom());
+         }
+
+
+@@ -122,9 +122,10 @@ public interface BlockGetterMixin {
+
+             final ClipContext subClipContext = new ClipContext(JOMLConversion.toMojang(from), JOMLConversion.toMojang(to), clipContext.block, clipContext.fluid, clipContext.collisionContext);
+             final BlockHitResult subResult = originalClip(subLevel.getLevel(), subClipContext);
+-            final double distance = subResult.getLocation().distanceTo(subClipContext.getFrom());
++            if (subResult.getType() == HitResult.Type.MISS) continue;
++            final double distance = pose.transformPosition(subResult.getLocation()).distanceToSqr(clipContext.getFrom());
+
+-            if ((distance < minDistance || minResult.getType() == HitResult.Type.MISS) && subResult.getType() != HitResult.Type.MISS) {
++            if (distance < minDistance || minResult.getType() == HitResult.Type.MISS) {
+                 minResult = subResult;
+                 minDistance = distance;
+             }
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/AllHandleMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/AllHandleMixin.java
 index 2563050..fb86c9e 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/AllHandleMixin.java
@@ -6051,10 +6077,10 @@ index 0000000..bff1b4d
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/raycasts/SableRaycastHelper.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/raycasts/SableRaycastHelper.java
 new file mode 100644
-index 0000000..0887b95
+index 0000000..60b04df
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/raycasts/SableRaycastHelper.java
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,120 @@
 +package dev.ryanhcode.sable.mixinhelpers.compatibility.create.raycasts;
 +
 +import com.zurrtum.create.catnip.math.VecHelper;
@@ -6067,13 +6093,13 @@ index 0000000..0887b95
 +import dev.ryanhcode.sable.mixinterface.clip_overwrite.LevelPoseProviderExtension;
 +import dev.ryanhcode.sable.sublevel.SubLevel;
 +import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
 +import net.minecraft.world.level.Level;
 +import net.minecraft.world.phys.BlockHitResult;
 +import net.minecraft.world.phys.Vec3;
 +import org.jetbrains.annotations.Nullable;
 +
 +import java.util.function.BiFunction;
-+import java.util.function.Function;
 +import java.util.function.Predicate;
 +
 +public final class SableRaycastHelper {
@@ -6085,13 +6111,24 @@ index 0000000..0887b95
 +
 +    public static @Nullable PredicateTraceResult trace(Level level, Vec3 start, Vec3 end, Predicate<BlockPos> test) {
 +        return nearest(level, start, end, 0, (a, b) -> RaycastHelper.rayTraceUntil(a, b, test),
-+                hit -> hit.missed() ? null : Vec3.atCenterOf(hit.getPos()));
++                SableRaycastHelper::entryParameter);
++    }
++
++    private static double entryParameter(PredicateTraceResult hit, Vec3 start, Vec3 end) {
++        if (hit.missed()) return Double.POSITIVE_INFINITY;
++        if (hit.getPos().equals(BlockPos.containing(start))) return 0;
++        // The DDA reports the face crossed. Its segment parameter survives rotation and scaling.
++        Direction face = hit.getFacing();
++        Direction.Axis axis = face.getAxis();
++        double plane = hit.getPos().get(axis) + (face.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1 : 0);
++        double origin = axis.choose(start.x, start.y, start.z);
++        return Math.max(0, (plane - origin) / (axis.choose(end.x, end.y, end.z) - origin));
 +    }
 +
 +    public static @Nullable BlockHitResult pickOutline(Level level, Vec3 start, Vec3 end, double maxDistanceSq) {
 +        // Large interaction shapes can extend beyond the occupied plot bounds.
 +        BlockHitResult hit = nearest(level, start, end, 1, (a, b) -> new OutlineCast(level, a, b).pick(),
-+                BlockHitResult::getLocation);
++                (result, a, b) -> result.getLocation().distanceToSqr(a) / a.distanceToSqr(b));
 +        if (hit == null || Sable.HELPER.distanceSquaredWithSubLevels(level, start, hit.getLocation()) >= maxDistanceSq) {
 +            return null;
 +        }
@@ -6101,23 +6138,27 @@ index 0000000..0887b95
 +        return new BlockHitResult(point, hit.getDirection(), hit.getBlockPos(), hit.isInside());
 +    }
 +
++    private interface Rank<T> {
++        double measure(T hit, Vec3 from, Vec3 to);
++    }
++
 +    private static <T> @Nullable T nearest(Level level, Vec3 start, Vec3 end, double padding,
-+                                           BiFunction<Vec3, Vec3, T> cast, Function<T, Vec3> point) {
++                                           BiFunction<Vec3, Vec3, T> cast, Rank<T> rank) {
 +        Vec3 from = Sable.HELPER.projectOutOfSubLevel(level, start);
 +        Vec3 to = Sable.HELPER.projectOutOfSubLevel(level, end);
 +        if (!Double.isFinite(from.distanceToSqr(to))) return null; // Never query plots with invalid DDA endpoints.
 +        T best = cast.apply(from, to);
-+        Vec3 first = best == null ? null : point.apply(best);
-+        double distance = first == null ? Double.POSITIVE_INFINITY : first.distanceToSqr(from);
++        double closest = best == null ? Double.POSITIVE_INFINITY : rank.measure(best, from, to);
 +        for (SubLevel body : Sable.HELPER.getAllIntersecting(level, new BoundingBox3d(from, to).expand(padding))) {
 +            Pose3dc pose = pose(level, body);
-+            T candidate = cast.apply(pose.transformPositionInverse(from), pose.transformPositionInverse(to));
-+            Vec3 local = candidate == null ? null : point.apply(candidate);
-+            if (local == null) continue;
-+            double d = pose.transformPosition(local).distanceToSqr(from);
-+            if (d < distance) {
++            Vec3 a = pose.transformPositionInverse(from);
++            Vec3 b = pose.transformPositionInverse(to);
++            T candidate = cast.apply(a, b);
++            if (candidate == null) continue;
++            double score = rank.measure(candidate, a, b);
++            if (score < closest) {
 +                best = candidate;
-+                distance = d;
++                closest = score;
 +            }
 +        }
 +        return best;
