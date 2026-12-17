@@ -360,6 +360,22 @@ index ba4c8fa..5df2ccf 100644
      }
 
      /**
+diff --git a/src/main/java/dev/ryanhcode/sable/api/physics/object/rope/RopePhysicsObject.java b/src/main/java/dev/ryanhcode/sable/api/physics/object/rope/RopePhysicsObject.java
+index dc87292..bde45ba 100644
+--- a/src/main/java/dev/ryanhcode/sable/api/physics/object/rope/RopePhysicsObject.java
++++ b/src/main/java/dev/ryanhcode/sable/api/physics/object/rope/RopePhysicsObject.java
+@@ -55,6 +55,11 @@ public class RopePhysicsObject implements ArbitraryPhysicsObject {
+         }
+     }
+
++    /** Ropes with their own tracking protocol can opt out of Sable snapshots. */
++    public boolean usesSableRopeSync() {
++        return true;
++    }
++
+     public double getCollisionRadius() {
+         return this.collisionRadius;
+     }
 diff --git a/src/main/java/dev/ryanhcode/sable/api/schematic/SchematicAttachment.java b/src/main/java/dev/ryanhcode/sable/api/schematic/SchematicAttachment.java
 new file mode 100644
 index 0000000..0fabe2d
@@ -13053,7 +13069,7 @@ index ba81f64..8362900 100644
 
          for (final GlobalSavedSubLevelPointer deletion : this.queuedDeletion) {
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/system/SubLevelPhysicsSystem.java b/src/main/java/dev/ryanhcode/sable/sublevel/system/SubLevelPhysicsSystem.java
-index 1e44fa6..2225577 100644
+index 1e44fa6..39d8508 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/system/SubLevelPhysicsSystem.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/system/SubLevelPhysicsSystem.java
 @@ -13,7 +13,6 @@ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -13119,7 +13135,42 @@ index 1e44fa6..2225577 100644
      /**
       * All arbitrary objects currently loaded
       */
-@@ -326,7 +285,6 @@ public class SubLevelPhysicsSystem implements SubLevelObserver {
+@@ -286,17 +245,16 @@ public class SubLevelPhysicsSystem implements SubLevelObserver {
+         this.syncRopesToClients();
+     }
+
+-    /**
+-     * 将所有绳子（{@link RopePhysicsObject}）的点集全量同步给客户端用于渲染。
+-     */
++    private boolean sentNativeRopes;
++
+     private void syncRopesToClients() {
+-        if (this.arbitraryObjects.isEmpty() || this.level.players().isEmpty()) {
++        if (this.level.players().isEmpty()) {
+             return;
+         }
+
+         List<ClientboundRopeSyncPacket.Entry> entries = null;
+         for (final ArbitraryPhysicsObject object : this.arbitraryObjects) {
+-            if (!(object instanceof final RopePhysicsObject rope)) {
++            if (!(object instanceof final RopePhysicsObject rope) || !rope.usesSableRopeSync()) {
+                 continue;
+             }
+
+@@ -312,8 +270,11 @@ public class SubLevelPhysicsSystem implements SubLevelObserver {
+         }
+
+         if (entries == null) {
+-            return;
++            if (!this.sentNativeRopes) return;
++            // Snapshots replace the client set, including removal of the last rope.
++            entries = List.of();
+         }
++        this.sentNativeRopes = !entries.isEmpty();
+
+         final ClientboundRopeSyncPacket packet = new ClientboundRopeSyncPacket(entries);
+         for (final ServerPlayer player : this.level.players()) {
+@@ -326,7 +287,6 @@ public class SubLevelPhysicsSystem implements SubLevelObserver {
 
          for (this.currentSubstep = 0; this.currentSubstep < this.config.substepsPerTick; this.currentSubstep++) {
              final double substepTimeStep = 1.0 / 20.0 / this.config.substepsPerTick;
@@ -13127,7 +13178,7 @@ index 1e44fa6..2225577 100644
 
              for (final ServerSubLevel subLevel : container.getAllSubLevels()) {
                  if (subLevel.isRemoved()) continue;
-@@ -368,13 +326,11 @@ public class SubLevelPhysicsSystem implements SubLevelObserver {
+@@ -368,13 +328,11 @@ public class SubLevelPhysicsSystem implements SubLevelObserver {
      }
 
      private void updateAllPoses(final ServerSubLevelContainer container) {
@@ -13143,7 +13194,7 @@ index 1e44fa6..2225577 100644
          }
      }
 
-@@ -423,159 +379,6 @@ public class SubLevelPhysicsSystem implements SubLevelObserver {
+@@ -423,159 +381,6 @@ public class SubLevelPhysicsSystem implements SubLevelObserver {
          // [m/t] to [m/s]
          serverSubLevel.latestLinearVelocity.mul(20.0);
          serverSubLevel.latestAngularVelocity.mul(20.0);
