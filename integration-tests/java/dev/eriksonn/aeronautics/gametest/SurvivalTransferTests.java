@@ -1,16 +1,25 @@
 package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.AllDataComponents;
+import com.zurrtum.create.AllItems;
 import com.zurrtum.create.content.fluids.tank.FluidTankBlockEntity;
 import com.zurrtum.create.content.processing.burner.BlazeBurnerBlock;
 import com.zurrtum.create.content.processing.burner.BlazeBurnerBlock.HeatLevel;
+import com.zurrtum.create.content.redstone.link.controller.LecternControllerBlockEntity;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemContainerContents;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
@@ -90,6 +99,58 @@ public final class SurvivalTransferTests {
             throw helper.assertionException("Expected heat " + heat + "/" + passive + " at " + tank.getBlockPos()
                     + ", got " + boiler.activeHeat + "/" + boiler.passiveHeat);
         }
+    }
+
+    @GameTest
+    public void lecternStopsUserAndDropsOnlyOnBreak(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(2, 2, 2));
+        level.setBlockAndUpdate(pos, AllBlocks.LECTERN_CONTROLLER.defaultBlockState());
+        var source = (LecternControllerBlockEntity) level.getBlockEntity(pos);
+        var stack = AllItems.LINKED_CONTROLLER.getDefaultInstance();
+        stack.set(AllDataComponents.LINKED_CONTROLLER_ITEMS,
+                ItemContainerContents.fromItems(List.of(new ItemStack(Items.EMERALD))));
+        source.setController(stack);
+        var player = helper.makeMockServerPlayerInLevel();
+        int before = drops(level, stack);
+        try {
+            player.setPos(Vec3.atBottomCenterOf(pos).add(1, 0, 0));
+            source.tryStartUsing(player);
+            if (!source.isUsedBy(player)) throw helper.assertionException("Could not start using lectern");
+            var body = assemble(level, pos);
+            try {
+                var plot = body.getPlot().getCenterBlock();
+                var moved = (LecternControllerBlockEntity) level.getBlockEntity(plot);
+                if (source.hasUser() || LecternControllerBlockEntity.playerIsUsingLectern(player)
+                        || drops(level, stack) != before || !ItemStack.matches(moved.getController(), stack)) {
+                    throw helper.assertionException("Assembly kept a user, lost bindings or duplicated controller");
+                }
+                moved.tick(); // Revalidate the copied user against the stopped player.
+                moved.tick();
+                moved.tryStartUsing(player);
+                if (!moved.isUsedBy(player)) throw helper.assertionException("Could not use assembled lectern");
+                SimAssemblyHelper.disassembleSubLevel(level, body, plot, pos, Rotation.NONE, false);
+                if (moved.hasUser() || LecternControllerBlockEntity.playerIsUsingLectern(player)
+                        || drops(level, stack) != before) {
+                    throw helper.assertionException("Disassembly kept a user or duplicated controller");
+                }
+            } finally {
+                if (!body.isRemoved()) body.markRemoved();
+            }
+            level.destroyBlock(pos, false);
+            if (drops(level, stack) != before + 1) throw helper.assertionException("Expected one bound controller on break");
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+        helper.succeed();
+    }
+
+    private static int drops(ServerLevel level, ItemStack expected) {
+        int count = 0;
+        for (var entity : level.getAllEntities()) {
+            if (entity instanceof ItemEntity item && ItemStack.matches(item.getItem(), expected)) count++;
+        }
+        return count;
     }
 
     private static ServerSubLevel assemble(ServerLevel level, BlockPos pos) {

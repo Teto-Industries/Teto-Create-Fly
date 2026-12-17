@@ -2093,6 +2093,66 @@ index 0000000..147ab41
 +        return root.get();
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/lectern_controller/LecternControllerBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/lectern_controller/LecternControllerBlockEntityMixin.java
+new file mode 100644
+index 0000000..83c433b
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/lectern_controller/LecternControllerBlockEntityMixin.java
+@@ -0,0 +1,28 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.lectern_controller;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.content.redstone.link.controller.LecternControllerBlockEntity;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.LecternControllerBlockEntityExtension;
++import net.minecraft.world.entity.Entity;
++import net.minecraft.world.level.Level;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(LecternControllerBlockEntity.class)
++abstract class LecternControllerBlockEntityMixin implements LecternControllerBlockEntityExtension {
++    @Unique private boolean sable$noDrop;
++
++    @Override
++    public void sable$setNoDrop() {
++        sable$noDrop = true;
++    }
++
++    // Keep Create's stopUsing and cleanup; only the item already copied by assembly is suppressed.
++    @WrapOperation(method = "dropController", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/level/Level;addFreshEntity(Lnet/minecraft/world/entity/Entity;)Z"))
++    private boolean sable$dropUnlessMoved(Level level, Entity item, Operation<Boolean> original) {
++        return !sable$noDrop && original.call(level, item);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/lectern_controller/LecternControllerBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/lectern_controller/LecternControllerBlockMixin.java
+new file mode 100644
+index 0000000..dfbc0bf
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/lectern_controller/LecternControllerBlockMixin.java
+@@ -0,0 +1,20 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.lectern_controller;
++
++import com.zurrtum.create.content.redstone.link.controller.LecternControllerBlock;
++import dev.ryanhcode.sable.api.block.BlockSubLevelAssemblyListener;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.LecternControllerBlockEntityExtension;
++import net.minecraft.core.BlockPos;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.level.block.state.BlockState;
++import org.spongepowered.asm.mixin.Mixin;
++
++@Mixin(LecternControllerBlock.class)
++abstract class LecternControllerBlockMixin implements BlockSubLevelAssemblyListener {
++    @Override
++    public void afterMove(ServerLevel originLevel, ServerLevel resultingLevel, BlockState newState,
++                          BlockPos oldPos, BlockPos newPos) {
++        if (originLevel.getBlockEntity(oldPos) instanceof LecternControllerBlockEntityExtension source) {
++            source.sable$setNoDrop();
++        }
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/mechnical_arm/MechanicalArmBlockEntity.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/mechnical_arm/MechanicalArmBlockEntity.java
 new file mode 100644
 index 0000000..6543e21
@@ -5203,6 +5263,17 @@ index fc00f15..38730ee 100644
 -    void sable$setCameraPosition(@Nullable Vec3 pos);
 +    @Nullable Vec3 sable$setCameraPosition(@Nullable Vec3 pos);
  }
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/LecternControllerBlockEntityExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/LecternControllerBlockEntityExtension.java
+new file mode 100644
+index 0000000..be53817
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/LecternControllerBlockEntityExtension.java
+@@ -0,0 +1,5 @@
++package dev.ryanhcode.sable.mixinterface.compatibility.create;
++
++public interface LecternControllerBlockEntityExtension {
++    void sable$setNoDrop();
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/StickerBlockEntityExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/StickerBlockEntityExtension.java
 new file mode 100644
 index 0000000..315e7ff
@@ -10021,7 +10092,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..d7e6b22 100644
+index 039132e..ab6647d 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -10091,11 +10162,13 @@ index 039132e..d7e6b22 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +116,46 @@
+@@ -96,10 +116,48 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
 +    "compatibility.create.fluid_tank_heating.BoilerDataMixin",
++    "compatibility.create.lectern_controller.LecternControllerBlockMixin",
++    "compatibility.create.lectern_controller.LecternControllerBlockEntityMixin",
 +    "compatibility.create.fluid_handling.OpenEndedPipeMixin",
 +    "compatibility.create.basin_interactions.BasinBlockEntityMixin",
 +    "compatibility.create.basin_interactions.BasinOperatingBlockEntityMixin",
@@ -10138,7 +10211,7 @@ index 039132e..d7e6b22 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +245,7 @@
+@@ -189,6 +247,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -10146,7 +10219,7 @@ index 039132e..d7e6b22 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +260,7 @@
+@@ -203,6 +262,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -10154,7 +10227,7 @@ index 039132e..d7e6b22 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +270,8 @@
+@@ -212,6 +272,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
