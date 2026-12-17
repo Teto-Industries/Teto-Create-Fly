@@ -3584,6 +3584,442 @@ index 0000000..ae65ab4
 +        velocity.set(direction.getStepX(), direction.getStepY(), direction.getStepZ()).mul(sable$smoothedSpeed * Math.TAU / 60);
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorBlockMixin.java
+new file mode 100644
+index 0000000..1fa2a08
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorBlockMixin.java
+@@ -0,0 +1,26 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.frogports;
++
++import com.zurrtum.create.content.kinetics.chainConveyor.ChainConveyorBlock;
++import com.zurrtum.create.content.kinetics.chainConveyor.ChainConveyorBlockEntity;
++import dev.ryanhcode.sable.api.block.BlockSubLevelAssemblyListener;
++import net.minecraft.core.BlockPos;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.level.block.state.BlockState;
++import org.spongepowered.asm.mixin.Mixin;
++
++@Mixin(ChainConveyorBlock.class)
++abstract class ChainConveyorBlockMixin implements BlockSubLevelAssemblyListener {
++    @Override
++    public void beforeMove(ServerLevel from, ServerLevel to, BlockState state, BlockPos oldPos, BlockPos newPos) {
++        if (from.getBlockEntity(oldPos) instanceof ChainConveyorBlockEntity conveyor) {
++            conveyor.notifyConnectedToValidate();
++        }
++    }
++
++    @Override
++    public void afterMove(ServerLevel from, ServerLevel to, BlockState state, BlockPos oldPos, BlockPos newPos) {
++        if (to.getBlockEntity(newPos) instanceof ChainConveyorBlockEntity conveyor) {
++            conveyor.checkInvalid = true;
++        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorInteractionHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorInteractionHandlerMixin.java
+new file mode 100644
+index 0000000..e491c70
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorInteractionHandlerMixin.java
+@@ -0,0 +1,43 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.frogports;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.mojang.blaze3d.vertex.PoseStack;
++import com.zurrtum.create.client.content.kinetics.chainConveyor.ChainConveyorInteractionHandler;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.SubLevelOutlinePose;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.client.Minecraft;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(ChainConveyorInteractionHandler.class)
++abstract class ChainConveyorInteractionHandlerMixin {
++    @WrapOperation(method = "clientTick", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/phys/Vec3;subtract(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$rayRelativeToLift(Vec3 point, Vec3 lift, Operation<Vec3> original) {
++        var owner = Sable.HELPER.getContainingClient(lift);
++        return original.call(owner == null ? point : owner.logicalPose().transformPositionInverse(point), lift);
++    }
++
++    @WrapOperation(method = "clientTick", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/phys/Vec3;distanceToSqr(Lnet/minecraft/world/phys/Vec3;)D"))
++    private static double sable$worldDistance(Vec3 hit, Vec3 eye, Operation<Double> original, Minecraft mc) {
++        return Sable.HELPER.distanceSquaredWithSubLevels(mc.level, hit, eye);
++    }
++
++    @WrapOperation(method = "drawCustomBlockSelection", at = @At(value = "INVOKE",
++            target = "Lcom/mojang/blaze3d/vertex/PoseStack;translate(DDD)V"))
++    private static void sable$anchorOutline(PoseStack stack, double x, double y, double z, Operation<Void> original) {
++        var lift = ChainConveyorInteractionHandler.selectedLift;
++        var owner = Sable.HELPER.getContainingClient(lift);
++        if (owner == null) {
++            original.call(stack, x, y, z);
++            return;
++        }
++        var pose = owner.renderPose();
++        Vec3 anchor = Vec3.atLowerCornerOf(lift);
++        Vec3 offset = pose.transformPosition(anchor).subtract(anchor.subtract(x, y, z));
++        original.call(stack, offset.x, offset.y, offset.z);
++        SubLevelOutlinePose.apply(pose, stack);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorPackagesMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorPackagesMixin.java
+new file mode 100644
+index 0000000..db9dde4
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorPackagesMixin.java
+@@ -0,0 +1,44 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.frogports;
++
++import com.llamalad7.mixinextras.sugar.Local;
++import com.zurrtum.create.content.kinetics.chainConveyor.ChainConveyorBlockEntity;
++import com.zurrtum.create.content.kinetics.chainConveyor.ChainConveyorPackage;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
++
++@Mixin(ChainConveyorBlockEntity.class)
++abstract class ChainConveyorPackagesMixin {
++    @Shadow public abstract Vec3 getPackagePosition(float position, BlockPos connection);
++    @Shadow protected abstract void drop(ChainConveyorPackage box);
++
++    @Inject(method = "addLoopingPackage", at = @At("HEAD"))
++    private void sable$placeLoop(ChainConveyorPackage box, CallbackInfoReturnable<Boolean> ci) {
++        box.worldPosition = getPackagePosition(box.chainPosition, null);
++    }
++
++    @Inject(method = "addTravellingPackage", at = @At(value = "INVOKE",
++            target = "Ljava/util/Map;computeIfAbsent(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;"))
++    private void sable$placeOnChain(ChainConveyorPackage box, BlockPos connection, CallbackInfoReturnable<Boolean> ci) {
++        box.worldPosition = getPackagePosition(box.chainPosition, connection);
++    }
++
++    @Inject(method = "removeInvalidConnections", at = @At(value = "INVOKE", target = "Ljava/util/Iterator;remove()V"))
++    private void sable$dropDetachedPackages(CallbackInfo ci, @Local(ordinal = 0) BlockPos connection) {
++        var conveyor = (ChainConveyorBlockEntity) (Object) this;
++        var boxes = conveyor.getTravellingPackages().remove(connection);
++        if (boxes != null) {
++            // Validation can precede the first position update. Keep the link until we have its geometry.
++            for (var box : boxes) {
++                if (box.worldPosition == null) box.worldPosition = getPackagePosition(box.chainPosition, connection);
++                drop(box);
++            }
++        }
++        if (conveyor.connectionStats != null) conveyor.connectionStats.remove(connection);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorRidingHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorRidingHandlerMixin.java
+new file mode 100644
+index 0000000..5f6d225
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorRidingHandlerMixin.java
+@@ -0,0 +1,27 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.frogports;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.client.content.kinetics.chainConveyor.ChainConveyorRidingHandler;
++import com.zurrtum.create.content.kinetics.chainConveyor.ChainConveyorBlockEntity;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.client.Minecraft;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(ChainConveyorRidingHandler.class)
++abstract class ChainConveyorRidingHandlerMixin {
++    @WrapOperation(method = "clientTick", at = @At(value = "INVOKE", ordinal = 1, target = "Lnet/minecraft/world/phys/Vec3;subtract(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$followChain(Vec3 target, Vec3 rider, Operation<Vec3> original, Minecraft mc) {
++        return original.call(Sable.HELPER.projectOutOfSubLevel(mc.level, target), rider);
++    }
++
++    @ModifyExpressionValue(method = "updateTargetPosition", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/client/player/LocalPlayer;getLookAngle()Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$branchLook(Vec3 look, Minecraft mc, ChainConveyorBlockEntity chain) {
++        var owner = Sable.HELPER.getContainingClient(chain);
++        return owner == null ? look : owner.logicalPose().transformNormalInverse(look);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorRoutingMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorRoutingMixin.java
+new file mode 100644
+index 0000000..c5f5f14
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorRoutingMixin.java
+@@ -0,0 +1,30 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.frogports;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
++import com.llamalad7.mixinextras.sugar.Local;
++import com.zurrtum.create.content.kinetics.chainConveyor.ChainConveyorBlockEntity;
++import com.zurrtum.create.content.kinetics.chainConveyor.ChainConveyorPackage;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.FrogportFrames;
++import net.minecraft.core.BlockPos;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(ChainConveyorBlockEntity.class)
++abstract class ChainConveyorRoutingMixin {
++    @ModifyExpressionValue(method = "exportToPort", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/logistics/packagePort/frogport/FrogportBlockEntity;isBackedUp()Z"))
++    private boolean sable$rejectDistantPort(boolean backedUp, ChainConveyorPackage box, BlockPos offset) {
++        var conveyor = (ChainConveyorBlockEntity) (Object) this;
++        return backedUp || box.worldPosition != null && FrogportFrames.distanceSquared(conveyor.getLevel(),
++                conveyor.getBlockPos().offset(offset), box.worldPosition) > FrogportFrames.rangeSquared();
++    }
++
++    @WrapWithCondition(method = "tick", require = 2, at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/kinetics/chainConveyor/ChainConveyorBlockEntity;notifyPortToAnticipate(Lnet/minecraft/core/BlockPos;)V"))
++    private boolean sable$anticipateInRange(ChainConveyorBlockEntity conveyor, BlockPos offset,
++                                            @Local ChainConveyorPackage box) {
++        return box.worldPosition == null || FrogportFrames.distanceSquared(conveyor.getLevel(),
++                conveyor.getBlockPos().offset(offset), box.worldPosition) < FrogportFrames.rangeSquared();
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainPackageInteractionHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainPackageInteractionHandlerMixin.java
+new file mode 100644
+index 0000000..e3e713b
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainPackageInteractionHandlerMixin.java
+@@ -0,0 +1,24 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.frogports;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.client.content.kinetics.chainConveyor.ChainPackageInteractionHandler;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.world.phys.AABB;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++import java.util.Optional;
++
++@Mixin(ChainPackageInteractionHandler.class)
++abstract class ChainPackageInteractionHandlerMixin {
++    @WrapOperation(method = "onUse", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/phys/AABB;clip(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;)Ljava/util/Optional;"))
++    private static Optional<Vec3> sable$clipPackage(AABB bounds, Vec3 from, Vec3 to, Operation<Optional<Vec3>> original) {
++        var owner = Sable.HELPER.getContainingClient(bounds.getCenter());
++        if (owner == null) return original.call(bounds, from, to);
++        var pose = owner.logicalPose();
++        return original.call(bounds, pose.transformPositionInverse(from), pose.transformPositionInverse(to));
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/FrogportBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/FrogportBlockEntityMixin.java
+new file mode 100644
+index 0000000..35d0d2c
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/FrogportBlockEntityMixin.java
+@@ -0,0 +1,18 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.frogports;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.zurrtum.create.content.logistics.packagePort.frogport.FrogportBlockEntity;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.FrogportFrames;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(FrogportBlockEntity.class)
++abstract class FrogportBlockEntityMixin {
++    @ModifyExpressionValue(method = {"getYaw", "getRenderBoundingBox"}, require = 2, at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/logistics/packagePort/PackagePortTarget;getExactTargetLocation(Lcom/zurrtum/create/content/logistics/packagePort/PackagePortBlockEntity;Lnet/minecraft/world/level/LevelAccessor;Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/phys/Vec3;"))
++    private Vec3 sable$localTarget(Vec3 target) {
++        var port = (FrogportBlockEntity) (Object) this;
++        return FrogportFrames.toPort(port.getLevel(), port.getBlockPos(), target);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/FrogportBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/FrogportBlockMixin.java
+new file mode 100644
+index 0000000..dae6af1
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/FrogportBlockMixin.java
+@@ -0,0 +1,20 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.frogports;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.sugar.Local;
++import com.zurrtum.create.content.logistics.packagePort.frogport.FrogportBlock;
++import com.zurrtum.create.content.logistics.packagePort.frogport.FrogportBlockEntity;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(FrogportBlock.class)
++abstract class FrogportBlockMixin {
++    @ModifyExpressionValue(method = "lambda$setPlacedBy$0", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/entity/LivingEntity;position()Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$localPlacer(Vec3 position, @Local(argsOnly = true) FrogportBlockEntity port) {
++        var body = Sable.HELPER.getContaining(port);
++        return body == null ? position : body.logicalPose().transformPositionInverse(position);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/FrogportRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/FrogportRendererMixin.java
+new file mode 100644
+index 0000000..4ca32c4
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/FrogportRendererMixin.java
+@@ -0,0 +1,23 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.frogports;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.client.content.logistics.packagePort.frogport.FrogportRenderer;
++import com.zurrtum.create.content.logistics.packagePort.PackagePortBlockEntity;
++import com.zurrtum.create.content.logistics.packagePort.PackagePortTarget;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.FrogportFrames;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.LevelAccessor;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(FrogportRenderer.class)
++abstract class FrogportRendererMixin {
++    @WrapOperation(method = "extractRenderState", at = @At(value = "INVOKE", target =
++            "Lcom/zurrtum/create/content/logistics/packagePort/PackagePortTarget;getExactTargetLocation(Lcom/zurrtum/create/content/logistics/packagePort/PackagePortBlockEntity;Lnet/minecraft/world/level/LevelAccessor;Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/phys/Vec3;"))
++    private Vec3 sable$localTarget(PackagePortTarget target, PackagePortBlockEntity port, LevelAccessor level,
++                                   BlockPos pos, Operation<Vec3> original) {
++        return FrogportFrames.toPort(port.getLevel(), pos, original.call(target, port, level, pos));
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/FrogportVisualMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/FrogportVisualMixin.java
+new file mode 100644
+index 0000000..49ab807
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/FrogportVisualMixin.java
+@@ -0,0 +1,23 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.frogports;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.client.content.logistics.packagePort.frogport.FrogportVisual;
++import com.zurrtum.create.content.logistics.packagePort.PackagePortBlockEntity;
++import com.zurrtum.create.content.logistics.packagePort.PackagePortTarget;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.FrogportFrames;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.LevelAccessor;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(FrogportVisual.class)
++abstract class FrogportVisualMixin {
++    @WrapOperation(method = "animate", at = @At(value = "INVOKE", target =
++            "Lcom/zurrtum/create/content/logistics/packagePort/PackagePortTarget;getExactTargetLocation(Lcom/zurrtum/create/content/logistics/packagePort/PackagePortBlockEntity;Lnet/minecraft/world/level/LevelAccessor;Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/phys/Vec3;"))
++    private Vec3 sable$localTarget(PackagePortTarget target, PackagePortBlockEntity port, LevelAccessor level,
++                                   BlockPos pos, Operation<Vec3> original) {
++        return FrogportFrames.toPort(port.getLevel(), pos, original.call(target, port, level, pos));
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/PackagePortPlacementMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/PackagePortPlacementMixin.java
+new file mode 100644
+index 0000000..772061c
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/PackagePortPlacementMixin.java
+@@ -0,0 +1,22 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.frogports;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.llamalad7.mixinextras.sugar.Local;
++import com.zurrtum.create.AllHandle;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.Position;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(AllHandle.class)
++abstract class PackagePortPlacementMixin {
++    @WrapOperation(method = "onPackagePortPlacement", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/phys/Vec3;closerThan(Lnet/minecraft/core/Position;D)Z"))
++    private static boolean sable$withinPlacementRange(Vec3 target, Position bottom, double range,
++                                                     Operation<Boolean> original, @Local Level level) {
++        return Sable.HELPER.distanceSquaredWithSubLevels(level, target, bottom) < range * range;
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/PackagePortTargetMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/PackagePortTargetMixin.java
+new file mode 100644
+index 0000000..10e3b2a
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/PackagePortTargetMixin.java
+@@ -0,0 +1,30 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.frogports;
++
++import com.llamalad7.mixinextras.sugar.Local;
++import com.zurrtum.create.content.kinetics.chainConveyor.ChainConveyorBlockEntity;
++import com.zurrtum.create.content.logistics.packagePort.PackagePortTarget.ChainConveyorFrogportTarget;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.FrogportFrames;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.level.LevelAccessor;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
++
++@Mixin(ChainConveyorFrogportTarget.class)
++abstract class PackagePortTargetMixin {
++    @Shadow public float chainPos;
++    @Shadow public BlockPos connection;
++
++    @Inject(method = "export", cancellable = true, at = @At(value = "FIELD", ordinal = 0,
++            target = "Lcom/zurrtum/create/content/logistics/packagePort/PackagePortTarget$ChainConveyorFrogportTarget;connection:Lnet/minecraft/core/BlockPos;"))
++    private void sable$checkRange(LevelAccessor level, BlockPos port, ItemStack box, boolean simulate,
++                                  CallbackInfoReturnable<Boolean> ci, @Local ChainConveyorBlockEntity conveyor) {
++        var position = conveyor.getPackagePosition(chainPos, connection);
++        if (FrogportFrames.distanceSquared(conveyor.getLevel(), port, position) > FrogportFrames.rangeSquared()) {
++            ci.setReturnValue(false);
++        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/PackagePortTargetSelectionHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/PackagePortTargetSelectionHandlerMixin.java
+new file mode 100644
+index 0000000..7e69d4f
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/PackagePortTargetSelectionHandlerMixin.java
+@@ -0,0 +1,28 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.frogports;
++
++import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.catnip.theme.Color;
++import com.zurrtum.create.client.content.logistics.packagePort.PackagePortTargetSelectionHandler;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.FrogportFrames;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.client.Minecraft;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(PackagePortTargetSelectionHandler.class)
++abstract class PackagePortTargetSelectionHandlerMixin {
++    @WrapOperation(method = "validateDiff", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/phys/Vec3;subtract(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$localDiff(Vec3 target, Vec3 source, Operation<Vec3> original, Vec3 raw, BlockPos pos) {
++        return original.call(FrogportFrames.toPort(Minecraft.getInstance().level, pos, target), source);
++    }
++
++    @WrapMethod(method = "animateConnection")
++    private static void sable$animateWorldLine(Minecraft mc, Vec3 from, Vec3 to, Color color, Operation<Void> original) {
++        original.call(mc, Sable.HELPER.projectOutOfSubLevel(mc.level, from),
++                Sable.HELPER.projectOutOfSubLevel(mc.level, to), color);
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/funnels/FunnelBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/funnels/FunnelBlockMixin.java
 new file mode 100644
 index 0000000..a716697
@@ -7964,6 +8400,39 @@ index 08fcc52..f5a06c0 100644
              return;
          }
 
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/FrogportFrames.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/FrogportFrames.java
+new file mode 100644
+index 0000000..3d0af0a
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/FrogportFrames.java
+@@ -0,0 +1,27 @@
++package dev.ryanhcode.sable.mixinhelpers.compatibility.create;
++
++import com.zurrtum.create.infrastructure.config.AllConfigs;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.phys.Vec3;
++
++public final class FrogportFrames {
++    private FrogportFrames() {}
++
++    public static Vec3 toPort(Level level, BlockPos port, Vec3 target) {
++        if (target == Vec3.ZERO) return target;
++        Vec3 world = Sable.HELPER.projectOutOfSubLevel(level, target);
++        var body = Sable.HELPER.getContaining(level, port);
++        return body == null ? world : body.logicalPose().transformPositionInverse(world);
++    }
++
++    public static double distanceSquared(Level level, BlockPos port, Vec3 box) {
++        return Sable.HELPER.distanceSquaredWithSubLevels(level, box, Vec3.atCenterOf(port));
++    }
++
++    public static double rangeSquared() {
++        double range = AllConfigs.server().logistics.packagePortRange.get() + 2;
++        return range * range;
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/SchematicFrame.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/SchematicFrame.java
 new file mode 100644
 index 0000000..a021dbc
@@ -13767,7 +14236,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..77a5878 100644
+index 039132e..14ba96b 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -13778,7 +14247,7 @@ index 039132e..77a5878 100644
    "client": [
      "block_decal_render.LevelExtractorMixin",
      "block_decal_render.LevelRendererMixin",
-@@ -18,14 +19,36 @@
+@@ -18,14 +19,42 @@
      "clip_overwrite.GameRendererMixin",
      "clip_overwrite.LocalPlayerMixin",
      "compatibility.create.ValueBoxMixin",
@@ -13803,6 +14272,12 @@ index 039132e..77a5878 100644
 +    "compatibility.create.particles.AirParticleMixin",
 +    "compatibility.create.particles.AirFlowParticleMixin",
 +    "compatibility.create.particles.PipeConnectionMixin",
++    "compatibility.create.frogports.FrogportRendererMixin",
++    "compatibility.create.frogports.FrogportVisualMixin",
++    "compatibility.create.frogports.PackagePortTargetSelectionHandlerMixin",
++    "compatibility.create.frogports.ChainConveyorInteractionHandlerMixin",
++    "compatibility.create.frogports.ChainPackageInteractionHandlerMixin",
++    "compatibility.create.frogports.ChainConveyorRidingHandlerMixin",
 +    "compatibility.create.factory_panel.FactoryPanelConnectionHandlerMixin",
 +    "compatibility.create.ChainConveyorConnectionHandlerMixin",
      "compatibility.create.LineOutlineMixin",
@@ -13817,7 +14292,7 @@ index 039132e..77a5878 100644
      "compatibility.create.SuperGlueSelectionHandlerMixin",
      "entity.entities_stick_sublevels.ClientPacketListenerMixin",
      "entity.entities_stick_sublevels.EntityHitboxDebugRendererMixin",
-@@ -51,6 +74,7 @@
+@@ -51,6 +80,7 @@
      "particle.ParticleGroupMixin",
      "particle.ParticleMixin",
      "particle.SuspendedParticleMixin",
@@ -13825,7 +14300,7 @@ index 039132e..77a5878 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -62,11 +86,18 @@
+@@ -62,11 +92,18 @@
      "stop_rain.LevelRenderMixin",
      "sublevel_render.AltModelBlockRendererImplMixin",
      "sublevel_render.BlockEntityRenderDispatcherMixin",
@@ -13844,7 +14319,7 @@ index 039132e..77a5878 100644
      "sublevel_render.impl.vanilla.ChunkSectionsToRenderMixin",
      "sublevel_render.impl.vanilla.CompileTaskMixin",
      "sublevel_render.impl.vanilla.LevelRendererMixin",
-@@ -77,6 +108,10 @@
+@@ -77,6 +114,10 @@
      "sublevel_sounds.ClientLevelMixin",
      "sublevel_sounds.SoundEngineMixin",
      "toast.IntegratedServerMixin",
@@ -13855,11 +14330,18 @@ index 039132e..77a5878 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +131,71 @@
+@@ -96,10 +137,78 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
 +    "compatibility.create.stock_ticker.StockTickerInteractionHandlerMixin",
++    "compatibility.create.frogports.ChainConveyorBlockMixin",
++    "compatibility.create.frogports.ChainConveyorPackagesMixin",
++    "compatibility.create.frogports.ChainConveyorRoutingMixin",
++    "compatibility.create.frogports.FrogportBlockMixin",
++    "compatibility.create.frogports.FrogportBlockEntityMixin",
++    "compatibility.create.frogports.PackagePortPlacementMixin",
++    "compatibility.create.frogports.PackagePortTargetMixin",
 +    "compatibility.create.flywheel.FlywheelBlockEntityMixin",
 +    "compatibility.create.contraptions.Matrix3dAccessor",
 +    "compatibility.create.contraptions.ContraptionColliderMixin",
@@ -13927,7 +14409,7 @@ index 039132e..77a5878 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +285,7 @@
+@@ -189,6 +298,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -13935,7 +14417,7 @@ index 039132e..77a5878 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +300,7 @@
+@@ -203,6 +313,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -13943,7 +14425,7 @@ index 039132e..77a5878 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +310,8 @@
+@@ -212,6 +323,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",

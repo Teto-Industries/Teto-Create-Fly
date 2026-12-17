@@ -2,6 +2,12 @@ package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.AllEntityTypes;
+import com.zurrtum.create.AllItems;
+import com.zurrtum.create.client.content.kinetics.chainConveyor.ChainConveyorInteractionHandler;
+import com.zurrtum.create.client.content.kinetics.chainConveyor.ChainPackageInteractionHandler;
+import com.zurrtum.create.content.kinetics.chainConveyor.ChainConveyorBlockEntity;
+import com.zurrtum.create.content.kinetics.chainConveyor.ChainConveyorPackage;
+import com.zurrtum.create.content.logistics.box.PackageItem;
 import com.zurrtum.create.client.content.contraptions.ContraptionHandlerClient;
 import com.zurrtum.create.client.content.schematics.client.SchematicAndQuillHandler;
 import com.zurrtum.create.client.foundation.block.BigOutlines;
@@ -26,6 +32,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
 import net.minecraft.world.phys.AABB;
@@ -65,12 +73,43 @@ public final class PlotPickingClientGameTest implements FabricClientGameTest {
                 if (selection.pickSelectionFace(mc.player) != Direction.EAST) {
                     throw new AssertionError("Expected rotated plot selection entry face");
                 }
+                checkParcel(mc, plots.getLast());
                 check(mc, plots.getFirst(), plots.getLast(), 0, 0, Direction.NORTH);
                 check(mc, plots.getFirst(), plots.getLast(), Math.PI / 2, 0, Direction.EAST);
                 check(mc, plots.getFirst(), plots.getLast(), 0, 0.4, Direction.NORTH);
                 checkScaledObstruction(mc, plots.getFirst());
                 checkRider(mc, plots.getLast());
             });
+            context.waitFor(mc -> mc.level.getBlockEntity(plots.getLast()) instanceof ChainConveyorBlockEntity chain
+                    && chain.getLoopingPackages().isEmpty());
+        }
+    }
+
+    private static void checkParcel(Minecraft mc, BlockPos lift) {
+        var chain = (ChainConveyorBlockEntity) mc.level.getBlockEntity(lift);
+        var pose = Sable.HELPER.getContaining(mc.level, lift).logicalPose();
+        var hit = mc.hitResult;
+        try {
+            mc.hitResult = null;
+            mc.player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(AllItems.PACKAGE_FROGPORT));
+            // Aim over the nearer loop into the top of the rotated one.
+            Vec3 eye = mc.player.getEyePosition();
+            Vec3 aim = pose.transformPosition(Vec3.atBottomCenterOf(lift).add(0, 0.475, 0)).subtract(eye);
+            mc.player.setXRot((float) Math.toDegrees(-Math.atan2(aim.y, aim.z)));
+            ChainConveyorInteractionHandler.clientTick(mc);
+            if (!lift.equals(ChainConveyorInteractionHandler.selectedLift)) {
+                throw new AssertionError("Missed rotated chain: " + ChainConveyorInteractionHandler.selectedLift);
+            }
+            mc.player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            ChainConveyorInteractionHandler.clientTick(mc);
+            Vec3 box = pose.transformPosition(chain.getPackagePosition(0, null).subtract(0, 9 / 16.0, 0)).subtract(eye);
+            mc.player.setYRot((float) Math.toDegrees(-Math.atan2(box.x, box.z)));
+            mc.player.setXRot((float) Math.toDegrees(-Math.atan2(box.y, box.horizontalDistance())));
+            if (!ChainPackageInteractionHandler.onUse(mc)) throw new AssertionError("Missed hanging parcel");
+        } finally {
+            mc.hitResult = hit;
+            mc.player.setXRot(0);
+            mc.player.setYRot(0);
         }
     }
 
@@ -79,6 +118,8 @@ public final class PlotPickingClientGameTest implements FabricClientGameTest {
         level.setBlockAndUpdate(pos, AllBlocks.CHAIN_CONVEYOR.defaultBlockState());
         var body = SubLevelAssemblyHelper.assembleBlocks(level, pos, List.of(pos), new BoundingBox3i(pos, pos));
         if (distance == 4) {
+            var chain = (ChainConveyorBlockEntity) level.getBlockEntity(body.getPlot().getCenterBlock());
+            chain.addLoopingPackage(new ChainConveyorPackage(0, PackageItem.containing(List.of(new ItemStack(Items.EMERALD)))));
             var pose = body.logicalPose();
             pose.orientation().rotationY(Math.PI / 2);
             SubLevelPhysicsSystem.get(level).getPipeline().teleport(body, pose.position(), pose.orientation());
