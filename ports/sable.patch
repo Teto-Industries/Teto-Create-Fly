@@ -3343,10 +3343,10 @@ index b42abe2..5c4747f 100644
                  } finally {
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/sodium/IrisPipelinesMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/sodium/IrisPipelinesMixin.java
 new file mode 100644
-index 0000000..2d79277
+index 0000000..b759a31
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/sodium/IrisPipelinesMixin.java
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,27 @@
 +package dev.ryanhcode.sable.mixin.sublevel_render.impl.sodium;
 +
 +import com.mojang.renderpearl.api.pipeline.RenderPipeline;
@@ -3361,7 +3361,15 @@ index 0000000..2d79277
 +public abstract class IrisPipelinesMixin {
 +    // Alias only the shader lookup. Iris selects its main or shadow map here;
 +    // TRANSLUCENT_BLOCK would otherwise select MOVING_BLOCK rather than Water.
-+    @ModifyVariable(method = "getPipeline", at = @At("HEAD"), argsOnly = true)
++    private static final String LOOKUP = "getPipeline(Lnet/irisshaders/iris/pipeline/IrisRenderingPipeline;"
++            + "Lcom/mojang/renderpearl/api/pipeline/RenderPipeline;";
++    private static final String RESULT = ")Lnet/irisshaders/iris/pipeline/programs/ShaderKey;";
++
++    // WorldRenderPass in 1.12 calls the phase overload directly. The short
++    // form still exists and is the only entry point on 1.11.
++    @ModifyVariable(method = { LOOKUP + RESULT,
++            LOOKUP + "Lnet/irisshaders/iris/targets/WorldRenderTargets$Phase;" + RESULT },
++            at = @At("HEAD"), argsOnly = true, require = 1)
 +    private static RenderPipeline sable$plotTerrain(RenderPipeline pipeline) {
 +        return pipeline instanceof PlotPipeline plot ? plot.terrain() : pipeline;
 +    }

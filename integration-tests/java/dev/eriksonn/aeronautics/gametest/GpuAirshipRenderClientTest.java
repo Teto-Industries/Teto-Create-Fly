@@ -84,6 +84,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             var ship = assemble(context, server, blocks);
             context.waitTicks(120);
             screenshot(context, "deck");
+            if (FabricLoader.getInstance().isModLoaded("iris")) context.runOnClient(client -> checkTerrainAliases());
             flight(context, server, ship);
             edit(context, server, ship);
             if (context.computeOnClient(client -> liveBuffers()) != -1) {
@@ -203,6 +204,38 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             return (int) mesh.getMethod("liveBufferCount").invoke(null);
         } catch (ClassNotFoundException baseline) {
             return -1;
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void checkTerrainAliases() {
+        try {
+            var iris = Class.forName("net.irisshaders.iris.Iris");
+            if (!(boolean) iris.getMethod("isPackInUseQuick").invoke(null)) return;
+            var manager = iris.getMethod("getPipelineManager").invoke(null);
+            var pack = manager.getClass().getMethod("getPipelineNullable").invoke(manager);
+            var mappings = Class.forName("net.irisshaders.iris.pipeline.IrisPipelines");
+            for (var lookup : mappings.getDeclaredMethods()) {
+                if (!lookup.getName().equals("getPipeline")) continue;
+                var args = new Object[lookup.getParameterCount()];
+                args[0] = pack;
+                var phases = args.length == 2 ? new Object[]{null} : lookup.getParameterTypes()[2].getEnumConstants();
+                for (var phase : phases) {
+                    if (phase != null) args[2] = phase;
+                    for (String layer : List.of("SOLID", "CUTOUT", "TRANSLUCENT")) {
+                        var field = dev.ryanhcode.sable.sublevel.render.PlotPipeline.class.getDeclaredField(layer);
+                        field.setAccessible(true);
+                        var plot = (dev.ryanhcode.sable.sublevel.render.PlotPipeline) field.get(null);
+                        args[1] = plot.terrain();
+                        var terrain = lookup.invoke(null, args);
+                        args[1] = plot;
+                        if (terrain == null || terrain != lookup.invoke(null, args)) {
+                            throw new AssertionError("Wrong Iris terrain program: " + phase + " " + layer);
+                        }
+                    }
+                }
+            }
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
