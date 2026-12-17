@@ -86,8 +86,10 @@ public final class ChainFrogportTests {
             b.prepareStats();
             a.addConnectionTo(end);
             b.addConnectionTo(start);
-            a.tick();
-            b.tick();
+            for (int i = 0; i < 9; i++) {
+                a.tick();
+                b.tick();
+            }
             var east = end.subtract(start);
             var west = start.subtract(end);
             var first = new ChainConveyorPackage(2, PackageItem.containing(List.of(new ItemStack(Items.DIAMOND))));
@@ -98,13 +100,22 @@ public final class ChainFrogportTests {
             b.addTravellingPackage(second, west);
             a.tick();
             b.tick();
+            // Tick 11 refreshes chain geometry in lazyTick before parcels move.
             a.setSpeed(-64);
             b.setSpeed(-64);
             a.tick();
             b.tick();
             if (!List.of(second).equals(a.getTravellingPackages().get(east))
                     || !List.of(first).equals(b.getTravellingPackages().get(west))) {
-                throw helper.assertionException("Expected both parcels to change direction at -64 RPM");
+                throw helper.assertionException("Expected both parcels to swap on lazy tick 11");
+            }
+            a.setSpeed(64);
+            b.setSpeed(64);
+            a.tick();
+            b.tick();
+            if (!List.of(first).equals(a.getTravellingPackages().get(east))
+                    || !List.of(second).equals(b.getTravellingPackages().get(west))) {
+                throw helper.assertionException("Expected both parcels to swap back on tick 12");
             }
             helper.succeed();
         });

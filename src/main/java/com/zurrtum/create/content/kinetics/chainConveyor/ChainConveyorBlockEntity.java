@@ -68,6 +68,8 @@ public class ChainConveyorBlockEntity extends KineticBlockEntity implements Tran
     Map<BlockPos, List<ChainConveyorPackage>> travellingPackages = new HashMap<>();
 
     public boolean reversed;
+    // Geometry can refresh before tick() processes the travelling packages.
+    private boolean packagesReversed;
     public boolean cancelDrops;
     public boolean checkInvalid;
 
@@ -131,7 +133,6 @@ public class ChainConveyorBlockEntity extends KineticBlockEntity implements Tran
         float radius = 1.5f;
         float distancePerTick = Math.abs(speed);
         float degreesPerTick = speed / (Mth.PI * radius) * 360.0f;
-        boolean reversedPreviously = reversed;
 
         prepareStats();
 
@@ -157,7 +158,8 @@ public class ChainConveyorBlockEntity extends KineticBlockEntity implements Tran
             return;
         }
 
-        if (reversedPreviously != reversed) {
+        if (packagesReversed != reversed) {
+            packagesReversed = reversed;
             for (Map.Entry<BlockPos, List<ChainConveyorPackage>> entry : travellingPackages.entrySet()) {
                 BlockPos offset = entry.getKey();
                 if (!(level.getBlockEntity(worldPosition.offset(offset)) instanceof ChainConveyorBlockEntity otherLift)) {
@@ -168,7 +170,8 @@ public class ChainConveyorBlockEntity extends KineticBlockEntity implements Tran
                     if (box.justFlipped) {
                         continue;
                     }
-                    box.justFlipped = true;
+                    // Only skip the receiver's flip if it hasn't processed this reversal yet.
+                    box.justFlipped = otherLift.packagesReversed != packagesReversed;
                     float length = (float) Vec3.atLowerCornerOf(offset).length() - 22 / 16.0f;
                     box.chainPosition = length - box.chainPosition;
                     otherLift.addTravellingPackage(box, offset.multiply(-1));
@@ -445,11 +448,8 @@ public class ChainConveyorBlockEntity extends KineticBlockEntity implements Tran
             return Vec3.atBottomCenterOf(worldPosition)
                 .add(VecHelper.rotate(new Vec3(0, 6 / 16.0f, 0.875), chainPosition, Axis.Y));
         }
-        // A transfer can arrive before our tick snapshots the old direction. Query geometry only.
-        ConnectionStats stats = connectionStats == null ? null : connectionStats.get(travelTarget);
-        if ((stats == null || reversed != (getSpeed() < 0) && getSpeed() != 0) && connections.contains(travelTarget)) {
-            stats = connectionGeometry(travelTarget);
-        }
+        prepareStats();
+        ConnectionStats stats = connectionStats.get(travelTarget);
         if (stats == null) {
             return Vec3.ZERO;
         }
@@ -458,10 +458,6 @@ public class ChainConveyorBlockEntity extends KineticBlockEntity implements Tran
     }
 
     private void calculateConnectionStats(BlockPos connection) {
-        connectionStats.put(connection, connectionGeometry(connection));
-    }
-
-    private ConnectionStats connectionGeometry(BlockPos connection) {
         boolean reversed = getSpeed() < 0;
         float offBranchDistance = 35.0f;
         float direction = Mth.RAD_TO_DEG * (float) Mth.atan2(connection.getX(), connection.getZ());
@@ -475,7 +471,7 @@ public class ChainConveyorBlockEntity extends KineticBlockEntity implements Tran
             .add(VecHelper.rotate(new Vec3(0, 0, 1.25), oppositeAngle, Axis.Y)).add(0, 6 / 16.0f, 0);
 
         float length = (float) start.distanceTo(end);
-        return new ConnectionStats(angle, length, start, end);
+        connectionStats.put(connection, new ConnectionStats(angle, length, start, end));
     }
 
     public boolean addConnectionTo(BlockPos target) {
@@ -707,6 +703,7 @@ public class ChainConveyorBlockEntity extends KineticBlockEntity implements Tran
         view.read("LoopingPackages", CLIENT_PACKAGE_CODEC).ifPresent(list -> loopingPackages.addAll(list));
         connectionStats = null;
         updateBoxWorldPositions();
+        packagesReversed = reversed;
         updateChainShapes();
 
         if (connections.size() != sizeBefore && level != null && level.isClientSide()) {
