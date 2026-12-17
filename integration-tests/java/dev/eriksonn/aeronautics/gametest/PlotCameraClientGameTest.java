@@ -10,6 +10,7 @@ import com.zurrtum.create.client.content.processing.basin.BasinRenderer.BasinRen
 import com.zurrtum.create.client.content.processing.burner.BlazeBurnerRenderer;
 import com.zurrtum.create.client.foundation.blockEntity.behaviour.ValueBox;
 import com.zurrtum.create.client.foundation.blockEntity.renderer.LinkBlockEntityRenderer.LinkBlockEntityRenderState;
+import com.zurrtum.create.client.foundation.blockEntity.renderer.SmartBlockEntityRenderer;
 import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.transport.TransportedItemStack;
 import com.zurrtum.create.content.processing.basin.BasinBlockEntity;
@@ -39,6 +40,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
@@ -125,8 +127,55 @@ public final class PlotCameraClientGameTest implements FabricClientGameTest {
             });
             if (!actual.equals(expected, 0.0001f) || !camera.position().equals(frame.cameraRenderState.pos))
                 throw new AssertionError("Depot billboard used a world or double-projected camera");
+            checkScaledCutoffs(mc, body, basin);
         } finally {
             mc.level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+        }
+    }
+
+    private static void checkScaledCutoffs(Minecraft mc, ClientSubLevel body, BasinBlockEntity basin) {
+        var camera = mc.gameRenderer.mainCamera();
+        var pose = body.logicalPose();
+        var saved = new Pose3d(pose);
+        var hit = mc.hitResult;
+        var pos = basin.getBlockPos();
+        var center = Vec3.atCenterOf(pos);
+        var forward = Vec3.atCenterOf(SITE).subtract(camera.position()).normalize();
+        try {
+            pose.scale().set(0.4);
+            for (int distance : new int[]{5, 11}) {
+                var target = camera.position().add(forward.scale(distance));
+                var shift = target.subtract(pose.transformPosition(center));
+                pose.position().add(shift.x, shift.y, shift.z);
+                body.renderPose(0); // Invalidate the cached end-of-tick pose between samples.
+                var frame = new LevelRenderState();
+                frame.cameraRenderState.pos = camera.position();
+                new PlotBlockEntities(true).collect(camera, 1, camera.getCullFrustum(), frame);
+                var states = frame.blockEntityRenderStates;
+                var belt = states.stream().filter(BeltRenderState.class::isInstance).map(BeltRenderState.class::cast)
+                        .findFirst().orElseThrow();
+                var eye = belt.camera;
+                if (pose.transformPosition(eye).distanceTo(camera.position()) > 1e-5
+                        || Math.abs(eye.distanceTo(center) - distance) > 1e-5)
+                    throw new AssertionError("Scaled belt camera lost local billboard or physical stack distance");
+                // An empty basin outside the filter cutoff emits no state at all. Inspect extraction directly.
+                var renderer = mc.getBlockEntityRenderDispatcher().<BasinBlockEntity, BasinRenderState>getRenderer(basin);
+                var state = renderer.createRenderState();
+                renderer.extractRenderState(basin, state, 1, eye, null);
+                if ((state.filter != null) != (distance < 10))
+                    throw new AssertionError("Scaled basin/filter cutoff at " + distance + " blocks");
+                for (int offset : new int[]{100, 200}) {
+                    var label = pos.east(offset);
+                    mc.hitResult = new BlockHitResult(Vec3.atCenterOf(label), Direction.UP, label, false);
+                    var name = SmartBlockEntityRenderer.getNameplateRenderState(basin, label, eye, Component.empty(), 0, 0);
+                    if ((name != null) != (offset == 100)) throw new AssertionError("Scaled nameplate cutoff: " + offset);
+                }
+            }
+        } finally {
+            mc.hitResult = hit;
+            pose.set(saved);
+            body.renderPose(0);
+            body.renderPose(1);
         }
     }
 

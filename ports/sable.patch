@@ -4447,6 +4447,32 @@ index 293f92a..8ba134a 100644
 +        PlotEntityCandidates.reload();
      }
  }
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/BlockEntityRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/BlockEntityRendererMixin.java
+new file mode 100644
+index 0000000..6e46cb8
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/BlockEntityRendererMixin.java
+@@ -0,0 +1,20 @@
++package dev.ryanhcode.sable.mixin.sublevel_render;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import dev.ryanhcode.sable.sublevel.render.PlotBlockEntities.ScaledEye;
++import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
++import net.minecraft.core.Position;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(BlockEntityRenderer.class)
++public interface BlockEntityRendererMixin {
++    // Vanilla queries the block center, not the eye that carries the plot's scale.
++    @WrapOperation(method = "shouldRender", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/phys/Vec3;closerThan(Lnet/minecraft/core/Position;D)Z"))
++    private boolean sable$physicalRange(Vec3 center, Position camera, double range, Operation<Boolean> original) {
++        return camera instanceof ScaledEye eye ? eye.closerThan(center, range) : original.call(center, camera, range);
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/LevelRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/LevelRendererMixin.java
 index 3f32940..30957ce 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/LevelRendererMixin.java
@@ -7422,10 +7448,10 @@ index 85c2aaf..d5d61b6 100644
 
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotBlockEntities.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotBlockEntities.java
 new file mode 100644
-index 0000000..12ac4af
+index 0000000..8a17045
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotBlockEntities.java
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,260 @@
 +package dev.ryanhcode.sable.sublevel.render;
 +
 +import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -7627,6 +7653,37 @@ index 0000000..12ac4af
 +        }
 +    }
 +
++    /** BERs retain this eye for billboards and query it for physical detail cutoffs.
++     * Snapshot the metric too: the render pose can change between extraction and submission. */
++    public static final class ScaledEye extends Vec3 {
++        private final double sx, sy, sz;
++
++        private ScaledEye(Vec3 local, Pose3dc pose) {
++            super(local.x, local.y, local.z);
++            sx = pose.scale().x();
++            sy = pose.scale().y();
++            sz = pose.scale().z();
++        }
++
++        @Override
++        public double distanceToSqr(double x, double y, double z) {
++            double dx = (this.x - x) * sx;
++            double dy = (this.y - y) * sy;
++            double dz = (this.z - z) * sz;
++            return dx * dx + dy * dy + dz * dz;
++        }
++
++        @Override
++        public double distanceToSqr(Vec3 point) {
++            return distanceToSqr(point.x, point.y, point.z);
++        }
++
++        @Override
++        public double distanceTo(Vec3 point) {
++            return Math.sqrt(distanceToSqr(point));
++        }
++    }
++
 +    private record Transform(Matrix4f matrix, Vector3d pivot, Quaternionf localOrientation,
 +                             Vec3 localEye, BlockPos localBlock) {
 +        static Transform of(Pose3dc pose, Vec3 eye, Quaternionf camera) {
@@ -7636,6 +7693,7 @@ index 0000000..12ac4af
 +            var matrix = new Matrix4f().translation((float) (p.x() - eye.x), (float) (p.y() - eye.y), (float) (p.z() - eye.z))
 +                    .rotate(rotation).scale((float) s.x(), (float) s.y(), (float) s.z());
 +            var localEye = pose.transformPositionInverse(eye);
++            if (s.x() != 1 || s.y() != 1 || s.z() != 1) localEye = new ScaledEye(localEye, pose);
 +            return new Transform(matrix, new Vector3d(pose.rotationPoint()), rotation.conjugate().mul(camera),
 +                    localEye, BlockPos.containing(localEye));
 +        }
@@ -11181,7 +11239,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..ffc46c4 100644
+index 039132e..03c702e 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -11229,9 +11287,11 @@ index 039132e..ffc46c4 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -63,10 +77,16 @@
+@@ -62,11 +76,18 @@
+     "stop_rain.LevelRenderMixin",
      "sublevel_render.AltModelBlockRendererImplMixin",
      "sublevel_render.BlockEntityRenderDispatcherMixin",
++    "sublevel_render.BlockEntityRendererMixin",
      "sublevel_render.LevelRendererMixin",
 +    "sublevel_render.PlotFrameMixin",
 +    "sublevel_render.PlotShutdownMixin",
@@ -11246,7 +11306,7 @@ index 039132e..ffc46c4 100644
      "sublevel_render.impl.vanilla.ChunkSectionsToRenderMixin",
      "sublevel_render.impl.vanilla.CompileTaskMixin",
      "sublevel_render.impl.vanilla.LevelRendererMixin",
-@@ -77,6 +97,10 @@
+@@ -77,6 +98,10 @@
      "sublevel_sounds.ClientLevelMixin",
      "sublevel_sounds.SoundEngineMixin",
      "toast.IntegratedServerMixin",
@@ -11257,7 +11317,7 @@ index 039132e..ffc46c4 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +120,54 @@
+@@ -96,10 +121,54 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
@@ -11312,7 +11372,7 @@ index 039132e..ffc46c4 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +257,7 @@
+@@ -189,6 +258,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -11320,7 +11380,7 @@ index 039132e..ffc46c4 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +272,7 @@
+@@ -203,6 +273,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -11328,7 +11388,7 @@ index 039132e..ffc46c4 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +282,8 @@
+@@ -212,6 +283,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
