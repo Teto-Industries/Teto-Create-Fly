@@ -244,7 +244,10 @@ public class ParallelTaskExecutor implements TaskExecutorImpl {
 
                 onSpinWait();
             }
-            taskNotifier.awaitNotification();
+            // Shutdown or an enqueue can win the race between the last spin and wait().
+            synchronized (taskNotifier) {
+                if (running.get() && taskQueue.isEmpty()) taskNotifier.awaitNotification();
+            }
         }
     }
 }
