@@ -2,6 +2,26 @@
 
 ## Current verification snapshot
 
+Wave 3A review · `bb00c2d3` → `171f0c67`. Desktop build passed, **46/46** standalone, **220/220** integrated (+3), restart **3/3** (light 14 → 0 → 14). Logs: `desktop:~/develop/wave3afix/`. Both patch exports match the applied sources; `scripts/dev prepare` and the root ast-grep scan passed. Local fixes on LyXith Sable `113035f3` and Aeronautics `943753a3`; no upstream PRs opened. The review traced the old paths in source and bytecode, not paired gameplay runs.
+
+RX 7700 XT, headless sway, OpenGL: **4/4 full client suites passed** (`vanilla`, `low`, `voxy-opengl` with Iris 1.11.7, `dh-opengl` with Iris 1.12.3). Each ran the 23-entry manifest and logged `TETO_GPU_OK` for the 1,001-block flight. These are suite exits, not 92 separate scores. Voxy still logs the `inIceCaves` shader compilation error. Elevator scrolling and chain interactions remain outside this review batch.
+
+| Finding / Teto commit | Owner / extraction point | Reproduction and regression |
+|---|---|---|
+| 1 · `c6813f94` | Sable `SubLevelAssemblyHelper` | `MobileFactoryTests` moves a wheel spinning at 4 RPM and measures the first impulse for zero and −2 RPM changes. |
+| 2 · `d6f59afa` | Sable `SubLevelHelper`, `funnels/PackageEntityMixin` | A live package crosses a local block boundary. Check the world section, cached chunk and default delay through a single insertion. |
+| 3 · `8f9d899b` | Sable `ContraptionColliderClientMixin` | `PlotSailClientGameTest` acquires a pulley lock through client collision, then raises only the parent by half a block. |
+| 4 · `733724a3` | Sable `ContraptionColliderMixin` | `ContraptionPhysicsTests` compares ice sliding for parent and child pitch, and cancelling pitch against flat ice. |
+| 5 · `4e824f5d` | Sable `ContraptionColliderMixin` | Resolve an off-center mounted tip under parent roll and pitch; check the result in child coordinates. |
+| 6 · `5c313b4c` | Teto `SchematicAndQuillHandler`, `RaycastHelper`; Sable `RaycastHelperMixin` | `PlotPickingClientGameTest` looks out of a world selection toward another plot and into a rotated plot selection. |
+| 7 · `5ff49792` | Sable `RaycastHelperMixin` | Compare local rider aim in unlocked and locked views with an interpolating vehicle. |
+| 8 · `132e6eb4` | Sable `SableRaycastHelper`, `clip_overwrite/BlockGetterMixin` | Reverse cell-center and entry ordering, then clip against a nearer 0.4-scale solid and farther world terrain. |
+| 9 · `171f0c67` | Teto `RedstoneLinkBlockEntity`; Sable `MovingRedstoneLinksMixin` | `MobileFactoryTests` places a fresh receiver, raises it out of range and returns it. The input stays at 15; received power and block state follow 15 → 0 → 15. |
+| 10 · `4bd67914` | Sable `PlotBlockEntities`, `sublevel_render/BlockEntityRendererMixin` | `PlotCameraClientGameTest` checks the belt eye, basin filter at 5 and 11 physical blocks, and both sides of the nameplate cutoff at scale 0.4. |
+| 11 · `834d385b` | Aeronautics `simulated` removal of `redstone_link/RedstoneLinkNetworkHandlerMixin` and its registration | Both Create link call sites retain native range at scale 2 on one plot and strict physical range across grids. |
+
+### Earlier Wave 3A checks
+
 Wave 3A · `4e908ba7` → `5ec148ef`. Desktop build, **46/46** Create standalone, **217/217** integrated (+8), restart **3/3** (14 → 0 → 14). Logs: `desktop:~/develop/wave3a/`. Compatibility reference: `sable-neoforge-1.21.1-2.0.6.jar` (code comparison, not a paired gameplay run). Local patches on LyXith Sable `113035f3` and Aeronautics `943753a3`; no upstream PRs opened.
 
 RX 7700 XT, headless sway, OpenGL: **4/4 full runs passed** (`vanilla-final`, `low-final`, `voxy-opengl` with Iris 1.11.7, `dh-opengl` with Iris 1.12.3). The 23-entry manifest includes the camera, picking and toolbox checks. All four logged `TETO_GPU_OK` on the 1,001-block flight. Vanilla and low used Flywheel indirect; both Iris runs used shader fallback. These are suite exits, not error-free logs: Voxy still reports `inIceCaves` and falls back to its normal pipeline, and DH logs `stmt pointer is closed` in the regen queue. Both signatures also occur in `wave2br`. Both port exports, `scripts/dev prepare` and the root ast-grep scan passed.
