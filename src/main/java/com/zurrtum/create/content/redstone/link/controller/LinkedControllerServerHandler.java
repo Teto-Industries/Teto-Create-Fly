@@ -3,7 +3,6 @@ package com.zurrtum.create.content.redstone.link.controller;
 import com.zurrtum.create.AllAdvancements;
 import com.zurrtum.create.Create;
 import com.zurrtum.create.catnip.data.Couple;
-import com.zurrtum.create.catnip.data.IntAttached;
 import com.zurrtum.create.catnip.data.WorldAttached;
 import com.zurrtum.create.content.redstone.link.IRedstoneLinkable;
 import com.zurrtum.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency;
@@ -29,7 +28,7 @@ public class LinkedControllerServerHandler {
 
             for (Iterator<ManualFrequencyEntry> entryIterator = list.iterator(); entryIterator.hasNext(); ) {
                 ManualFrequencyEntry manualFrequencyEntry = entryIterator.next();
-                manualFrequencyEntry.decrement();
+                manualFrequencyEntry.remainingTicks--;
                 if (!manualFrequencyEntry.isAlive()) {
                     Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(world, manualFrequencyEntry);
                     entryIterator.remove();
@@ -55,9 +54,9 @@ public class LinkedControllerServerHandler {
         WithNext:
         for (Couple<Frequency> activated : collect) {
             for (ManualFrequencyEntry entry : list) {
-                if (entry.getSecond().equals(activated)) {
+                if (entry.getNetworkKey().equals(activated)) {
                     if (!pressed) {
-                        entry.setFirst(0);
+                        entry.remainingTicks = 0;
                     } else {
                         entry.updatePosition(pos);
                     }
@@ -83,18 +82,21 @@ public class LinkedControllerServerHandler {
         }
     }
 
-    public static class ManualFrequencyEntry extends IntAttached<Couple<Frequency>> implements IRedstoneLinkable {
+    // Network membership is by identity, not by the shared frequency or mutable countdown.
+    public static final class ManualFrequencyEntry implements IRedstoneLinkable {
 
+        private final Couple<Frequency> frequency;
         private BlockPos pos;
+        private int remainingTicks = TIMEOUT;
 
-        public ManualFrequencyEntry(BlockPos pos, Couple<Frequency> second) {
-            super(TIMEOUT, second);
+        public ManualFrequencyEntry(BlockPos pos, Couple<Frequency> frequency) {
+            this.frequency = frequency;
             this.pos = pos;
         }
 
         public void updatePosition(BlockPos pos) {
             this.pos = pos;
-            setFirst(TIMEOUT);
+            remainingTicks = TIMEOUT;
         }
 
         @Override
@@ -104,7 +106,7 @@ public class LinkedControllerServerHandler {
 
         @Override
         public boolean isAlive() {
-            return getFirst() > 0;
+            return remainingTicks > 0;
         }
 
         @Override
@@ -123,7 +125,7 @@ public class LinkedControllerServerHandler {
 
         @Override
         public Couple<Frequency> getNetworkKey() {
-            return getSecond();
+            return frequency;
         }
 
     }

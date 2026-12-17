@@ -1,5 +1,6 @@
 package dev.eriksonn.aeronautics.gametest;
 
+import com.mojang.authlib.GameProfile;
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.AllDisplaySources;
 import com.zurrtum.create.Create;
@@ -39,11 +40,17 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import dev.ryanhcode.sable.util.SubLevelInclusiveLevelEntityGetter;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
+import io.netty.channel.embedded.EmbeddedChannel;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.Entity;
@@ -367,6 +374,71 @@ public final class MobileFactoryTests {
                 helper.succeed();
             });
         });
+    }
+
+    private static ServerPlayer joinControllerPlayer(ServerLevel level, String name) {
+        var profile = new GameProfile(UUID.randomUUID(), name);
+        var cookie = CommonListenerCookie.createInitial(profile, false);
+        var player = new ServerPlayer(level.getServer(), level, profile, cookie.clientInformation());
+        var connection = new Connection(PacketFlow.SERVERBOUND);
+        new EmbeddedChannel(connection);
+        level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
+        // ServerPlayer is invulnerable until its connection acknowledges the loaded world.
+        player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        return player;
+    }
+
+    private static final class ControllerReceiver implements IRedstoneLinkable {
+        final BlockPos pos;
+        final Couple<Frequency> key;
+        int power;
+
+        ControllerReceiver(BlockPos pos, Item channel) {
+            this.pos = pos;
+            key = Couple.create(Frequency.of(new ItemStack(channel)), Frequency.EMPTY);
+        }
+
+        public int getTransmittedStrength() { return 0; }
+        public void setReceivedStrength(int value) { power = value; }
+        public boolean isListening() { return true; }
+        public boolean isAlive() { return true; }
+        public Couple<Frequency> getNetworkKey() { return key; }
+        public BlockPos getLocation() { return pos; }
+    }
+
+    @GameTest
+    public void simultaneousControllersRemainIndependent(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var network = Create.REDSTONE_LINK_NETWORK_HANDLER;
+        var near = helper.absolutePos(new BlockPos(1, 1, 1));
+        var far = near.above(AllConfigs.server().logistics.linkRange.get() + 5);
+        var receiver = new ControllerReceiver(near, Items.BELL);
+        var keys = List.of(receiver.key);
+        var first = joinControllerPlayer(level, "ctrl_far");
+        var second = joinControllerPlayer(level, "ctrl_near");
+        try {
+            network.addToNetwork(level, receiver);
+            first.setPos(Vec3.atCenterOf(far));
+            second.setPos(Vec3.atCenterOf(near));
+            LinkedControllerServerHandler.receivePressed(level, first.blockPosition(), first.getUUID(), keys, true);
+            LinkedControllerServerHandler.receivePressed(level, second.blockPosition(), second.getUUID(), keys, true);
+            var members = network.getNetworkOf(level, receiver);
+            if (members.size() != 3) throw helper.assertionException("Expected three members, got " + members.size());
+            if (receiver.power != 15) throw helper.assertionException("Nearby controller did not power receiver");
+            var nearby = LinkedControllerServerHandler.receivedInputs.get(level).get(second.getUUID()).iterator().next();
+            LinkedControllerServerHandler.receivePressed(level, near, second.getUUID(), keys, false);
+            network.updateNetworkOf(level, nearby);
+            if (receiver.power != 0 || members.size() != 2 || members.contains(nearby)) {
+                throw helper.assertionException("Release did not leave exactly the distant transmitter");
+            }
+        } finally {
+            LinkedControllerServerHandler.receivePressed(level, far, first.getUUID(), keys, false);
+            LinkedControllerServerHandler.receivePressed(level, near, second.getUUID(), keys, false);
+            network.removeFromNetwork(level, receiver);
+            level.getServer().getPlayerList().remove(first);
+            level.getServer().getPlayerList().remove(second);
+        }
+        helper.succeed();
     }
 
     @GameTest(maxTicks = 120)
