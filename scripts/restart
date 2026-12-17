@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Three independent JVMs. No existing game directory or world is accepted.
+# Independent JVMs. No existing game directory or world is accepted.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+init=()
 case ${1-} in
     '') phases=(assemble disassemble verify);;
     churn) phases=(churn);;
     balloons) phases=(heat cool);;
-    *) echo "Usage: scripts/restart [churn|balloons]" >&2; exit 2;;
+    vb01) phases=(fly recover); init=(-I "$PWD/scripts/vb01.gradle");;
+    *) echo "Usage: scripts/restart [churn|balloons|vb01]" >&2; exit 2;;
 esac
-scripts/dev smoke :aeronautics:stageRestartMods
+scripts/dev smoke :aeronautics:stageRestartMods "${init[@]}"
 build=$PWD/.suite/aeronautics/aeronautics/build
 launcher=$build/production-smoke/server/.fabric/server
 work=$(mktemp -d)
@@ -18,6 +20,10 @@ cp "$build/production-smoke/server/eula.txt" "$work/"
 cd "$work"
 printf '%s\n' server-ip=127.0.0.1 server-port=0 online-mode=false level-name=restart-test \
     view-distance=3 simulation-distance=3 generate-structures=false level-seed=42 > server.properties
+if [[ ${1-} == vb01 ]]; then
+    printf '%s\n' level-type=minecraft:flat pause-when-empty-seconds=-1 \
+        'generator-settings={"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1}]}' >> server.properties
+fi
 for phase in "${phases[@]}"; do
     timeout --kill-after=15s 150s java -Xmx3G -Dteto.restart="$phase" \
         -Dfabric.gameJarPath="$launcher/26.3-server.jar" \

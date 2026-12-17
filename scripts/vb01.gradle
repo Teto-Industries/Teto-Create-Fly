@@ -1,0 +1,15 @@
+// Add only the server VB-01 fixture to the existing disposable restart probe.
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.findProject(':aeronautics')
+    if (!app) return
+    app.tasks.named('restartProbe', Jar).configure {
+        from(app.sourceSets.gametest.output.classesDirs) {
+            include 'dev/eriksonn/aeronautics/gametest/VertibirdFlight*.class',
+                    'dev/eriksonn/aeronautics/gametest/VertibirdTests.class',
+                    'dev/eriksonn/aeronautics/gametest/VertibirdRestart.class',
+                    'dev/eriksonn/aeronautics/gametest/MachineTemplate.class',
+                    'dev/eriksonn/aeronautics/gametest/PhysicsTestChunk.class'
+        }
+        from(app.rootProject.file('../../integration-tests/resources')) { include 'schematics/vb01/vertibird.nbt' }
+    }
+}

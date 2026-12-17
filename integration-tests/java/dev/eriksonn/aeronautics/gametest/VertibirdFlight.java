@@ -41,6 +41,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.function.BiConsumer;
 
 /** A cold start of the community schematic. Only server flight tests release the staff lock. */
 final class VertibirdFlight implements AutoCloseable {
@@ -90,31 +92,35 @@ final class VertibirdFlight implements AutoCloseable {
             var rig = new VertibirdFlight(level, origin);
             fixture.onCleanup(rig::close);
             var inventory = new HashMap<BlockPos, Block>();
-            try {
-                rig.assemble(inventory);
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
-            helper.runAfterDelay(15, () -> {
-                rig.start();
-                helper.runAfterDelay(12, rig::fuel);
-                helper.runAfterDelay(60, () -> rig.fly(helper, inventory));
-            });
+            rig.launch(helper::runAfterDelay, inventory, () -> rig.unpack(helper::runAfterDelay, inventory, helper::succeed));
+        });
+    }
+
+    void launch(BiConsumer<Integer, Runnable> after, Map<BlockPos, Block> inventory, Runnable landed) {
+        try {
+            assemble(inventory);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        after.accept(15, () -> {
+            start();
+            after.accept(12, this::fuel);
+            after.accept(60, () -> fly(after, landed));
         });
     }
 
     // Drive the same server-side key events as a pilot; not a client key mapping or seat test.
-    private void fly(GameTestHelper helper, Map<BlockPos, Block> inventory) {
+    private void fly(BiConsumer<Integer, Runnable> schedule, Runnable landed) {
         var keys = (LinkedTypewriterBlockEntity) level.getBlockEntity(plot.offset(13, 2, 9));
-        if (keys.getTypewriterEntries().getSize() != 10) throw helper.assertionException("VB-01 bindings lost on assembly");
+        if (keys.getTypewriterEntries().getSize() != 10) throw new IllegalStateException("VB-01 bindings lost on assembly");
         checkCargo(plot);
         double start = altitude();
         PhysicsStaffServerHandler.get(level).removeLock(body);
-        helper.runAfterDelay(15, () -> {
+        schedule.accept(15, () -> {
             var before = nose();
             keys.pressKey('W');
             keys.pressKey('A');
-            helper.runAfterDelay(20, () -> {
+            schedule.accept(20, () -> {
                 double climb = altitude() - start;
                 var after = nose();
                 int pitch = level.getSignal(plot.offset(3, 5, 8), Direction.SOUTH);
@@ -123,12 +129,12 @@ final class VertibirdFlight implements AutoCloseable {
                         + " nose=" + before + " -> " + after + " velocity=" + body.latestLinearVelocity);
                 if (!(climb > 1 && pitch == 15 && yaw == 15 && Math.abs(after.y - before.y) > 1e-5
                         && Math.abs(after.z - before.z) > 1e-5)) {
-                    throw helper.assertionException("VB-01 climb, pitch or yaw missing; see TETO_VB01");
+                    throw new IllegalStateException("VB-01 climb, pitch or yaw missing; see TETO_VB01");
                 }
                 keys.releaseKey('W');
                 keys.releaseKey('A');
                 keys.pressKey('Q'); // increase transmission reduction; no forced pose or velocity
-                descend(helper, inventory, keys, start, climb, 0, 0);
+                descend(schedule, landed, keys, start, climb, 0, 0);
             });
         });
     }
@@ -139,9 +145,9 @@ final class VertibirdFlight implements AutoCloseable {
         return pose.transformPosition(center.add(1, 0, 0)).subtract(pose.transformPosition(center));
     }
 
-    private void descend(GameTestHelper helper, Map<BlockPos, Block> inventory, LinkedTypewriterBlockEntity keys,
+    private void descend(BiConsumer<Integer, Runnable> schedule, Runnable landed, LinkedTypewriterBlockEntity keys,
                          double start, double peak, int elapsed, int settled) {
-        helper.runAfterDelay(5, () -> {
+        schedule.accept(5, () -> {
             int signal = level.getSignal(plot.offset(8, 6, 9), Direction.EAST);
             if (signal >= 12 && keys.getTypewriterEntries().getEntry('Q').isAlive()) keys.releaseKey('Q');
             double height = body.logicalPose().transformPosition(Vec3.atCenterOf(plot.offset(9, 4, 9))).y - start;
@@ -149,39 +155,43 @@ final class VertibirdFlight implements AutoCloseable {
             if (elapsed % 20 == 0) System.out.println("TETO_VB01 descent t=" + (elapsed + 5)
                     + " throttle=" + signal + " height=" + height + " speed=" + speed + " nose=" + nose());
             if (elapsed >= 380 || !Double.isFinite(speed) || !Double.isFinite(height)) {
-                throw helper.assertionException("VB-01 did not settle on pad");
+                throw new IllegalStateException("VB-01 did not settle on pad");
             }
             int stable = Math.abs(height) < 0.4 && speed < 0.4 && Math.abs(nose().y) < 0.1 ? settled + 1 : 0;
             if (stable < 3) {
-                descend(helper, inventory, keys, start, Math.max(height, peak), elapsed + 5, stable);
+                descend(schedule, landed, keys, start, Math.max(height, peak), elapsed + 5, stable);
                 return;
             }
             if (signal < 12 || peak - height < 1 || level.getSignal(plot.offset(3, 4, 10), Direction.NORTH) != 0) {
-                throw helper.assertionException("VB-01 throttle, descent or yaw release failed");
+                throw new IllegalStateException("VB-01 throttle, descent or yaw release failed");
             }
             System.out.println("TETO_VB01 landed peak=" + peak + " height=" + height + " speed=" + speed);
             checkCargo(plot);
-            stopEngines();
-            // Return all three movable tail surfaces to the fuselage before unpacking.
-            for (var tail : List.of(plot.offset(2, 2, 9), plot.offset(1, 4, 8), plot.offset(1, 4, 10))) {
-                ((MechanicalBearingBlockEntity) level.getBlockEntity(tail)).disassemble();
-            }
-            disassemble();
-            helper.runAfterDelay(5, () -> {
-                checkRemoved(body);
-                for (var child : children) checkRemoved(child);
-                VertibirdTests.verifyGlue(level, origin);
-                checkCargo(origin);
-                for (var pos : BlockPos.betweenClosed(origin, origin.offset(14, 8, 18))) {
-                    var expected = inventory.getOrDefault(pos, Blocks.AIR);
-                    if (level.getBlockState(pos).getBlock() != expected) {
-                        throw helper.assertionException("VB-01 at " + pos.subtract(origin) + " expected " + expected
-                                + " got " + level.getBlockState(pos));
-                    }
+            landed.run();
+        });
+    }
+
+    void unpack(BiConsumer<Integer, Runnable> schedule, Map<BlockPos, Block> inventory, Runnable done) {
+        stopEngines();
+        // Return all three movable tail surfaces to the fuselage before unpacking.
+        for (var tail : List.of(plot.offset(2, 2, 9), plot.offset(1, 4, 8), plot.offset(1, 4, 10))) {
+            ((MechanicalBearingBlockEntity) level.getBlockEntity(tail)).disassemble();
+        }
+        disassemble();
+        schedule.accept(5, () -> {
+            checkRemoved(body);
+            for (var child : children) checkRemoved(child);
+            VertibirdTests.verifyGlue(level, origin);
+            checkCargo(origin);
+            for (var pos : BlockPos.betweenClosed(origin, origin.offset(14, 8, 18))) {
+                var expected = inventory.getOrDefault(pos, Blocks.AIR);
+                if (level.getBlockState(pos).getBlock() != expected) {
+                    throw new IllegalStateException("VB-01 at " + pos.subtract(origin) + " expected " + expected
+                            + " got " + level.getBlockState(pos));
                 }
-                System.out.println("TETO_VB01 restored blocks=" + inventory.size() + " cargo=8+10 glue=6 bodiesRemoved=3");
-                helper.succeed();
-            });
+            }
+            System.out.println("TETO_VB01 restored blocks=" + inventory.size() + " cargo=8+10 glue=6 bodiesRemoved=3");
+            done.run();
         });
     }
 
@@ -231,7 +241,7 @@ final class VertibirdFlight implements AutoCloseable {
         });
     }
 
-    private VertibirdFlight(ServerLevel level, BlockPos origin) {
+    VertibirdFlight(ServerLevel level, BlockPos origin) {
         this.level = level;
         this.origin = origin;
     }
@@ -287,11 +297,55 @@ final class VertibirdFlight implements AutoCloseable {
         var movedJig = jig.move(plot.subtract(origin));
         level.getEntitiesOfClass(SuperGlueEntity.class, movedJig,
                 glue -> glue.getBoundingBox().equals(movedJig)).getFirst().discard();
+        findEngines();
+        // The upload includes creative infinite burn times. Drain them before fueling.
+        for (var engine : engines) engine.setCurrentBurnTime(0);
+    }
+
+    private void findEngines() {
         engines = BlockPos.betweenClosedStream(plot, plot.offset(14, 7, 18)).map(level::getBlockEntity)
                 .filter(PortableEngineBlockEntity.class::isInstance).map(PortableEngineBlockEntity.class::cast).toList();
         if (engines.size() != 8) throw new IllegalStateException("VB-01 engines=" + engines.size());
-        // The upload includes creative infinite burn times. Drain them before fueling.
-        for (var engine : engines) engine.setCurrentBurnTime(0);
+    }
+
+    List<String> identity() {
+        var ids = new ArrayList<String>();
+        ids.add(body.getUniqueId().toString());
+        ids.add(Long.toString(plot.subtract(body.getPlot().getCenterBlock()).asLong()));
+        for (var n : nacelles) {
+            ids.add(n.child().getUniqueId().toString());
+            ids.add(n.rotor().getUUID().toString());
+        }
+        return ids;
+    }
+
+    void recover(List<String> ids) {
+        var container = SubLevelContainer.getContainer(level);
+        body = (ServerSubLevel) container.getSubLevel(UUID.fromString(ids.getFirst()));
+        if (body == null || container.getAllSubLevels().size() != 3) {
+            throw new IllegalStateException("VB-01 expected hull and both nacelles: " + container.getAllSubLevels());
+        }
+        plot = body.getPlot().getCenterBlock().offset(BlockPos.of(Long.parseLong(ids.get(1))));
+        findEngines();
+        for (int side : new int[]{-1, 1}) {
+            var swivel = (SwivelBearingBlockEntity) level.getBlockEntity(plot.offset(9, 4, 9 + side * 4));
+            var plate = swivel.getPlatePos();
+            if (plate == null || !(Sable.HELPER.getContaining(level, plate) instanceof ServerSubLevel child)) {
+                throw new IllegalStateException("VB-01 lost swivel on side " + side);
+            }
+            var bearing = (GyroscopicPropellerBearingBlockEntity) level.getBlockEntity(plate.offset(0, 3, 2 * side));
+            var rotor = bearing.getMovedContraption();
+            if (rotor == null || !rotor.isAlive()) throw new IllegalStateException("VB-01 lost rotor on side " + side);
+            children.add(child);
+            nacelles.add(new Nacelle(swivel, child, bearing, rotor));
+        }
+        if (!ids.equals(identity())) throw new IllegalStateException("VB-01 identity changed: " + ids + " -> " + identity());
+        checkCargo(plot);
+        var keys = (LinkedTypewriterBlockEntity) level.getBlockEntity(plot.offset(13, 2, 9));
+        if (keys.getTypewriterEntries().getSize() != 10 || level.getSignal(plot.offset(8, 6, 9), Direction.EAST) < 12) {
+            throw new IllegalStateException("VB-01 controls lost on reload");
+        }
+        System.out.println("TETO_VB01 recovered hull, swivels, rotors, controls and cargo: " + ids);
     }
 
     BlockPos plot() {
