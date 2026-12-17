@@ -5,6 +5,7 @@ import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.block.BlockSubLevelLiftProvider;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.ryanhcode.sable.companion.math.Pose3d;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -20,7 +21,7 @@ import java.util.List;
 
 public final class SailPhysicsTests {
     @GameTest
-    public void disconnectedSailsAccumulateForcesSeparately(GameTestHelper helper) {
+    public void disconnectedSailsFormSeparateGroups(GameTestHelper helper) {
         var sail = AllBlocks.SAIL.white().defaultBlockState();
         var providers = java.util.stream.IntStream.range(0, 1024)
                 .mapToObj(i -> new BlockSubLevelLiftProvider.LiftProviderContext(
@@ -35,6 +36,47 @@ public final class SailPhysicsTests {
             }
         }
         helper.succeed();
+    }
+
+    @GameTest(maxTicks = 100)
+    public void reusedSailCursorPreservesLeverArms(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 4, fixture -> {
+            var sail = AllBlocks.SAIL.white().defaultBlockState().setValue(BlockStateProperties.FACING, Direction.UP);
+            var body = launch(helper, fixture, new BlockPos(72, 90, 19), sail);
+            var center = body.getPlot().getCenterBlock();
+            var cursor = new BlockPos.MutableBlockPos();
+            var normal = new Vec3(0, -1, 0);
+            var left = new BlockSubLevelLiftProvider.LiftProviderContext(cursor.set(center.west()), sail, normal);
+            var right = new BlockSubLevelLiftProvider.LiftProviderContext(cursor.set(center.east()), sail, normal);
+            var moving = new BlockSubLevelLiftProvider.LiftProviderContext(cursor.set(center.west()), sail, normal);
+            cursor.set(BlockPos.ZERO);
+            var fixed = BlockSubLevelLiftProvider.indexGroups(BlockSubLevelLiftProvider.groupLiftProviders(List.of(left, right)));
+            var rotor = BlockSubLevelLiftProvider.indexGroups(BlockSubLevelLiftProvider.groupLiftProviders(List.of(moving)));
+            if (fixed.size() != 2 || !left.pos().equals(center.west()) || !right.pos().equals(center.east())
+                    || !rotor.containsKey(center.west()) || rotor.get(left.pos()) == fixed.get(left.pos())) {
+                throw helper.assertionException("Aliased sail positions or grids");
+            }
+            var provider = (BlockSubLevelLiftProvider) sail.getBlock();
+            var velocity = new Vector3d(0, 0, 20);
+            var torque = new Vector3d();
+            for (var context : List.of(left, right)) {
+                torque.zero();
+                provider.sable$contributeLiftAndDrag(context, body, null, 0.05, velocity, new Vector3d(),
+                        new Vector3d(), torque, fixed.get(context.pos()));
+                if (!(context == left ? torque.z < 0 : torque.z > 0)) {
+                    throw helper.assertionException("Wrong sail torque at " + context.pos() + ": " + torque);
+                }
+            }
+            var group = rotor.get(moving.pos());
+            double lift = fixed.get(left.pos()).totalLiftStrength;
+            if (group.totalLiftStrength != 0) throw helper.assertionException("Body lift leaked into rotor");
+            provider.sable$contributeLiftAndDrag(moving, body, new Pose3d(), 0.05, velocity, new Vector3d(),
+                    new Vector3d(), new Vector3d(), group);
+            if (!(group.totalLiftStrength > 0) || fixed.get(left.pos()).totalLiftStrength != lift) {
+                throw helper.assertionException("Rotor lift leaked into body");
+            }
+            helper.succeed();
+        });
     }
 
     @GameTest(maxTicks = 100)

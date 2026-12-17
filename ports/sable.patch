@@ -201,7 +201,7 @@ index a734d81..b2996e3 100644
                  level.updatePOIOnBlockStateChange(block, chunk.getBlockState(block), airState);
                  chunk.setBlockState(block, airState, Block.UPDATE_MOVE_BY_PISTON);
 diff --git a/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelLiftProvider.java b/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelLiftProvider.java
-index 0233bb3..7f12eed 100644
+index 0233bb3..50dfa2f 100644
 --- a/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelLiftProvider.java
 +++ b/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelLiftProvider.java
 @@ -17,6 +17,8 @@ import org.joml.Vector3dc;
@@ -246,6 +246,16 @@ index 0233bb3..7f12eed 100644
 
              while (!toVisit.isEmpty()) {
                  final BlockPos pos = toVisit.removeLast();
+@@ -206,6 +219,9 @@ public interface BlockSubLevelLiftProvider {
+     }
+
+     record LiftProviderContext(BlockPos pos, BlockState state, Vec3 dir) {
++        public LiftProviderContext {
++            pos = pos.immutable();
++        }
+     }
+
+     final class LiftProviderGroup {
 diff --git a/src/main/java/dev/ryanhcode/sable/api/physics/mass/MassData.java b/src/main/java/dev/ryanhcode/sable/api/physics/mass/MassData.java
 index ba4c8fa..5df2ccf 100644
 --- a/src/main/java/dev/ryanhcode/sable/api/physics/mass/MassData.java
