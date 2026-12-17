@@ -6756,6 +6756,30 @@ index 08aba62..4cf1c3a 100644
              }
          }
      }
+diff --git a/simulated/src/main/resources/assets/simulated/models/block/analog_transmission/gear.json b/simulated/src/main/resources/assets/simulated/models/block/analog_transmission/gear.json
+index 435e283..f8b3d7e 100644
+--- a/simulated/src/main/resources/assets/simulated/models/block/analog_transmission/gear.json
++++ b/simulated/src/main/resources/assets/simulated/models/block/analog_transmission/gear.json
+@@ -1,6 +1,6 @@
+ {
+ 	"credit": "Made with Blockbench",
+-	"parent": "create:block/brass_encased_cogwheel_top_bottom",
++	"parent": "create:block/encased_cogwheel/block_top_bottom_brass",
+ 	"texture_size": [32, 32],
+ 	"textures": {
+ 		"3": "simulated:block/analog_transmission/gear"
+diff --git a/simulated/src/main/resources/assets/simulated/models/block/analog_transmission/item.json b/simulated/src/main/resources/assets/simulated/models/block/analog_transmission/item.json
+index 895af1a..c9a74fc 100644
+--- a/simulated/src/main/resources/assets/simulated/models/block/analog_transmission/item.json
++++ b/simulated/src/main/resources/assets/simulated/models/block/analog_transmission/item.json
+@@ -1,6 +1,6 @@
+ {
+ 	"credit": "Made with Blockbench",
+-	"parent": "create:block/brass_encased_cogwheel_top_bottom",
++	"parent": "create:block/encased_cogwheel/block_top_bottom_brass",
+ 	"textures": {
+ 		"2": "simulated:block/analog_transmission/gear",
+ 		"3": "simulated:block/analog_transmission/block_off",
 diff --git a/simulated/src/main/resources/simulated.mixins.json b/simulated/src/main/resources/simulated.mixins.json
 index f39d27a..74d9f4a 100644
 --- a/simulated/src/main/resources/simulated.mixins.json
