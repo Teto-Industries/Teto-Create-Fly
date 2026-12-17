@@ -2,6 +2,24 @@
 
 ## Current verification snapshot
 
+Wave 2B · `cfafebe0` + test-only `afe6b83d`. Desktop build, 46/46 standalone, 209/209 integrated and restart 3/3 (14 → 0 → 14). Full 20-entry client runs passed on RX 7700 XT, OpenGL headless sway: `desktop:~/develop/wave2b/{vanilla-indirect-c,vanilla-instancing-d,low-c,voxy-opengl-c,dh-opengl-final}.log`. Both Flywheel backends exercised 378 rotating-instance combinations each (context × OIT × light × fog × cutout), including the formerly conflicting fog helpers. Two moving plots, 26 mixed members, belt cargo, held item, reversal, cracks, sky change, rebase, reload and slot reuse; zero tracked environments, instances and scene light sections after removal. Iris kept Flywheel off. Voxy still logs the separate End `inIceCaves` shader error.
+
+Factory flight · `768fe355` + identical fixture vs `cfafebe0`. 1,150 blocks, 117 driven BEs checked at both ends, glowstone, glass and water. One uncapped 1280×720 flight per cell at distance 8, not a multiplayer soak. Logs `*-{before,after}.log` and raw `*-{before,after}-run/gpu-airship-frame-ns.txt` in the same directory. 1% low = reciprocal of the mean slowest 1% of END_MAIN intervals. No uniform improvement under Iris.
+
+| Profile | Frames before → after | p50 ms | p95 ms | p99 ms | 1% low FPS |
+|---|---:|---:|---:|---:|---:|
+| Vanilla indirect | 23,247 → 38,393 | 0.460 → 0.285 | 0.575 → 0.353 | 2.128 → 0.634 | 227.03 → 393.37 |
+| Low, Sodium 0.9.4 + BBE + MoreCulling + Sodium Extra | 23,870 → 37,866 | 0.448 → 0.285 | 0.557 → 0.364 | 2.076 → 0.748 | 241.01 → 363.26 |
+| Voxy, Iris 1.11.7 | 6,997 → 6,715 | 1.572 → 1.646 | 2.168 → 2.311 | 5.589 → 5.465 | 140.44 → 145.42 |
+| DH, Iris 1.12.3 | 2,490 → 2,530 | 4.129 → 4.065 | 9.205 → 9.416 | 16.257 → 15.464 | 46.84 → 51.77 |
+
+Local changes against `dbb463de`; no upstream PRs opened:
+
+- Sable `113035f3`: `b3b664db` (PlotSectionMesh, PlotMeshCompiler, VanillaChunkedSubLevelRenderData) bounds admission/replay and shutdown retries; the airship test checks cancelled demand before any new readiness query. `99096ac0` (PlotBlockEntities, ClientSubLevel, ContraptionVisualMixin) separates full and residual extraction and freezes the pose.
+- Create-Fly: `768fe355` fixes the lost wakeup seen at DH shutdown in `dhbase.stack`. `3904fe60` owns scene admission, visibility, LightStorage/LUT, 192-byte embeddings, shaders and ShaftClientGameTest. Previously only selected kinetics ran in a separate effect.
+- Aeronautics `943753a3`: `51043084` (PlotScenes, SimulatedClient, SmartBlockEntityRenderer, client registrations, residual renderers and simulated.mixins.json) retires PlotKinetics and the empty embedding. `cfafebe0` covers mixed ownership and flight in Teto's integration tests.
+- Test harness only: `afe6b83d` (DedicatedClientEventIsolation, aeronautics-gametest.mixins.json). DH 3.4.1's FabricClientProxy casts a dedicated ServerLevel to ClientLevel when both share Fabric's event bus; `dh-opengl-c.log` and `dh-opengl-d.log` failed the first belt click. Scope its client listener to the client, not the server. No production mixin or pack change.
+
 Wave 2A review · `b8c94654` against `02aac407`. Desktop build, 46/46 standalone, 209/209 integrated and restart 3/3 (light 14 → 0 → 14). RX 7700 XT, headless sway, OpenGL: GPU airship, visual parity, Physics Staff and VB-01 including the non-instanced boundary rotor passed on vanilla, low, Voxy/Iris 1.11.7 and DH/Iris 1.12.3. The four main runs published 20/20/19/19 dense generations during 60 ticks and converged after edits stopped. Five BE membership checks per run passed with shadows disabled, plus enabled and light-only airship runs on both Iris versions. Light-only used a test copy of the pack with `shadowBlockEntities=false` and `shadowLightBlockEntities=true`. Logs: `desktop:~/develop/wave2fix/*-final.log`. Voxy still logged `inIceCaves`; no pack-wide or multiplayer claim.
 
 Wave 2A · `71b253e0`. Logs and raw 1,001-block flight intervals: `desktop:~/develop/wave2a/` (`*-old.log`, `*-sparse.log`). Build, 46/46 standalone, 208/208 integrated, restart 3/3. RX 7700 XT: four scenarios each on vanilla, low, Voxy/Iris 1.11.7 and DH/Iris 1.12.3. Separate BE-shadow and vanilla OIT flights passed. Voxy still fell back in the End (`inIceCaves`). These are renderer subsets, not a pack soak.
@@ -146,7 +164,7 @@ Alpha 7 · `da6c3215`. Recorded on `desktop:~/develop/teto-alpha7` under `flock 
 | Receivers | `de56c6f8` `df1533e8` | SimulatedClient, ModulatingLinkedReceiverBlockEntity | `943753a3` · Directional slots independently targetable after ten-tick failure. `7af1b400` · VB-01 range 0 → 10 restores signal-seven reduction and powered climb. | Local |
 | Diagram anchors | `2d0c423e` `a3d23830` | DiagramEntity | `c71eb959` · Two invalid anchors → two diagrams, 269 blocks, 140 block entities with NBT and six glue regions. Modern and malformed imports also checked. | Local |
 | Docking transfer | `f41d12bd` `2a941236` | docking_connector inventories and tank, FabricSimInventoryService, SingleTankStorage, SingleTank, CFluidType, ContainerSlot | `c71eb959` · Rig delivers 16 ingots ashore and two buckets aboard, then isolates. `7af1b400` · Nested abort left 40,000 → zero; dirty on commit, components persist, cached disconnect blocked. No live unload. | Local |
-| Plot kinetics | `e91ead5f` `74917a48` `9fc19336` `90bd0d77` | PlotKinetics, VisualizationManagerImplMixin, KineticBlockEntityRendererMixin, SableCreateRenderContext | `d250d9e2` · Vanilla/Sodium: 170 shafts, one environment → both zero after teardown. Missing belt segment → all five show motion. Iris disables instancing. | Local |
+| Plot kinetics (superseded by Wave 2B) | `e91ead5f` `74917a48` `9fc19336` `90bd0d77` | PlotKinetics, VisualizationManagerImplMixin, KineticBlockEntityRendererMixin, SableCreateRenderContext | `d250d9e2` · Vanilla/Sodium: 170 shafts, one environment → both zero after teardown. Missing belt segment → all five show motion. Iris disables instancing. | Local |
 | Animated parts | `18a17562` | SmartBlockEntityRenderer, GimbalSensorRenderer | `e80cd745` · Empty torsion casing on plot; terrain and plot coil pixel checks passed. | Local |
 | End Sea | `d250d9e2` `c2b26ab1` | EndSeaRenderer | `943753a3` · Configured height −40; pixels above and below passed in three profiles. No submission counter. | Local |
 | Levitite panels | `27f2664d` | LevititeBlock, LevititeShaderManager, LevititeSpriteShift, AeroBlocks, AeroSpriteShift | `943753a3` · VisualParityClientTest checks 8×8 connected interior and changed center pixels in motion. | Local |
