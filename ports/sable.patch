@@ -887,6 +887,46 @@ index 0000000..229afdc
 +        return BeltBlockCallback.INSTANCE;
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/big_outlines_interaction/BigOutlinesMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/big_outlines_interaction/BigOutlinesMixin.java
+new file mode 100644
+index 0000000..4f3cc79
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/big_outlines_interaction/BigOutlinesMixin.java
+@@ -0,0 +1,34 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.big_outlines_interaction;
++
++import com.llamalad7.mixinextras.sugar.Local;
++import com.zurrtum.create.client.foundation.block.BigOutlines;
++import com.zurrtum.create.client.foundation.utility.RaycastHelper.PredicateTraceResult;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.raycasts.SableRaycastHelper;
++import net.minecraft.client.Minecraft;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.phys.BlockHitResult;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Redirect;
++
++import java.util.function.Predicate;
++
++@Mixin(BigOutlines.class)
++public abstract class BigOutlinesMixin {
++    @Shadow static BlockHitResult result;
++
++    @Redirect(method = "pick", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/phys/Vec3;distanceToSqr(Lnet/minecraft/world/phys/Vec3;)D"))
++    private static double sable$worldDistance(Vec3 hit, Vec3 origin, Minecraft mc) {
++        return Sable.HELPER.distanceSquaredWithSubLevels(mc.level, hit, origin);
++    }
++
++    @Redirect(method = "pick", at = @At(value = "INVOKE", target = "Lcom/zurrtum/create/client/foundation/utility/RaycastHelper;rayTraceUntil(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;Ljava/util/function/Predicate;)Lcom/zurrtum/create/client/foundation/utility/RaycastHelper$PredicateTraceResult;"))
++    private static PredicateTraceResult sable$pickInEachGrid(Vec3 origin, Vec3 target, Predicate<BlockPos> ignored,
++                                                           Minecraft mc, @Local(ordinal = 0) double maxRange) {
++        result = SableRaycastHelper.pickOutline(mc.level, origin, target, maxRange);
++        return null; // Create consumes only result, not the DDA cell.
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/BlockBreakingKineticBlockEntityDamageMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/BlockBreakingKineticBlockEntityDamageMixin.java
 new file mode 100644
 index 0000000..cb660ca
@@ -1370,6 +1410,65 @@ index 0000000..7213aa0
 +    @Override
 +    public boolean sable$shouldCollide() {
 +        return true;
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionHandlerClientMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionHandlerClientMixin.java
+new file mode 100644
+index 0000000..42ed0ec
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionHandlerClientMixin.java
+@@ -0,0 +1,53 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.contraptions;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.client.content.contraptions.ContraptionHandlerClient;
++import com.zurrtum.create.content.contraptions.AbstractContraptionEntity;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.companion.math.BoundingBox3d;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.raycasts.SableRaycastHelper;
++import net.minecraft.client.Minecraft;
++import net.minecraft.world.phys.AABB;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(ContraptionHandlerClient.class)
++public abstract class ContraptionHandlerClientMixin {
++    @ModifyExpressionValue(method = "getRayInputs", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/client/player/LocalPlayer;getEyePosition()Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$worldOrigin(Vec3 eye, Minecraft mc) {
++        return Sable.HELPER.projectOutOfSubLevel(mc.level, eye);
++    }
++
++    @WrapOperation(method = {"getRayInputs", "rightClickingOnContraptionsGetsHandledLocally"},
++            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/phys/Vec3;distanceTo(Lnet/minecraft/world/phys/Vec3;)D"), require = 2)
++    private static double sable$worldDistance(Vec3 hit, Vec3 origin, Operation<Double> distance, Minecraft mc) {
++        return distance.call(Sable.HELPER.projectOutOfSubLevel(mc.level, hit), origin);
++    }
++
++    @WrapOperation(method = "rightClickingOnContraptionsGetsHandledLocally", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity;getBoundingBox()Lnet/minecraft/world/phys/AABB;"))
++    private static AABB sable$worldBounds(AbstractContraptionEntity entity, Operation<AABB> original) {
++        AABB bounds = original.call(entity);
++        var body = Sable.HELPER.getContaining(entity);
++        return body == null ? bounds : new BoundingBox3d(bounds)
++                .transform(SableRaycastHelper.pose(entity.level(), body)).toMojang();
++    }
++
++    @WrapOperation(method = "rayTraceContraption", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity;toLocalVector(Lnet/minecraft/world/phys/Vec3;F)Lnet/minecraft/world/phys/Vec3;"), require = 2)
++    private static Vec3 sable$contraptionLocal(AbstractContraptionEntity entity, Vec3 point, float tick,
++                                                Operation<Vec3> original) {
++        var level = entity.level();
++        var source = Sable.HELPER.getContaining(level, point);
++        var parent = Sable.HELPER.getContaining(entity);
++        if (source != parent) {
++            if (source != null) point = SableRaycastHelper.pose(level, source).transformPosition(point);
++            if (parent != null) point = SableRaycastHelper.pose(level, parent).transformPositionInverse(point);
++        }
++        return original.call(entity, point, tick);
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/deployer/DeployerBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/deployer/DeployerBlockEntityMixin.java
@@ -2261,6 +2360,48 @@ index 0000000..c0670e8
 +        String reason = removed == unanchored.get() ? "sable.create.remove.points_removed_sublevel"
 +                : "sable.create.mechanical_arm.points_removed_sublevel_and_range";
 +        return builder.add(Component.translatable(reason, removed));
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/raycast/RaycastHelperMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/raycast/RaycastHelperMixin.java
+new file mode 100644
+index 0000000..4b42911
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/raycast/RaycastHelperMixin.java
+@@ -0,0 +1,36 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.raycast;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.client.foundation.utility.RaycastHelper;
++import com.zurrtum.create.client.foundation.utility.RaycastHelper.PredicateTraceResult;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.raycasts.SableRaycastHelper;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.entity.player.Player;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Redirect;
++
++import java.util.function.Predicate;
++
++@Mixin(RaycastHelper.class)
++public abstract class RaycastHelperMixin {
++    @WrapOperation(method = "getTraceTarget", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/phys/Vec3;add(DDD)Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$vehicleDirection(Vec3 origin, double x, double y, double z, Operation<Vec3> add,
++                                              Player player) {
++        var body = Sable.HELPER.getVehicleSubLevel(player);
++        if (body == null) return add.call(origin, x, y, z);
++        Vec3 direction = body.logicalPose().transformNormal(new Vec3(x, y, z));
++        return add.call(origin, direction.x, direction.y, direction.z);
++    }
++
++    @Redirect(method = "rayTraceUntil(Lnet/minecraft/world/entity/player/Player;DLjava/util/function/Predicate;)Lcom/zurrtum/create/client/foundation/utility/RaycastHelper$PredicateTraceResult;",
++            at = @At(value = "INVOKE", target = "Lcom/zurrtum/create/client/foundation/utility/RaycastHelper;rayTraceUntil(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;Ljava/util/function/Predicate;)Lcom/zurrtum/create/client/foundation/utility/RaycastHelper$PredicateTraceResult;"))
++    private static PredicateTraceResult sable$traceAllGrids(Vec3 start, Vec3 end, Predicate<BlockPos> predicate,
++                                                          Player player, double range, Predicate<BlockPos> test) {
++        return SableRaycastHelper.trace(player.level(), start, end, predicate);
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/redstone_contacts/AllBlockEntityTypesMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/redstone_contacts/AllBlockEntityTypesMixin.java
@@ -5202,6 +5343,117 @@ index 0000000..bff1b4d
 +        // Sable's addFreshEntity hook projects the drop and rotates its motion once.
 +        var center = Vec3.atCenterOf(context.localPos);
 +        context.world.addFreshEntity(new ItemEntity(context.world, center.x, center.y, center.z, stack));
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/raycasts/SableRaycastHelper.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/raycasts/SableRaycastHelper.java
+new file mode 100644
+index 0000000..0887b95
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/raycasts/SableRaycastHelper.java
+@@ -0,0 +1,105 @@
++package dev.ryanhcode.sable.mixinhelpers.compatibility.create.raycasts;
++
++import com.zurrtum.create.catnip.math.VecHelper;
++import com.zurrtum.create.client.AllExtensions;
++import com.zurrtum.create.client.foundation.utility.RaycastHelper;
++import com.zurrtum.create.client.foundation.utility.RaycastHelper.PredicateTraceResult;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.companion.math.BoundingBox3d;
++import dev.ryanhcode.sable.companion.math.Pose3dc;
++import dev.ryanhcode.sable.mixinterface.clip_overwrite.LevelPoseProviderExtension;
++import dev.ryanhcode.sable.sublevel.SubLevel;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.phys.BlockHitResult;
++import net.minecraft.world.phys.Vec3;
++import org.jetbrains.annotations.Nullable;
++
++import java.util.function.BiFunction;
++import java.util.function.Function;
++import java.util.function.Predicate;
++
++public final class SableRaycastHelper {
++    private SableRaycastHelper() {}
++
++    public static Pose3dc pose(Level level, SubLevel body) {
++        return level instanceof LevelPoseProviderExtension provider ? provider.sable$getPose(body) : body.logicalPose();
++    }
++
++    public static @Nullable PredicateTraceResult trace(Level level, Vec3 start, Vec3 end, Predicate<BlockPos> test) {
++        return nearest(level, start, end, 0, (a, b) -> RaycastHelper.rayTraceUntil(a, b, test),
++                hit -> hit.missed() ? null : Vec3.atCenterOf(hit.getPos()));
++    }
++
++    public static @Nullable BlockHitResult pickOutline(Level level, Vec3 start, Vec3 end, double maxDistanceSq) {
++        // Large interaction shapes can extend beyond the occupied plot bounds.
++        BlockHitResult hit = nearest(level, start, end, 1, (a, b) -> new OutlineCast(level, a, b).pick(),
++                BlockHitResult::getLocation);
++        if (hit == null || Sable.HELPER.distanceSquaredWithSubLevels(level, start, hit.getLocation()) >= maxDistanceSq) {
++            return null;
++        }
++        // Preserve the local address and Create's packet validation clamp, but only after ranking.
++        Vec3 center = Vec3.atCenterOf(hit.getBlockPos());
++        Vec3 point = VecHelper.clampComponentWise(hit.getLocation().subtract(center), 1).add(center);
++        return new BlockHitResult(point, hit.getDirection(), hit.getBlockPos(), hit.isInside());
++    }
++
++    private static <T> @Nullable T nearest(Level level, Vec3 start, Vec3 end, double padding,
++                                           BiFunction<Vec3, Vec3, T> cast, Function<T, Vec3> point) {
++        Vec3 from = Sable.HELPER.projectOutOfSubLevel(level, start);
++        Vec3 to = Sable.HELPER.projectOutOfSubLevel(level, end);
++        if (!Double.isFinite(from.distanceToSqr(to))) return null; // Never query plots with invalid DDA endpoints.
++        T best = cast.apply(from, to);
++        Vec3 first = best == null ? null : point.apply(best);
++        double distance = first == null ? Double.POSITIVE_INFINITY : first.distanceToSqr(from);
++        for (SubLevel body : Sable.HELPER.getAllIntersecting(level, new BoundingBox3d(from, to).expand(padding))) {
++            Pose3dc pose = pose(level, body);
++            T candidate = cast.apply(pose.transformPositionInverse(from), pose.transformPositionInverse(to));
++            Vec3 local = candidate == null ? null : point.apply(candidate);
++            if (local == null) continue;
++            double d = pose.transformPosition(local).distanceToSqr(from);
++            if (d < distance) {
++                best = candidate;
++                distance = d;
++            }
++        }
++        return best;
++    }
++
++    private static final class OutlineCast implements Predicate<BlockPos> {
++        private final Level level;
++        private final Vec3 start, end;
++        private final BlockPos.MutableBlockPos pos = BlockPos.ZERO.mutable();
++        private @Nullable BlockHitResult best;
++
++        OutlineCast(Level level, Vec3 start, Vec3 end) {
++            this.level = level;
++            this.start = start;
++            this.end = end;
++        }
++
++        @Nullable BlockHitResult pick() {
++            RaycastHelper.rayTraceUntil(start, end, this);
++            return best;
++        }
++
++        @Override
++        public boolean test(BlockPos cell) {
++            for (int x = -1; x <= 1; x++) {
++                for (int y = -1; y <= 1; y++) {
++                    for (int z = -1; z <= 1; z++) {
++                        pos.set(cell.getX() + x, cell.getY() + y, cell.getZ() + z);
++                        var state = level.getBlockState(pos);
++                        if (!AllExtensions.BIG_OUTLINE.contains(state.getBlock())) continue;
++                        var hit = state.getInteractionShape(level, pos).clip(start, end, pos.immutable());
++                        if (hit != null && (best == null || hit.getLocation().distanceToSqr(start)
++                                < best.getLocation().distanceToSqr(start))) {
++                            best = hit;
++                        }
++                    }
++                }
++            }
++            return best != null;
++        }
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/redstone_contact/RedstoneContactBlockEntity.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/redstone_contact/RedstoneContactBlockEntity.java
@@ -10149,7 +10401,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..d6fdca0 100644
+index 039132e..987f16d 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -10160,10 +10412,13 @@ index 039132e..d6fdca0 100644
    "client": [
      "block_decal_render.LevelExtractorMixin",
      "block_decal_render.LevelRendererMixin",
-@@ -18,14 +19,22 @@
+@@ -18,14 +19,25 @@
      "clip_overwrite.GameRendererMixin",
      "clip_overwrite.LocalPlayerMixin",
      "compatibility.create.ValueBoxMixin",
++    "compatibility.create.raycast.RaycastHelperMixin",
++    "compatibility.create.big_outlines_interaction.BigOutlinesMixin",
++    "compatibility.create.contraptions.ContraptionHandlerClientMixin",
 +    "compatibility.create.toolbox.ToolBoxClientHandlerMixin",
 +    "compatibility.create.mechnical_arm.MechanicalArmSublevelFailure",
 +    "compatibility.create.harvester.HarvesterRendererMixin",
@@ -10183,7 +10438,7 @@ index 039132e..d6fdca0 100644
      "compatibility.create.SuperGlueSelectionHandlerMixin",
      "entity.entities_stick_sublevels.ClientPacketListenerMixin",
      "entity.entities_stick_sublevels.EntityHitboxDebugRendererMixin",
-@@ -51,6 +60,7 @@
+@@ -51,6 +63,7 @@
      "particle.ParticleGroupMixin",
      "particle.ParticleMixin",
      "particle.SuspendedParticleMixin",
@@ -10191,7 +10446,7 @@ index 039132e..d6fdca0 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -63,10 +73,16 @@
+@@ -63,10 +76,16 @@
      "sublevel_render.AltModelBlockRendererImplMixin",
      "sublevel_render.BlockEntityRenderDispatcherMixin",
      "sublevel_render.LevelRendererMixin",
@@ -10208,7 +10463,7 @@ index 039132e..d6fdca0 100644
      "sublevel_render.impl.vanilla.ChunkSectionsToRenderMixin",
      "sublevel_render.impl.vanilla.CompileTaskMixin",
      "sublevel_render.impl.vanilla.LevelRendererMixin",
-@@ -77,6 +93,10 @@
+@@ -77,6 +96,10 @@
      "sublevel_sounds.ClientLevelMixin",
      "sublevel_sounds.SoundEngineMixin",
      "toast.IntegratedServerMixin",
@@ -10219,7 +10474,7 @@ index 039132e..d6fdca0 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +116,50 @@
+@@ -96,10 +119,50 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
@@ -10270,7 +10525,7 @@ index 039132e..d6fdca0 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +249,7 @@
+@@ -189,6 +252,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -10278,7 +10533,7 @@ index 039132e..d6fdca0 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +264,7 @@
+@@ -203,6 +267,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -10286,7 +10541,7 @@ index 039132e..d6fdca0 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +274,8 @@
+@@ -212,6 +277,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
