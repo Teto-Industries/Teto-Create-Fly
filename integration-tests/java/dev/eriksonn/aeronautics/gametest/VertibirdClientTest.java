@@ -1,11 +1,14 @@
 package dev.eriksonn.aeronautics.gametest;
 
 import dev.eriksonn.aeronautics.content.blocks.propeller.bearing.contraption.PropellerBearingContraptionEntity;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -73,6 +76,13 @@ public final class VertibirdClientTest implements FabricClientGameTest {
         if (rotors.size() != 1 || !rotors.getFirst().isAlive() || rotors.getFirst().getContraption() == null
                 || rotors.getFirst().getContraption().getBlocks().size() < 12) {
             throw new AssertionError("Incomplete client VB-01 rotor at " + hub);
+        }
+        // Entity extraction queries readiness outside the terrain pass, where Iris
+        // can expose a different vertex format despite the same active pipeline.
+        var section = SectionPos.of(rotors.getFirst().blockPosition());
+        if (!(Sable.HELPER.getContaining(level, hub) instanceof ClientSubLevel body)
+                || !body.getRenderData().isSectionCompiled(section.x(), section.y(), section.z())) {
+            throw new AssertionError("VB-01 rotor section not ready at extraction: " + section);
         }
         return new Blade(rotors.getFirst().getUUID(), rotors.getFirst().getAngle(1));
     }

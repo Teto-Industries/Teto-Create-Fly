@@ -8029,10 +8029,10 @@ index c90ac2b..a536b1f 100644
      }
  }
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
-index e5fb954..cc647c6 100644
+index e5fb954..9a692df 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
-@@ -1,435 +1,268 @@
+@@ -1,435 +1,271 @@
  package dev.ryanhcode.sable.sublevel.render.vanilla;
 
 -import dev.ryanhcode.sable.companion.math.BoundingBox3i;
@@ -8645,7 +8645,10 @@ index e5fb954..cc647c6 100644
 +        if (variants == null) return false;
 +        var layout = Layout.current();
 +        for (var entry : variants) {
-+            if (entry.active != null && entry.valid(layout) && entry.layout.matches(layout)) return true;
++            // LevelExtractor queries entity visibility before Iris enters the level.
++            // Its temporary vanilla stride is not a draw layout. Check generation and
++            // ownership here; observe() still requires exact in-pass format identities.
++            if (entry.active != null && entry.valid(layout)) return true;
          }
 -        return true;
 +        return false;
