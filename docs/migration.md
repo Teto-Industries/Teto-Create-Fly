@@ -22,11 +22,11 @@ python3 scripts/cumcraft.py --side client --profile low --create "$base.jar" \
 | Selection | Evidence and limits |
 |---|---|
 | Server, no profile | 39 active mods, fresh start and restart. Lithium 0.26.6 `chunk_access` and `chunk_ticking` active. Sable disables VMP optimized entity tracking at runtime; leave managed settings unchanged and check the warning on both boots. |
-| `low` / `dh-opengl` | Packaged startup passed, DH with Complementary. Not gameplay coverage. |
+| `low` / `dh-opengl` | Full clients joined moving ships, DH with Complementary. |
 | `voxy-opengl --voxy-without-shaders` | Sodium 0.9.4 + Voxy 0.2.21-beta, no Iris/Euphoria. |
 | `voxy-opengl --voxy-with-iris` | Sodium 0.9.3-beta.1 + Iris 1.11.7 + Voxy 0.2.20-beta, Complementary Reimagined r5.10.1 + EuphoriaPatcher 1.11.7. No BBE, MoreCulling or Sodium Extra. |
 
-Use one Voxy flag after `--profile voxy-opengl`. Both trials staged; [rendered tests](fixes.md#current-verification-snapshot) used renderer subsets, not full packs. Iris is a pack workaround; Voxy falls back in the End (`inIceCaves`). Never bypass Loader checks. Test two authenticated clients per profile, rejoin, moving machinery, trains, chunk unload and restart before migration.
+Use one Voxy flag after `--profile voxy-opengl`. Wave 5 loaded all four client selections in fresh directories on the RX 7700 XT. Actual active top-level counts, including the five local jars and excluding the probe: low 68, DH 71, Voxy with Iris 69, Voxy without shaders 70. [Convoy results](parity.md#wave-5--measured-multiplayer) cover the full clients on an isolated test server, not authenticated play on the 39-mod server. Iris is a pack workaround; Voxy falls back in the End (`inIceCaves`). Never bypass Loader checks. Test two authenticated clients per profile, rejoin, moving machinery, trains, chunk unload and restart before migration.
 
 ## Offline rehearsal and cutover
 

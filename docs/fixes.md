@@ -2,6 +2,29 @@
 
 ## Current verification snapshot
 
+### Wave 5 · gameplay regressions
+
+Desktop baseline `76eba31b`, Sable `113035f3` and Aeronautics `943753a3`. Local fixes only; no matching upstream PR found or submitted. Extract the named classes from the indicated commits, not the entire port patch.
+
+| Teto | Owner and files | Reproduction → verification |
+|---|---|---|
+| `ba650eb7` | Sable: `SubLevelAssemblyHelper`, `BlockSubLevelAssemblyListener`, `ChainConveyorBlockMixin` | Assemble one end of a loaded six-block span. `assemblySplitsLoadedChainOnce` dropped one parcel but zero chains. Both halves now unlink before the move; one parcel and two chains after repeated validation. |
+| `695794b8` | Create: `ChainConveyorBlockEntity` | `reversingChainSwapsBothParcels` failed at +64 → −64 RPM. Reading receiver geometry consumed its reversal. Both parcels now swap endpoints. |
+| `6e5ce81a` | Simulated: `LinkedTypewriterBlockEntity` and `RedstoneAccumulatorBlockEntity` | VB-01 imported 0/10 bindings and signal 0/15. Read the original root fields when there is no port envelope. Same schematic: 10/10 and 15/15, W/A maneuver and Q descent (`235a94cd`). |
+| `c4f6fb88` | Sable: `PlotSectionMesh` | Exiting mid-flight at tick 1,200 crashed Voxy + Iris: “Cannot wait on a fence for the current submit”. Submit before the final wait. Same exit and observer relaunch passed. `8bdbde89` separately repairs the stale pair compiler probe. |
+| `3a564229` | Sable: `PlotChunkHolder` | Live `save-all flush` hit the 60 s watchdog both with and without C2ME. A temporary probe in the save lambda identified a plot holder at [1280064, 1280064] with no latest terrain chunk and readiness permanently false. Plot storage is separate and there is no terrain work to wait for. Both the new convoy flush assertion and console flush completed; no plot-address terrain regions appeared. |
+| `d9093d1a` | Simulated: `AbstractLinkedReceiverBlockEntity` | `scripts/restart vb01` (`d11780cc`) intermittently lost nacelle gears. Trace on the saved landing: a receiver registered before its transmitter, signal 12 → 0 → 12 (ticks 444–445), commanding 512 RPM. Keep saved output through registration. Same save now restores both drive gears; a fresh flight also passed. |
+
+Desktop: 243/243 integrated GameTests and 46/46 Create standalone. Tests ran at multiple revisions; see the report for scope. `4eb7e921` exercises a powered rope winch and checks tracked borehead zinc cargo against ore removal. `ad0955f5` measures Levitite hover at y=120.491 after 60 ticks and y=112.201 after removing lift. Docking covers locked item/fluid transfer, transaction abort and release. `ad5cf1ec` (`scripts/restart balloons`) ran two JVMs with a working burner and steam vent on constructed rigs, not the two Ponder scenes. Gas at save → reload → descent: air 90.15 → 90.50 → 41.34, steam 85.91 → 86.28 → 38.44. Same UUIDs, two balloons; peak → final y 166.70 → 163.66 and 145.33 → 141.50.
+
+Run logs: `desktop:/tmp/teto-w5.sjc1Xj/` (`postfix.*`, `releasecheck.*`, `lastvb.log`, `lastrecover.log`, `hot.log`, `cv3.log`, `cv4.log`, `cv6.log`). In a failed harness launch (`cv5`), missing OpenGL environment variables killed both clients but the server stayed up. `fede0d0c` checks each child PID separately. The correctly configured `cv6` replay finished.
+
+Full Cumcraft staging (manifest SHA-256 `6e30b1cac0653ce9fcec8a4e94a59520e897374f322d8442990d721da70c8725`): **39** active server mods with Fabric API 0.169.4, plus a test probe on first boot. Copied managed configs, set FerriteCore's small detector false, accepted BlueMap's download and disabled its web server. Three moving ships, `save-all flush`, clean stop and restart without the probe: **33/29 WARN, no ERROR/FATAL** on the first successful flush run. With the receiver fix included, `releasecheck` repeated this on a fresh world: 32/29 WARN and zero ERROR/FATAL. BlueMap 5.30 reported three idle render threads and three updated maps on each boot (48 Overworld tile files). Nether and End initially had no regions. No client joined that instance. Loaded on both boots: Lithium 0.26.6, C2ME 0.4.2-alpha.0.126, VMP beta.7.238, ServerCore 1.5.21, Voxy Server Side (lss) 0.24.0, REI 26.3.825, Farmer's Delight 3.6.31, SnowRealMagic 26.3.6, EasyAuth 3.5.3 and Spark 1.10.199.
+
+Warnings included remapping and missing optional targets, climate accessor conflicts, Sable's VMP opt-out, missing udev, Servux locales, first schematic directory, DH GC advice, EasyAuth offline advice, Voxy Server Side 0.24.0 disk priority fallback and a 2.014 s first-boot backlog. Fresh suite config reads also print missing-file traces at INFO. Clients logged offline account/Realms failures, narrator and Steam Deck checks; warnings included SDL/audio, PCI/Vulkan probes, optional classes, refmaps, Sodium/Tweakeroo/Iris opt-outs, Lithium rules, REI reload tasks, vanilla missing textures, Flywheel indirect → off under Iris and shader diagnostics. Not warning-free.
+
+### Wave 4
+
 Wave 4 · `5ce18104` → `8d001f3b`. Desktop prepare and build passed. **46/46** Create standalone, **238/238** integrated (+9 since `8d6018f6`), **3/3** restart JVMs (assemble, disassemble, verify; light 14 → 0 → 14). Both checkouts matched at `8d001f3b`. Both patch exports matched their applied sources on each machine. The root ast-grep scan passed.
 
 RX 7700 XT on headless sway (`/dev/dri/renderD128`): **4/4 full client suites passed**. Each used the 26-entry manifest (+2), logged `TETO_GPU_OK` for the 1,001-block flight and finished successfully. Logs: `desktop:~/develop/wave4/` (`*.out` for the commands, `<profile>.log` for each client).
