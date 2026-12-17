@@ -3028,12 +3028,13 @@ index 0000000..c0670e8
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/raycast/RaycastHelperMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/raycast/RaycastHelperMixin.java
 new file mode 100644
-index 0000000..4b42911
+index 0000000..3510220
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/raycast/RaycastHelperMixin.java
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,44 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.raycast;
 +
++import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 +import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 +import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 +import com.zurrtum.create.client.foundation.utility.RaycastHelper;
@@ -3042,6 +3043,7 @@ index 0000000..4b42911
 +import dev.ryanhcode.sable.mixinhelpers.compatibility.create.raycasts.SableRaycastHelper;
 +import net.minecraft.core.BlockPos;
 +import net.minecraft.world.entity.player.Player;
++import net.minecraft.world.level.Level;
 +import net.minecraft.world.phys.Vec3;
 +import org.spongepowered.asm.mixin.Mixin;
 +import org.spongepowered.asm.mixin.injection.At;
@@ -3059,6 +3061,12 @@ index 0000000..4b42911
 +        if (body == null) return add.call(origin, x, y, z);
 +        Vec3 direction = body.logicalPose().transformNormal(new Vec3(x, y, z));
 +        return add.call(origin, direction.x, direction.y, direction.z);
++    }
++
++    @ModifyReturnValue(method = "inGrid", at = @At("RETURN"))
++    private static Vec3 sable$inGrid(Vec3 point, Level level, BlockPos anchor) {
++        var body = Sable.HELPER.getContaining(level, anchor);
++        return body == null ? point : SableRaycastHelper.pose(level, body).transformPositionInverse(point);
 +    }
 +
 +    @Redirect(method = "rayTraceUntil(Lnet/minecraft/world/entity/player/Player;DLjava/util/function/Predicate;)Lcom/zurrtum/create/client/foundation/utility/RaycastHelper$PredicateTraceResult;",

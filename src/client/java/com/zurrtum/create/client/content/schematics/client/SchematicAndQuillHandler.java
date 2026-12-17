@@ -63,8 +63,8 @@ public class SchematicAndQuillHandler {
 
         AABB bb = new AABB(Vec3.atLowerCornerOf(firstPos), Vec3.atLowerCornerOf(secondPos));
         Vec3i vec = selectedFace.getUnitVec3i();
-        Vec3 projectedView = mc.gameRenderer.mainCamera().position();
-        if (bb.contains(projectedView)) {
+        Vec3 eye = RaycastHelper.inGrid(mc.level, firstPos, mc.player.getEyePosition());
+        if (bb.expandTowards(1, 1, 1).inflate(0.45f).contains(eye)) {
             delta *= -1;
         }
 
@@ -167,19 +167,7 @@ public class SchematicAndQuillHandler {
             }
         }
 
-        selectedFace = null;
-        if (secondPos != null) {
-            AABB bb = new AABB(Vec3.atLowerCornerOf(firstPos), Vec3.atLowerCornerOf(secondPos)).expandTowards(1, 1, 1)
-                .inflate(0.45f);
-            Vec3 projectedView = mc.gameRenderer.mainCamera().position();
-            boolean inside = bb.contains(projectedView);
-            PredicateTraceResult result = RaycastHelper.rayTraceUntil(
-                player,
-                70,
-                pos -> inside ^ bb.contains(VecHelper.getCenterOf(pos))
-            );
-            selectedFace = result.missed() ? null : inside ? result.getFacing().getOpposite() : result.getFacing();
-        }
+        selectedFace = secondPos == null ? null : pickSelectionFace(player);
 
         AABB currentSelectionBox = getCurrentSelectionBox();
         if (currentSelectionBox != null) {
@@ -187,6 +175,18 @@ public class SchematicAndQuillHandler {
                 .withFaceTextures(AllSpecialTextures.CHECKERED, AllSpecialTextures.HIGHLIGHT_CHECKERED)
                 .lineWidth(1 / 16.0f).highlightFace(selectedFace);
         }
+    }
+
+    public @Nullable Direction pickSelectionFace(LocalPlayer player) {
+        AABB box = getCurrentSelectionBox().inflate(0.45f);
+        Vec3 eye = player.getEyePosition();
+        Vec3 target = RaycastHelper.getTraceTarget(player, 70, eye);
+        Vec3 start = RaycastHelper.inGrid(player.level(), firstPos, eye);
+        Vec3 end = RaycastHelper.inGrid(player.level(), firstPos, target);
+        boolean inside = box.contains(start);
+        PredicateTraceResult result = RaycastHelper.rayTraceUntil(start, end,
+            pos -> inside ^ box.contains(VecHelper.getCenterOf(pos)));
+        return result == null || result.missed() ? null : inside ? result.getFacing().getOpposite() : result.getFacing();
     }
 
     private AABB getCurrentSelectionBox() {

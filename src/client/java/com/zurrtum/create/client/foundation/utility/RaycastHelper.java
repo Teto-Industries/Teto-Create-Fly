@@ -31,6 +31,11 @@ public class RaycastHelper {
         return rayTraceUntil(origin, target, predicate);
     }
 
+    /** Express a world ray point in the grid containing the selected block. */
+    public static Vec3 inGrid(Level level, BlockPos anchor, Vec3 point) {
+        return point;
+    }
+
     public static Vec3 getTraceTarget(Player player, double range, Vec3 origin) {
         float f = player.getXRot();
         float f1 = player.getYRot();

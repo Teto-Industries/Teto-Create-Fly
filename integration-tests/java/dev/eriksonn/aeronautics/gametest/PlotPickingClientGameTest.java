@@ -3,6 +3,7 @@ package dev.eriksonn.aeronautics.gametest;
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.AllEntityTypes;
 import com.zurrtum.create.client.content.contraptions.ContraptionHandlerClient;
+import com.zurrtum.create.client.content.schematics.client.SchematicAndQuillHandler;
 import com.zurrtum.create.client.foundation.block.BigOutlines;
 import com.zurrtum.create.client.foundation.utility.RaycastHelper;
 import com.zurrtum.create.content.contraptions.ControlledContraptionEntity;
@@ -54,6 +55,16 @@ public final class PlotPickingClientGameTest implements FabricClientGameTest {
                 mc.player.setXRot(0);
                 mc.player.setYRot(0);
                 checkRider(mc, plots.getLast());
+                var selection = new SchematicAndQuillHandler();
+                selection.firstPos = STAND;
+                selection.secondPos = STAND.above(2);
+                if (selection.pickSelectionFace(mc.player) != Direction.SOUTH) {
+                    throw new AssertionError("Unrelated plot reversed world selection exit face");
+                }
+                selection.firstPos = selection.secondPos = plots.getLast();
+                if (selection.pickSelectionFace(mc.player) != Direction.EAST) {
+                    throw new AssertionError("Expected rotated plot selection entry face");
+                }
                 check(mc, plots.getFirst(), plots.getLast(), 0, 0, Direction.NORTH);
                 check(mc, plots.getFirst(), plots.getLast(), Math.PI / 2, 0, Direction.EAST);
                 check(mc, plots.getFirst(), plots.getLast(), 0, 0.4, Direction.NORTH);
