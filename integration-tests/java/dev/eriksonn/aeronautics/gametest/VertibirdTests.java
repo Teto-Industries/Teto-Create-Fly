@@ -8,6 +8,7 @@ import com.zurrtum.create.content.decoration.copycat.CopycatBlockEntity;
 import com.zurrtum.create.content.schematics.SchematicBlockStates;
 import com.zurrtum.create.content.schematics.SchematicItem;
 import com.zurrtum.create.foundation.utility.CreatePaths;
+import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterBlockEntity;
 import dev.simulated_team.simulated.content.entities.diagram.DiagramEntity;
 import dev.simulated_team.simulated.content.entities.honey_glue.HoneyGlueEntity;
 import dev.simulated_team.simulated.index.SimEntityTypes;
@@ -31,7 +32,7 @@ import java.nio.file.Files;
 import java.util.Set;
 
 public final class VertibirdTests {
-    @GameTest
+    @GameTest(maxTicks = 80)
     public void importVertibird(GameTestHelper helper) throws IOException {
         var template = upload(helper.getLevel());
         var level = helper.getLevel();
@@ -46,6 +47,12 @@ public final class VertibirdTests {
             });
             MachineTemplate.place(level, origin, template, true, 269, 140);
             verifyImport(level, origin, template);
+            var keyboard = (LinkedTypewriterBlockEntity) level.getBlockEntity(origin.offset(13, 2, 9));
+            int bindings = keyboard.getTypewriterEntries().getSize();
+            int throttle = level.getSignal(origin.offset(8, 6, 9), Direction.EAST);
+            if (bindings != 10 || throttle != 15) {
+                throw helper.assertionException("VB-01 imported controls: keys=" + bindings + "/10, accumulator=" + throttle + "/15");
+            }
             helper.succeed();
         });
     }

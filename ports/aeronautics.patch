@@ -4387,10 +4387,38 @@ index 55ca9f4..61365e3 100644
          return super.getDrops(state, params);
      }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java
-index 37c1895..1fb6e67 100644
+index 37c1895..8842578 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlockEntity.java
-@@ -306,6 +306,9 @@ public class LinkedTypewriterBlockEntity extends SmartBlockEntity implements Men
+@@ -27,6 +27,7 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
+ import net.minecraft.world.level.Level;
+ import net.minecraft.world.level.block.entity.BlockEntityType;
+ import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.level.storage.ValueInput;
+ import org.jetbrains.annotations.NotNull;
+ import org.jetbrains.annotations.Nullable;
+ import java.util.ArrayList;
+@@ -242,6 +243,19 @@ public class LinkedTypewriterBlockEntity extends SmartBlockEntity implements Men
+         }
+     }
+
++    @Override
++    protected void read(final ValueInput input, final boolean clientPacket) {
++        super.read(input, clientPacket);
++        // NeoForge schematics store these fields at the root, before the port's data envelope.
++        if (clientPacket || input.child("simulated_legacy_data").isPresent()) return;
++        this.typedEntry = input.getStringOr("typedEntry", "");
++        input.listOrEmpty("Keys", LinkedTypewriterEntries.KeyboardEntry.CODEC).stream()
++                .limit(LinkedTypewriterEntries.MAX_BINDINGS).forEach(entry -> {
++                    entry.setLocation(this.getBlockPos());
++                    this.entryMap.setKey(entry.getGLFWKeyCode(), entry);
++                });
++    }
++
+     @Override
+     protected void read(final CompoundTag tag, final HolderLookup.Provider registries, final boolean clientPacket) {
+         super.read(tag, registries, clientPacket);
+@@ -306,6 +320,9 @@ public class LinkedTypewriterBlockEntity extends SmartBlockEntity implements Men
          if (simulate) {
              return true;
          }
@@ -4846,6 +4874,35 @@ index b20e1bb..3b06cec 100644
              return;
          }
 
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/redstone_accumulator/RedstoneAccumulatorBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/redstone_accumulator/RedstoneAccumulatorBlockEntity.java
+index abb29c8..9a402df 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/redstone_accumulator/RedstoneAccumulatorBlockEntity.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/redstone_accumulator/RedstoneAccumulatorBlockEntity.java
+@@ -23,6 +23,7 @@ import net.minecraft.world.level.block.Block;
+ import net.minecraft.world.level.block.entity.BlockEntityType;
+ import net.minecraft.world.level.block.state.BlockState;
+ import net.minecraft.world.phys.Vec3;
++import net.minecraft.world.level.storage.ValueInput;
+ import org.jetbrains.annotations.NotNull;
+
+ import java.util.List;
+@@ -92,6 +93,16 @@ public class RedstoneAccumulatorBlockEntity extends SmartBlockEntity implements
+         this.lerpedState.chase(this.outputSignal, 0.4, LerpedFloat.Chaser.EXP);
+     }
+
++    @Override
++    protected void read(final ValueInput input, final boolean clientPacket) {
++        super.read(input, clientPacket);
++        // NeoForge schematics store these fields at the root, before the port's data envelope.
++        if (clientPacket || input.child("simulated_legacy_data").isPresent()) return;
++        this.outputSignal = input.getIntOr("OutputSignal", 0);
++        this.delayTicks = input.getIntOr("DelayTicks", 0);
++        this.lerpedState.chase(this.outputSignal, 0.4, LerpedFloat.Chaser.EXP);
++    }
++
+     @Override
+     protected void read(final CompoundTag tag, final HolderLookup.Provider registries, final boolean clientPacket) {
+         this.outputSignal = tag.getIntOr("OutputSignal", 0);
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/rope/strand/server/ServerRopeStrand.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/rope/strand/server/ServerRopeStrand.java
 index e3a6296..96609e1 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/rope/strand/server/ServerRopeStrand.java
