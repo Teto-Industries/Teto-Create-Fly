@@ -200,6 +200,52 @@ index a734d81..b2996e3 100644
 
                  level.updatePOIOnBlockStateChange(block, chunk.getBlockState(block), airState);
                  chunk.setBlockState(block, airState, Block.UPDATE_MOVE_BY_PISTON);
+diff --git a/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelLiftProvider.java b/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelLiftProvider.java
+index 0233bb3..7f12eed 100644
+--- a/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelLiftProvider.java
++++ b/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelLiftProvider.java
+@@ -17,6 +17,8 @@ import org.joml.Vector3dc;
+
+ import java.util.Collection;
+ import java.util.List;
++import java.util.Map;
++import java.util.HashMap;
+ import java.util.Set;
+
+ public interface BlockSubLevelLiftProvider {
+@@ -43,6 +45,15 @@ public interface BlockSubLevelLiftProvider {
+         DRAG.set(0, 0, 0);
+     }
+
++    static Map<BlockPos, LiftProviderGroup> indexGroups(List<LiftProviderGroup> groups) {
++        if (groups.isEmpty()) return Map.of();
++        var index = new HashMap<BlockPos, LiftProviderGroup>();
++        for (var group : groups) {
++            for (var pos : group.positions()) index.put(pos, group);
++        }
++        return index;
++    }
++
+     static List<LiftProviderGroup> groupLiftProviders(final Collection<LiftProviderContext> liftProviders) {
+         final List<LiftProviderGroup> groups = new ObjectArrayList<>();
+         final Set<BlockPos> positions = new ObjectOpenHashSet<>(liftProviders.size());
+@@ -51,12 +62,14 @@ public interface BlockSubLevelLiftProvider {
+             positions.add(liftProvider.pos);
+         }
+
+-        while (!positions.isEmpty()) {
++        // Restarting a hash iterator for every isolated provider also rescans empty buckets.
++        for (var provider : liftProviders) {
++            if (!positions.contains(provider.pos())) continue;
+             // run a flood-fill
+             final Set<BlockPos> groupBlocks = new ObjectOpenHashSet<>();
+             final List<BlockPos> toVisit = new ObjectArrayList<>();
+
+-            toVisit.add(positions.iterator().next());
++            toVisit.add(provider.pos());
+
+             while (!toVisit.isEmpty()) {
+                 final BlockPos pos = toVisit.removeLast();
 diff --git a/src/main/java/dev/ryanhcode/sable/api/physics/mass/MassData.java b/src/main/java/dev/ryanhcode/sable/api/physics/mass/MassData.java
 index ba4c8fa..5df2ccf 100644
 --- a/src/main/java/dev/ryanhcode/sable/api/physics/mass/MassData.java
@@ -5349,6 +5395,53 @@ index ed22a72..f98160f 100644
              this.interpolator.getSampleAt(state.mostRecentInterpolationTick, this.logicalPose());
              this.interpolator.getSampleAt(state.lastInterpolationTick, this.lastPose);
          }
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/ServerSubLevel.java b/src/main/java/dev/ryanhcode/sable/sublevel/ServerSubLevel.java
+index 4999bb4..c04fc0d 100644
+--- a/src/main/java/dev/ryanhcode/sable/sublevel/ServerSubLevel.java
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/ServerSubLevel.java
+@@ -330,19 +330,11 @@ public class ServerSubLevel extends SubLevel implements PhysicsPipelineBody {
+             final Vector3d angularImpulse = new Vector3d();
+
+             final List<BlockSubLevelLiftProvider.LiftProviderGroup> groups = trackForces ? BlockSubLevelLiftProvider.groupLiftProviders(liftProviders) : List.of();
++            final var groupsByPos = BlockSubLevelLiftProvider.indexGroups(groups);
+
+             // main sub-level lift & drag
+             for (final BlockSubLevelLiftProvider.LiftProviderContext context : liftProviders) {
+-                BlockSubLevelLiftProvider.LiftProviderGroup group = null;
+-
+-                // TODO: don't do this, bad for performance
+-                for (final BlockSubLevelLiftProvider.LiftProviderGroup g : groups) {
+-                    if (g.positions().contains(context.pos())) {
+-                        group = g;
+-                        break;
+-                    }
+-                }
+-
++                final var group = groupsByPos.get(context.pos());
+                 ((BlockSubLevelLiftProvider) context.state().getBlock()).sable$contributeLiftAndDrag(context, this, null, timeStep, linearVelocity, angularVelocity, linearImpulse, angularImpulse, group);
+             }
+
+@@ -365,18 +357,10 @@ public class ServerSubLevel extends SubLevel implements PhysicsPipelineBody {
+
+                     contraption.sable$getLocalPose(localContraptionPose, physicsSystem.getPartialPhysicsTick());
+                     final List<BlockSubLevelLiftProvider.LiftProviderGroup> contraptionGroups = trackForces ? BlockSubLevelLiftProvider.groupLiftProviders(contraptionProviders) : List.of();
++                    final var contraptionGroupsByPos = BlockSubLevelLiftProvider.indexGroups(contraptionGroups);
+
+                     for (final BlockSubLevelLiftProvider.LiftProviderContext context : contraptionProviders) {
+-                        BlockSubLevelLiftProvider.LiftProviderGroup group = null;
+-
+-                        // TODO: don't do this
+-                        for (final BlockSubLevelLiftProvider.LiftProviderGroup g : contraptionGroups) {
+-                            if (g.positions().contains(context.pos())) {
+-                                group = g;
+-                                break;
+-                            }
+-                        }
+-
++                        final var group = contraptionGroupsByPos.get(context.pos());
+                         ((BlockSubLevelLiftProvider) context.state().getBlock())
+                                 .sable$contributeLiftAndDrag(context, this, localContraptionPose, timeStep, linearVelocity, angularVelocity, linearImpulse, angularImpulse, group);
+                     }
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/plot/ClientLevelPlot.java b/src/main/java/dev/ryanhcode/sable/sublevel/plot/ClientLevelPlot.java
 index 221a89d..448654a 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/plot/ClientLevelPlot.java

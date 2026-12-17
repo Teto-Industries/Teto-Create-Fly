@@ -2,6 +2,7 @@ package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.AllBlocks;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
+import dev.ryanhcode.sable.api.block.BlockSubLevelLiftProvider;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
@@ -10,6 +11,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import org.joml.Vector3d;
@@ -17,6 +19,24 @@ import org.joml.Vector3d;
 import java.util.List;
 
 public final class SailPhysicsTests {
+    @GameTest
+    public void disconnectedSailsAccumulateForcesSeparately(GameTestHelper helper) {
+        var sail = AllBlocks.SAIL.white().defaultBlockState();
+        var providers = java.util.stream.IntStream.range(0, 1024)
+                .mapToObj(i -> new BlockSubLevelLiftProvider.LiftProviderContext(
+                        new BlockPos(i / 2 * 3, 0, i % 2), sail, Vec3.ZERO)).toList();
+        var groups = BlockSubLevelLiftProvider.groupLiftProviders(providers);
+        var index = BlockSubLevelLiftProvider.indexGroups(groups);
+        if (groups.size() != 512 || index.size() != providers.size()) throw helper.assertionException("Lost sails");
+        for (var provider : providers) {
+            var group = index.get(provider.pos());
+            if (group == null || group.positions().size() != 2 || !group.positions().contains(provider.pos())) {
+                throw helper.assertionException("Wrong lift group at " + provider.pos());
+            }
+        }
+        helper.succeed();
+    }
+
     @GameTest(maxTicks = 100)
     public void createSailLiftReversesWithFacing(GameTestHelper helper) {
         PhysicsTestChunk.run(helper, 4, fixture -> createSailLiftReversesWithFacing(helper, fixture));
