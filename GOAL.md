@@ -1,51 +1,36 @@
 # Teto Create Fly
 
-Maintain Teto Create Fly on `aeronautics/26.3` for Fabric 26.3, including the Cumcraft integration. Backport isolated fixes in both directions. Preserve the `create` ID, namespaces and save formats; build full and server jars from the same commit.
+Maintain Teto Create Fly for Fabric 26.3 on `aeronautics/26.3` as Cumcraft’s long-lived integration branch. Backport isolated fixes both ways.
+Preserve `create`, namespaces and saves. Build regular and server jars from the same commit.
 
-## What counts as done
+## Done means playable parity
+Players can build, automate, pilot, crash, repair, save and recover the same machines as on the [references](docs/parity.md), solo and on a dedicated server.
+No lost or duplicated items, ghost blocks, stuck passengers, orphan bodies or broken links. Record known differences; compilation is not parity.
 
-Players can build, pilot, crash, repair, save and recover the same machines as on the [references](docs/parity.md), solo and on a dedicated server. No loss, duplication, ghost blocks, stuck passengers or orphan bodies.
+## Owners
+- Create Fly: `src/main` common; `src/client` rendering, Ponder and Flywheel. No hard Sable dependency or client classes on dedicated servers.
+- [Sable](ports/sable.patch): plots, transforms, collision, physics sync and persistence. Plot addresses are not physical positions.
+- [Suite](ports/aeronautics.patch): Simulated assembly, controls and docking; Aeronautics lift/propulsion; Offroad vehicles. Server owns motion/inventory; clients interpolate.
+- [Integration tests](integration-tests/java) stay in the GameTest mod. Cumcraft owns the manifest and deployment.
 
-## Ownership and layout
+## Work and verify
+Minecraft 26.3, Java 25, Loader 0.20.1, Fabric API 0.168.0+26.3. Follow [AGENTS.md](AGENTS.md).
+Use Bash on `desktop` in a separate checkout with empty run dirs. Review the EULA before tasks accepting it. Never test in production.
+Run `scripts/dev prepare` then `scripts/dev build`. Reproduce, fix the owner, add a regression and record paired evidence in [fixes](docs/fixes.md).
+Edit ports in `.suite/<name>`; mark new sources with `git add -N` there. From root export:
+`git -C .suite/<name> -c diff.suppressBlankEmpty=true diff HEAD > ports/<name>.patch`
+Review hunks; no assets, binaries, generated runs or secrets. Preserve work before replacing stale checkouts.
 
-- Teto Create Fly: `src/main` for common code, `src/client` for rendering, Ponder and Flywheel. No hard Sable dependency or client types on dedicated servers.
-- [Sable patch](ports/sable.patch): plots, transforms, collision, physics sync and persistence. Plot addresses are not physical positions.
-- [Aeronautics patch](ports/aeronautics.patch): Simulated assembly, controls and docking; Aeronautics lift and propulsion; Offroad vehicles. The server owns motion and inventory; clients interpolate.
-- [Integration tests](integration-tests/java) run only in the GameTest mod. Cumcraft owns deployment and the actual pack manifest.
-
-## Development loop
-
-Minecraft 26.3, Java 25, Loader 0.20.1, Fabric API 0.168.0+26.3 (build and release target). Use Bash in a separate checkout on `desktop`; follow [GPU and test rules](AGENTS.md). Review Minecraft’s EULA first: test tasks set acceptance. Start with empty run directories, never production.
-
-| Command | Purpose |
-|---|---|
-| `scripts/dev prepare` | Fetch pinned ports in `.suite/` and verify both patches. |
-| `scripts/dev build` | Build Teto Create Fly → Sable → Aeronautics bundle and compile integrated tests. |
-| `scripts/dev create-server` / `scripts/dev server` | Standalone / integrated GameTests. |
-| `scripts/dev client` | Client scenarios on a display. |
-| `scripts/dev smoke` / `scripts/dev client-smoke` | Packaged dedicated server / client render loop. |
-| `scripts/restart` / `scripts/restart churn` | Three JVMs / repeated cargo assembly. |
-| `scripts/pair` | Two observers; optional modes: `ride`, `soak`, `fleet`, `fleet-soak`. |
-| `python3 -m unittest discover -s tests` | Staging tests. |
-
-Reproduce the smallest failure, fix its owner, then rerun focused, full and packaged checks. Inspect logs under `.suite/aeronautics/aeronautics/build/`; don’t refresh snapshots to hide mismatches.
-
-Edit ports in `.suite/<name>`. Use `git add -N` there for new sources, then from the root export `git -C .suite/<name> -c diff.suppressBlankEmpty=true diff HEAD > ports/<name>.patch`. Review every hunk; exclude assets, binaries, generated runs and secrets. Save changes before moving stale checkouts aside and rerunning prepare.
-
-## Current status
-
-[Alpha 7 · `da6c3215`](docs/fixes.md#current-verification-snapshot): 46/46 standalone, 207/207 integrated, restart 3/3. RX 7700 XT suites passed on vanilla, Sodium/Voxy and Iris/Voxy before the final server review. The community VB-01 schematic passed import and powered takeoff from a held start, not a piloted mission.
-
-## Release gates
-
-1. Compare identical fixtures on pinned references, Teto Create Fly alone and the stack. Record build hashes, environment and state changes.
-2. Soak production-sized moving factories, aircraft, trains and vehicles with two real clients. Check late join, unload, restart, tick and frame tails, memory and bandwidth.
-3. Validate [Cumcraft profiles and rollback](docs/migration.md) with deployment configs and resources. Rehearse the current build on an independent world copy and prove the old restore before cutover.
+## Cumcraft release gates — all required
+1. Compare identical fixtures on pinned references, Create alone and the stack. Record hashes, environment and state changes.
+2. Run `scripts/dev` modes `create-server`, `server`, `client`, `smoke`, `client-smoke`; `scripts/restart` including churn; `python3 -m unittest discover -s tests`.
+3. Run `scripts/pair` and soak production-scale moving factories, aircraft, trains and vehicles with two real clients. Check rejoin, unload, restart, tick/frame tails, memory and bandwidth.
+4. Follow [migration](docs/migration.md): actual configs/resources, matched standalone jars, server and every client profile. Prefer a new world.
+5. Freeze and checksum the full deployment; prove the old restore and rehearse the candidate on an independent copy. Compare player data, inventories, machines and rail graphs after restart.
+6. Stop on discrepancies. Promote only after approval and isolated smoke checks. Roll back the complete matching snapshot, never downgrade a modified save.
 
 ## Sources and credits
-
 Members of the upstream teams have cleared our porting and bug-fix work. Thanks to the teams behind:
-
 - [Create](https://github.com/Creators-of-Create/Create), [Create Fly](https://github.com/ZurrTum/Create-Fly), Flywheel, Vanillin and Ponder ([bundled notices](licenses)).
 - [Sable](https://github.com/ryanhcode/sable) and [LyXith’s Fabric port](https://github.com/LyXith/sable-port) ([PolyForm Shield](https://github.com/ryanhcode/sable/blob/main/LICENSE.md)).
 - [Simulated, Aeronautics and Offroad](https://github.com/Creators-of-Aeronautics/Simulated-Project) and [LyXith’s Fabric port](https://github.com/LyXith/create-aeronautics-fly) ([code and asset notices](https://github.com/LyXith/create-aeronautics-fly/blob/943753a38209dde0f24eaeacc89240772d9e5581/LICENSE.md)).
