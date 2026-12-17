@@ -2,6 +2,22 @@
 
 ## Current verification snapshot
 
+Wave 3A · `4e908ba7` → `5ec148ef`. Desktop build, **46/46** Create standalone, **217/217** integrated (+8), restart **3/3** (14 → 0 → 14). Logs: `desktop:~/develop/wave3a/`. Compatibility reference: `sable-neoforge-1.21.1-2.0.6.jar` (code comparison, not a paired gameplay run). Local patches on LyXith Sable `113035f3` and Aeronautics `943753a3`; no upstream PRs opened.
+
+RX 7700 XT, headless sway, OpenGL: **4/4 full runs passed** (`vanilla-final`, `low-final`, `voxy-opengl` with Iris 1.11.7, `dh-opengl` with Iris 1.12.3). The 23-entry manifest includes the camera, picking and toolbox checks. All four logged `TETO_GPU_OK` on the 1,001-block flight. Vanilla and low used Flywheel indirect; both Iris runs used shader fallback. These are suite exits, not error-free logs: Voxy still reports `inIceCaves` and falls back to its normal pipeline, and DH logs `stmt pointer is closed` in the regen queue. Both signatures also occur in `wave2br`. Both port exports, `scripts/dev prepare` and the root ast-grep scan passed.
+
+| Teto commit | Owner / extraction point | Reproduction and regression |
+|---|---|---|
+| `4c2e2d3d` | Teto `BlockEntityStorage` | `ShaftClientGameTest` throws during update, relight and skip decisions. Only the failed member loses ownership; no retry on the next frame. |
+| `5a826218` `2be283e7` | Sable `fluid_tank_heating`, `lectern_controller` and `LecternControllerBlockEntityExtension` | `SurvivalTransferTests` moves either heater or tank, checks passive priority and two plots, then transfers an occupied lectern both ways and counts one bound controller on break. |
+| `7505b058` `35559e93` | Sable `toolbox`, `super_glue` | `ToolboxClientGameTest` checks key and overlay reach. `TetoGameTests` finds two physically overlapping glue entities but crops just one per grid at translation, yaw and pitch. |
+| `4c13ea12` | Sable `raycasts/SableRaycastHelper`, `raycast`, `big_outlines_interaction`, `ContraptionHandlerClientMixin` | `PlotPickingClientGameTest` checks mounted aim, scaled nearest hit, local-only DDA, clamped conveyor shapes, obstruction distance and contraption dispatch. |
+| `846db713` `5ec148ef` | Sable `contraptions` collider mixins, `Matrix3dAccessor`, `AbstractContraptionEntityMixin` | `ContraptionPhysicsTests` compares cargo contact and bounce, saves a seated server player and disassembles a moving pitched deck. `PlotSailClientGameTest` checks clipping correction, player contact and client disassembly. |
+| `b1375301` | Sable `BlockEntityRenderDispatcherMixin`, `blaze_burner`, `render_fixes`, `ValueBoxMixin`; Aeronautics `create_sublevel` | `PlotCameraClientGameTest` checks belt camera and cargo, filter/link states, depot billboard, burner aim, outline snap and scaled ValueBox. Wave 2 already scopes `PlotBlockEntities.submit` to the local eye, including `DepotRenderer.renderItem`; a second depot transform would undo that contract. Removed chain/link compensation and the second ValueBox owner. |
+| `5cb4a8ef` `2151adf0` `e175850c` | Sable `flywheel`, `LevelPlot`, `funnels`, `RedstoneLinkNetworkHandlerMixin` | `MobileFactoryTests` checks impulse sign, braking, repeated updates, saved speed and removal; front/back items and packages on rotated funnels; and link centers at range ±⅛ block and exactly at range. |
+
+### Earlier Wave 2B review
+
 Wave 2B review · `3bb66892` → `7bf5b175`. Desktop build, 46/46 standalone, 209/209 integrated and restart 3/3 (14 → 0 → 14). RX 7700 XT, headless sway, OpenGL: **5/5** full client runs passed. `desktop:~/develop/wave2br/{vanilla-indirect,vanilla-instancing,low,voxy-opengl,dh-opengl}.log` each reached the last belt test, mixed plots and the 1,001-block flight. The manifest has 20 entries, not 20 individually scored results. Voxy/Iris 1.11.7 and DH/Iris 1.12.3 exercised fallback, not Flywheel. The separate Voxy `inIceCaves` compiler error remains. Both patches verified; local fixes, no upstream PRs opened.
 
 - Aeronautics `943753a3`: `10e6b3a8` (`AeronauticsClient`) and `6d930603` (`SimulatedClient`) retain the residual renderers. The mixed fixture checks one barrel, two bellows and one hovered outline without a second cog or handle.
