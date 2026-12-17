@@ -4,6 +4,7 @@ import com.zurrtum.create.content.contraptions.minecart.capability.CapabilityMin
 import com.zurrtum.create.content.equipment.armor.CardboardArmorHandler;
 import com.zurrtum.create.content.equipment.armor.DivingBootsItem;
 import com.zurrtum.create.content.equipment.toolbox.ToolboxHandler;
+import com.zurrtum.create.content.redstone.link.controller.LinkedControllerServerHandler;
 import com.zurrtum.create.foundation.block.NeighborUpdateListeningBlock;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -11,6 +12,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -48,6 +50,12 @@ public abstract class ServerLevelMixin extends Level {
             seed,
             maxChainedNeighborUpdates
         );
+    }
+
+    // Also covers dimension transfers (including the end credits) before the player changes level.
+    @Inject(method = "removePlayerImmediately", at = @At("HEAD"))
+    private void releaseControllers(ServerPlayer player, Entity.RemovalReason reason, CallbackInfo ci) {
+        LinkedControllerServerHandler.releaseAll(player);
     }
 
     @Inject(method = "tickNonPassenger(Lnet/minecraft/world/entity/Entity;)V", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;tick()V"))

@@ -1311,7 +1311,7 @@ public class AllHandle {
             UUID uniqueID = player.getUUID();
             BlockPos pos = player.blockPosition();
 
-            if (player.isSpectator() && packet.press()) {
+            if (packet.press() && (player.isSpectator() || !player.isAlive() || player.hasDisconnected())) {
                 return;
             }
 

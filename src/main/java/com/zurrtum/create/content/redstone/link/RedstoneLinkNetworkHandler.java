@@ -4,6 +4,7 @@ import com.mojang.serialization.Codec;
 import com.zurrtum.create.Create;
 import com.zurrtum.create.catnip.data.Couple;
 import com.zurrtum.create.catnip.levelWrappers.WorldHelper;
+import com.zurrtum.create.content.redstone.link.controller.LinkedControllerServerHandler.ManualFrequencyEntry;
 import com.zurrtum.create.infrastructure.config.AllConfigs;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.Item;
@@ -93,7 +94,28 @@ public class RedstoneLinkNetworkHandler {
             networksIn(world).remove(actor.getNetworkKey());
             return;
         }
-        updateNetworkOf(world, actor);
+        if (actor instanceof ManualFrequencyEntry controller) {
+            refreshAfterControllerDeparture(world, network, controller);
+        } else {
+            updateNetworkOf(world, actor);
+        }
+    }
+
+    private void refreshAfterControllerDeparture(
+        LevelAccessor world, Set<IRedstoneLinkable> network, ManualFrequencyEntry controller
+    ) {
+        globalPowerVersion.incrementAndGet();
+        for (var receiver : network) {
+            if (!receiver.isListening() || !receiver.isAlive()) continue;
+            if (!controller.previouslyReached(receiver) && !withinRange(controller, receiver)) continue;
+            int power = 0;
+            for (var source : network) {
+                if (source.isListening() || !source.isAlive() || !withinRange(receiver, source)) continue;
+                if (source instanceof ManualFrequencyEntry other) other.observeReceiver(receiver, true);
+                power = Math.max(power, source.getTransmittedStrength());
+            }
+            receiver.setReceivedStrength(power);
+        }
     }
 
     public void updateNetworkOf(LevelAccessor world, IRedstoneLinkable actor) {
@@ -112,6 +134,9 @@ public class RedstoneLinkNetworkHandler {
                 continue;
             }
 
+            if (actor.isListening() && other instanceof ManualFrequencyEntry controller) {
+                controller.observeReceiver(actor, true);
+            }
             if (power < 15) {
                 power = Math.max(other.getTransmittedStrength(), power);
             }
@@ -127,6 +152,7 @@ public class RedstoneLinkNetworkHandler {
 
         for (IRedstoneLinkable other : network) {
             if (other != actor && other.isListening() && withinRange(actor, other)) {
+                if (actor instanceof ManualFrequencyEntry controller) controller.observeReceiver(other, true);
                 other.setReceivedStrength(power);
             }
         }

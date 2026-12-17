@@ -1588,15 +1588,16 @@ index 5d5c586..0000000
 -}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/MovingRedstoneLinksMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/MovingRedstoneLinksMixin.java
 new file mode 100644
-index 0000000..b428875
+index 0000000..1530d19
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/MovingRedstoneLinksMixin.java
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,90 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create;
 +
 +import com.zurrtum.create.Create;
 +import com.zurrtum.create.content.redstone.link.IRedstoneLinkable;
 +import com.zurrtum.create.content.redstone.link.RedstoneLinkNetworkHandler;
++import com.zurrtum.create.content.redstone.link.controller.LinkedControllerServerHandler.ManualFrequencyEntry;
 +import com.zurrtum.create.infrastructure.config.AllConfigs;
 +import dev.ryanhcode.sable.Sable;
 +import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
@@ -1629,18 +1630,18 @@ index 0000000..b428875
 +            if (links.size() < 2) continue;
 +            boolean moved = false;
 +            var firstGrid = Sable.HELPER.getContaining(level, links.iterator().next().getLocation());
-+            boolean mixed = false;
++            boolean movable = false;
 +            for (var link : links) {
 +                var pos = link.getLocation();
 +                var grid = Sable.HELPER.getContaining(level, pos);
-+                mixed |= grid != firstGrid;
++                movable |= grid != firstGrid || link instanceof ManualFrequencyEntry;
 +                // Held controller entries move without notifying the network, even in the world.
 +                var center = Vec3.atCenterOf(pos);
 +                if (grid != null) center = grid.logicalPose().transformPosition(center);
 +                sable$current.put(link, center);
 +                moved |= !center.equals(sable$previous.get(link));
 +            }
-+            if (mixed && moved) sable$refreshReceivers(level, links);
++            if (movable && moved) sable$refreshReceivers(level, links);
 +        }
 +        var old = sable$previous;
 +        sable$previous = sable$current;
@@ -1670,6 +1671,10 @@ index 0000000..b428875
 +                    changed |= !sable$previous.containsKey(source) || !sable$previous.containsKey(receiver)
 +                            || reachable != (oldFrom.distanceToSqr(oldTo) < range * range);
 +                }
++                if (source instanceof ManualFrequencyEntry controller) {
++                    changed |= controller.previouslyReached(receiver) != reachable;
++                    controller.observeReceiver(receiver, reachable);
++                }
 +                if (reachable) power = Math.max(power, source.getTransmittedStrength());
 +            }
 +            // updateNetworkOf would broadcast this receiver's result to unrelated nearby listeners.
@@ -1678,7 +1683,7 @@ index 0000000..b428875
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/RedstoneLinkNetworkHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/RedstoneLinkNetworkHandlerMixin.java
-index c719bb8..fbc8dcc 100644
+index c719bb8..cd8eb49 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/RedstoneLinkNetworkHandlerMixin.java
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/RedstoneLinkNetworkHandlerMixin.java
 @@ -6,7 +6,6 @@ import com.llamalad7.mixinextras.sugar.Local;
@@ -1689,7 +1694,21 @@ index c719bb8..fbc8dcc 100644
  import net.minecraft.world.level.Level;
  import net.minecraft.world.level.LevelAccessor;
  import net.minecraft.world.phys.Vec3;
-@@ -56,19 +55,19 @@ public class RedstoneLinkNetworkHandlerMixin {
+@@ -42,12 +41,8 @@ import org.spongepowered.asm.mixin.injection.At;
+ @Mixin(targets = "com.zurrtum.create.content.redstone.link.RedstoneLinkNetworkHandler")
+ public class RedstoneLinkNetworkHandlerMixin {
+
+-    /**
+-     * 目标方法是 {@code updateNetworkOf} 里被调用的 static 方法，回调与目标方法（非 static）保持一致即可；
+-     * {@code world} 由 {@code @Local(argsOnly = true)} 从 {@code updateNetworkOf} 的入参捕获。
+-     */
+     @WrapOperation(
+-            method = "updateNetworkOf",
++            method = {"updateNetworkOf", "refreshAfterControllerDeparture"},
+             at = @At(
+                     value = "INVOKE",
+                     target = "Lcom/zurrtum/create/content/redstone/link/RedstoneLinkNetworkHandler;withinRange(Lcom/zurrtum/create/content/redstone/link/IRedstoneLinkable;Lcom/zurrtum/create/content/redstone/link/IRedstoneLinkable;)Z"
+@@ -56,19 +51,19 @@ public class RedstoneLinkNetworkHandlerMixin {
      private boolean sable$poseAwareRangeCheck(final IRedstoneLinkable from, final IRedstoneLinkable to,
                                                final Operation<Boolean> original,
                                                @Local(argsOnly = true) final LevelAccessor world) {

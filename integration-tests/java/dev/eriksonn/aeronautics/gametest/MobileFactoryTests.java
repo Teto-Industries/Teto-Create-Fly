@@ -61,6 +61,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -71,7 +72,9 @@ import org.joml.Vector3dc;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 public final class MobileFactoryTests {
     @GameTest(maxTicks = 120)
@@ -392,6 +395,7 @@ public final class MobileFactoryTests {
         final BlockPos pos;
         final Couple<Frequency> key;
         int power;
+        int updates;
 
         ControllerReceiver(BlockPos pos, Item channel) {
             this.pos = pos;
@@ -399,7 +403,7 @@ public final class MobileFactoryTests {
         }
 
         public int getTransmittedStrength() { return 0; }
-        public void setReceivedStrength(int value) { power = value; }
+        public void setReceivedStrength(int value) { power = value; updates++; }
         public boolean isListening() { return true; }
         public boolean isAlive() { return true; }
         public Couple<Frequency> getNetworkKey() { return key; }
@@ -427,7 +431,6 @@ public final class MobileFactoryTests {
             if (receiver.power != 15) throw helper.assertionException("Nearby controller did not power receiver");
             var nearby = LinkedControllerServerHandler.receivedInputs.get(level).get(second.getUUID()).iterator().next();
             LinkedControllerServerHandler.receivePressed(level, near, second.getUUID(), keys, false);
-            network.updateNetworkOf(level, nearby);
             if (receiver.power != 0 || members.size() != 2 || members.contains(nearby)) {
                 throw helper.assertionException("Release did not leave exactly the distant transmitter");
             }
@@ -437,6 +440,84 @@ public final class MobileFactoryTests {
             network.removeFromNetwork(level, receiver);
             level.getServer().getPlayerList().remove(first);
             level.getServer().getPlayerList().remove(second);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void controllerReleaseOnlyTouchesOldAndCurrentRange(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var network = Create.REDSTONE_LINK_NETWORK_HANDLER;
+        var origin = helper.absolutePos(new BlockPos(1, 1, 1));
+        int distance = AllConfigs.server().logistics.linkRange.get() + 5;
+        var old = new ControllerReceiver(origin, Items.PAPER);
+        var current = new ControllerReceiver(origin.east(distance), Items.PAPER);
+        var remote = new ControllerReceiver(origin.west(distance), Items.PAPER);
+        var player = UUID.randomUUID();
+        var keys = List.of(old.key);
+        var receivers = List.of(old, current, remote);
+        try {
+            receivers.forEach(receiver -> network.addToNetwork(level, receiver));
+            LinkedControllerServerHandler.receivePressed(level, old.pos, player, keys, true);
+            if (old.power != 15) throw helper.assertionException("First receiver not powered");
+            receivers.forEach(receiver -> receiver.updates = 0);
+            LinkedControllerServerHandler.receivePressed(level, current.pos, player, keys, true);
+            LinkedControllerServerHandler.receivePressed(level, current.pos, player, keys, false);
+            if (old.power != 0 || current.power != 0 || current.updates != 1 || remote.updates != 0) {
+                throw helper.assertionException("Wrong departure updates: " + old.updates + ", "
+                        + current.updates + ", " + remote.updates);
+            }
+        } finally {
+            LinkedControllerServerHandler.receivePressed(level, current.pos, player, keys, false);
+            receivers.forEach(receiver -> network.removeFromNetwork(level, receiver));
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void controllerExpiresOnDisconnect(GameTestHelper helper) {
+        checkControllerDeparture(helper, Items.FEATHER, ServerPlayer::disconnect);
+    }
+
+    @GameTest
+    public void controllerExpiresOnDeath(GameTestHelper helper) {
+        checkControllerDeparture(helper, Items.BONE, player -> {
+            player.kill(helper.getLevel());
+            if (player.isAlive()) throw helper.assertionException("Controller player did not die");
+        });
+    }
+
+    @GameTest
+    public void controllerExpiresOnDimensionChange(GameTestHelper helper) {
+        checkControllerDeparture(helper, Items.GHAST_TEAR, player -> {
+            var nether = helper.getLevel().getServer().getLevel(Level.NETHER);
+            if (nether == null || !player.teleportTo(nether, 0, 100, 0, Set.of(), 0, 0, false)
+                    || player.level() != nether) {
+                throw helper.assertionException("Player did not change dimensions");
+            }
+        });
+    }
+
+    private static void checkControllerDeparture(GameTestHelper helper, Item channel, Consumer<ServerPlayer> depart) {
+        var level = helper.getLevel();
+        var network = Create.REDSTONE_LINK_NETWORK_HANDLER;
+        var player = joinControllerPlayer(level, "ctrl_lifecycle");
+        var id = player.getUUID();
+        var receiver = new ControllerReceiver(player.blockPosition(), channel);
+        var keys = List.of(receiver.key);
+        try {
+            network.addToNetwork(level, receiver);
+            LinkedControllerServerHandler.receivePressed(level, receiver.pos, id, keys, true);
+            if (receiver.power != 15) throw helper.assertionException("Player did not power receiver");
+            depart.accept(player);
+            if (receiver.power != 0 || network.getNetworkOf(level, receiver).size() != 1
+                    || LinkedControllerServerHandler.receivedInputs.get(level).containsKey(id)) {
+                throw helper.assertionException("Old-level input survived departure");
+            }
+        } finally {
+            LinkedControllerServerHandler.receivePressed(level, receiver.pos, id, keys, false);
+            network.removeFromNetwork(level, receiver);
+            level.getServer().getPlayerList().remove(player);
         }
         helper.succeed();
     }
@@ -465,6 +546,10 @@ public final class MobileFactoryTests {
             });
             helper.runAfterDelay(15, () -> {
                 if (receiver.getReceivedSignal() != 15) throw helper.assertionException("Held input did not reconnect");
+                // Both packets run before another physics tick can observe the move.
+                LinkedControllerServerHandler.receivePressed(level, far, player, keys, true);
+                LinkedControllerServerHandler.receivePressed(level, far, player, keys, false);
+                if (receiver.getReceivedSignal() != 0) throw helper.assertionException("Batched release left plot powered");
                 helper.succeed();
             });
         });
