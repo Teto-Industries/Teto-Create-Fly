@@ -21,6 +21,8 @@ import com.zurrtum.create.content.logistics.box.PackageItem;
 import com.zurrtum.create.content.processing.basin.BasinBlockEntity;
 import com.zurrtum.create.content.redstone.displayLink.DisplayLinkBlockEntity;
 import com.zurrtum.create.content.redstone.link.IRedstoneLinkable;
+import com.zurrtum.create.content.redstone.link.RedstoneLinkBlock;
+import com.zurrtum.create.content.redstone.link.RedstoneLinkBlockEntity;
 import com.zurrtum.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency;
 import com.zurrtum.create.content.redstone.nixieTube.NixieTubeBlockEntity;
 import com.zurrtum.create.infrastructure.config.AllConfigs;
@@ -337,6 +339,45 @@ public final class MobileFactoryTests {
             }
             helper.succeed();
         });
+    }
+
+    @GameTest(maxTicks = 120)
+    public void movingReceiverLosesAndRegainsConstantSignal(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 230, fixture -> {
+            var level = helper.getLevel();
+            var rig = platform(helper, fixture, 230);
+            var link = AllBlocks.REDSTONE_LINK.defaultBlockState().setValue(BlockStateProperties.FACING, Direction.UP);
+            level.setBlockAndUpdate(rig.destination().below(), Blocks.REDSTONE_BLOCK.defaultBlockState());
+            level.setBlockAndUpdate(rig.destination(), link);
+            level.setBlockAndUpdate(rig.plot(), link.setValue(RedstoneLinkBlock.RECEIVER, true));
+            int travel = AllConfigs.server().logistics.linkRange.get() + 5;
+            helper.runAfterDelay(5, () -> {
+                checkPower(helper, rig, 15);
+                // Rise out of range without leaving the ticketed chunk.
+                rig.translate(0, travel);
+            });
+            helper.runAfterDelay(10, () -> {
+                checkPower(helper, rig, 0);
+                rig.translate(0, -travel);
+            });
+            helper.runAfterDelay(15, () -> {
+                checkPower(helper, rig, 15);
+                helper.succeed();
+            });
+        });
+    }
+
+    private static void checkPower(GameTestHelper helper, Rig rig, int expected) {
+        var level = helper.getLevel();
+        var tx = (RedstoneLinkBlockEntity) level.getBlockEntity(rig.destination());
+        var rx = (RedstoneLinkBlockEntity) level.getBlockEntity(rig.plot());
+        if (tx.getSignal() != 15 || rx.getReceivedSignal() != expected
+                || rx.getBlockState().getValue(RedstoneLinkBlock.POWERED) != (expected > 0)) {
+            var physical = rig.body().logicalPose().transformPosition(Vec3.atCenterOf(rig.plot()));
+            throw helper.assertionException("Expected 15 -> " + expected + ", got " + tx.getSignal() + " -> "
+                    + rx.getReceivedSignal() + " at distance " + physical.distanceTo(Vec3.atCenterOf(rig.destination()))
+                    + ", removed=" + rig.body().isRemoved());
+        }
     }
 
     @GameTest(maxTicks = 200)
@@ -674,17 +715,21 @@ public final class MobileFactoryTests {
         }
 
         // Script one translation during operation; pin the destination so gravity cannot change the landing cell.
-        void move() {
+        void translate(int dx, int dy) {
             var level = helper.getLevel();
             var staff = PhysicsStaffServerHandler.get(level);
             staff.removeLock(body);
             var pose = body.logicalPose();
-            pose.position().add(3, 0, 0);
+            pose.position().add(dx, dy, 0);
             SubLevelPhysicsSystem.get(level).getPipeline().teleport(body, pose.position(), pose.orientation());
             body.updateLastPose();
             body.updateBoundingBox();
             staff.toggleLock(body.getUniqueId());
-            var actual = BlockPos.containing(pose.transformPosition(Vec3.atCenterOf(plot)));
+        }
+
+        void move() {
+            translate(3, 0);
+            var actual = BlockPos.containing(body.logicalPose().transformPosition(Vec3.atCenterOf(plot)));
             if (body.isRemoved() || !actual.equals(destination)) {
                 throw helper.assertionException("Factory expected at " + destination + ", got " + actual);
             }

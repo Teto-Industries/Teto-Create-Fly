@@ -91,7 +91,8 @@ public class RedstoneLinkBlockEntity extends SmartBlockEntity {
     public void tick() {
         super.tick();
 
-        if (isTransmitterBlock() != transmitter) {
+        // Fresh receivers have no deferred NBT read and already match the default mode.
+        if (link == null || isTransmitterBlock() != transmitter) {
             transmitter = isTransmitterBlock();
             ServerLinkBehaviour prevlink = link;
             removeBehaviour(ServerLinkBehaviour.TYPE);

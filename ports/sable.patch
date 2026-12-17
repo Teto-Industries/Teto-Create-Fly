@@ -895,6 +895,99 @@ index 5d5c586..0000000
 -        return level == null ? center : Sable.HELPER.projectOutOfSubLevel(level, center);
 -    }
 -}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/MovingRedstoneLinksMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/MovingRedstoneLinksMixin.java
+new file mode 100644
+index 0000000..e20c4fb
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/MovingRedstoneLinksMixin.java
+@@ -0,0 +1,87 @@
++package dev.ryanhcode.sable.mixin.compatibility.create;
++
++import com.zurrtum.create.Create;
++import com.zurrtum.create.content.redstone.link.IRedstoneLinkable;
++import com.zurrtum.create.content.redstone.link.RedstoneLinkNetworkHandler;
++import com.zurrtum.create.infrastructure.config.AllConfigs;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++import java.util.IdentityHashMap;
++import java.util.Map;
++import java.util.Set;
++
++@Mixin(SubLevelPhysicsSystem.class)
++abstract class MovingRedstoneLinksMixin {
++    @Shadow public abstract ServerLevel getLevel();
++
++    // Teleports can reset lastPose. Keep the positions seen by the network, per level, for one tick.
++    @Unique private Map<IRedstoneLinkable, Vec3> sable$previous = new IdentityHashMap<>();
++    @Unique private Map<IRedstoneLinkable, Vec3> sable$current = new IdentityHashMap<>();
++
++    @Inject(method = "tick", at = @At("RETURN"))
++    private void sable$refreshMovingLinks(CallbackInfo ci) {
++        var level = getLevel();
++        var handler = Create.REDSTONE_LINK_NETWORK_HANDLER;
++        for (var links : handler.networksIn(level).values()) {
++            if (links.size() < 2) continue;
++            boolean moved = false;
++            var firstGrid = Sable.HELPER.getContaining(level, links.iterator().next().getLocation());
++            boolean mixed = false;
++            for (var link : links) {
++                var pos = link.getLocation();
++                var grid = Sable.HELPER.getContaining(level, pos);
++                mixed |= grid != firstGrid;
++                if (grid == null) continue;
++                var center = grid.logicalPose().transformPosition(Vec3.atCenterOf(pos));
++                sable$current.put(link, center);
++                moved |= !center.equals(sable$previous.get(link));
++            }
++            if (mixed && moved) sable$refreshReceivers(level, links);
++        }
++        var old = sable$previous;
++        sable$previous = sable$current;
++        sable$current = old;
++        old.clear();
++    }
++
++    @Unique
++    private void sable$refreshReceivers(ServerLevel level, Set<IRedstoneLinkable> links) {
++        double range = AllConfigs.server().logistics.linkRange.get();
++        for (var receiver : links) {
++            if (!receiver.isListening() || !receiver.isAlive()) continue;
++            var grid = Sable.HELPER.getContaining(level, receiver.getLocation());
++            var to = sable$current.get(receiver);
++            if (to == null) to = Vec3.atCenterOf(receiver.getLocation());
++            int power = 0;
++            boolean changed = false;
++            for (var source : links) {
++                if (source.isListening() || !source.isAlive()) continue;
++                boolean reachable;
++                if (grid == Sable.HELPER.getContaining(level, source.getLocation())) {
++                    reachable = RedstoneLinkNetworkHandler.withinRange(receiver, source);
++                } else {
++                    var from = sable$current.get(source);
++                    if (from == null) from = Vec3.atCenterOf(source.getLocation());
++                    reachable = from.distanceToSqr(to) < range * range;
++                    var oldFrom = sable$previous.getOrDefault(source, from);
++                    var oldTo = sable$previous.getOrDefault(receiver, to);
++                    changed |= (sable$current.containsKey(source) && !sable$previous.containsKey(source))
++                            || (sable$current.containsKey(receiver) && !sable$previous.containsKey(receiver))
++                            || reachable != (oldFrom.distanceToSqr(oldTo) < range * range);
++                }
++                if (reachable) power = Math.max(power, source.getTransmittedStrength());
++            }
++            // updateNetworkOf would broadcast this receiver's result to unrelated nearby listeners.
++            if (changed) receiver.setReceivedStrength(power);
++        }
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/RedstoneLinkNetworkHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/RedstoneLinkNetworkHandlerMixin.java
 index c719bb8..fbc8dcc 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/RedstoneLinkNetworkHandlerMixin.java
@@ -11239,7 +11332,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..03c702e 100644
+index 039132e..0e2ea66 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -11317,7 +11410,7 @@ index 039132e..03c702e 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +121,54 @@
+@@ -96,10 +121,55 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
@@ -11364,6 +11457,7 @@ index 039132e..03c702e 100644
 +    "compatibility.create.redstone_contacts.AllBlockEntityTypesMixin",
 +    "compatibility.create.redstone_contacts.RedstoneContactBlockMixin",
      "compatibility.create.RedstoneLinkNetworkHandlerMixin",
++    "compatibility.create.MovingRedstoneLinksMixin",
      "compatibility.scalablelux.BlockStarLightEngineMixin",
      "compatibility.scalablelux.StarLightEngineMixin",
      "compatibility.scalablelux.StarLightInterfaceMixin",
@@ -11372,7 +11466,7 @@ index 039132e..03c702e 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +258,7 @@
+@@ -189,6 +259,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -11380,7 +11474,7 @@ index 039132e..03c702e 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +273,7 @@
+@@ -203,6 +274,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -11388,7 +11482,7 @@ index 039132e..03c702e 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +283,8 @@
+@@ -212,6 +284,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
