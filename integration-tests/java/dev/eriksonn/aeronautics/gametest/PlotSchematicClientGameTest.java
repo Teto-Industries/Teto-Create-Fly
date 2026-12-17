@@ -60,6 +60,26 @@ public final class PlotSchematicClientGameTest implements FabricClientGameTest {
 
     @Override
     public void runTest(ClientGameTestContext context) {
+        try {
+            Files.createDirectories(CreatePaths.SCHEMATICS_DIR);
+            var file = Files.createTempFile(CreatePaths.SCHEMATICS_DIR, "plot-preview-", ".nbt");
+            try {
+                previewInFirstWorld(context, file);
+                context.runOnClient(mc -> assertReleased());
+                try (var next = context.worldBuilder().create()) {
+                    context.waitFor(mc -> mc.player != null && mc.gui.screen() == null);
+                    context.runOnClient(mc -> checkReopened(mc, file));
+                }
+                context.runOnClient(mc -> assertReleased());
+            } finally {
+                Files.deleteIfExists(file);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void previewInFirstWorld(ClientGameTestContext context, Path file) {
         try (var world = context.worldBuilder().create()) {
             context.waitFor(mc -> mc.player != null && mc.gui.screen() == null);
             var feet = Vec3.atBottomCenterOf(STAND);
@@ -102,25 +122,43 @@ public final class PlotSchematicClientGameTest implements FabricClientGameTest {
                 selection.discard(mc);
                 if (selection.firstPos != null || selection.secondPos != null) throw new AssertionError("Stale corners");
             });
-            var previous = context.computeOnClient(mc -> mc.player.getMainHandItem());
-            try {
-                checkPlacement(context);
-                context.runOnClient(mc -> preview(mc, first));
-                // Leave the preview equipped for the real level render loop as well as probing submissions.
-                context.waitTicks(3);
-                context.runOnClient(mc -> {
-                    var handler = Create.SCHEMATIC_HANDLER;
-                    if (!handler.isActive()) throw new AssertionError("Preview disappeared before cancel");
-                    mc.player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
-                    handler.tick(mc);
-                    if (handler.isActive() || !render(mc).draws.isEmpty()) throw new AssertionError("Ghost preview");
-                });
-            } finally {
-                context.runOnClient(mc -> {
-                    mc.player.setItemInHand(InteractionHand.MAIN_HAND, previous);
-                    Create.SCHEMATIC_HANDLER.tick(mc);
-                });
+            checkPlacement(context);
+            context.runOnClient(mc -> preview(mc, first, file));
+            context.waitTicks(3);
+            context.runOnClient(mc -> {
+                var handler = Create.SCHEMATIC_HANDLER;
+                if (!handler.isActive()) throw new AssertionError("Preview disappeared before cancel");
+                mc.player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                handler.tick(mc);
+                assertReleased();
+                if (!render(mc).draws.isEmpty()) throw new AssertionError("Ghost preview");
+                // Leave this preview active through a real disconnect.
+                checkReopened(mc, file);
+            });
+        }
+    }
+
+    private static void checkReopened(Minecraft mc, Path file) {
+        var anchor = mc.player.blockPosition().south(3);
+        equip(mc, file, anchor, Mirror.NONE);
+        var delta = Vec3.atLowerCornerOf(anchor).subtract(mc.player.getEyePosition());
+        var root = new Matrix4f().translation((float) delta.x, (float) delta.y, (float) delta.z);
+        var nested = new Matrix4f(root).translate(1.25f, 2, -.5f).rotateX((float) (Math.PI / 3));
+        render(mc).checkModels(root, nested);
+    }
+
+    private static void assertReleased() {
+        var handler = Create.SCHEMATIC_HANDLER;
+        if (handler.isActive() || handler.isDeployed() || handler.getActiveSchematicItem() != null
+                || !handler.getCurrentSchematicName().equals("-")) throw new AssertionError("Stale schematic ownership");
+        try {
+            var field = SchematicHandler.class.getDeclaredField("renderers");
+            field.setAccessible(true);
+            for (var renderer : (Object[]) field.get(handler)) {
+                if (renderer != null) throw new AssertionError("Retained preview: " + renderer);
             }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
         }
     }
 
@@ -151,6 +189,7 @@ public final class PlotSchematicClientGameTest implements FabricClientGameTest {
                     // Click in this same tick, before the held stack has received any sync.
                     handler.equip(ToolType.PRINT);
                     handler.onMouseInput(mc, InputConstants.MOUSE_BUTTON_RIGHT);
+                    assertReleased();
                 });
                 context.waitFor(mc -> mc.level.getBlockState(target.east()).is(Blocks.STONE)
                         && mc.level.getBlockState(target.east().south()).is(Blocks.GOLD_BLOCK));
@@ -247,28 +286,22 @@ public final class PlotSchematicClientGameTest implements FabricClientGameTest {
         }
     }
 
-    private static void preview(Minecraft mc, BlockPos first) {
+    private static void preview(Minecraft mc, BlockPos first, Path file) {
         try {
-            Files.createDirectories(CreatePaths.SCHEMATICS_DIR);
-            var file = Files.createTempFile(CreatePaths.SCHEMATICS_DIR, "plot-preview-", ".nbt");
-            try {
-                var block = new StructureTemplate();
-                block.fillFromWorld(mc.level, STAND.below(), new BlockPos(1, 1, 1), false, List.of(Blocks.AIR));
-                var root = block.save(new CompoundTag());
-                var child = root.copy();
-                child.store("uuid", UUIDUtil.CODEC, UUID.randomUUID());
-                child.put("position", SableNBTUtils.writeVector3d(new Vector3d(1.25, 2, -.5)));
-                child.put("orientation", SableNBTUtils.writeQuaternion(new Quaterniond().rotationX(Math.PI / 3)));
-                var children = new ListTag();
-                children.add(child);
-                root.put("sub_levels", children);
-                try (var out = Files.newOutputStream(file)) {
-                    NbtIo.writeCompressed(root, out);
-                }
-                deploy(mc, first, SchematicItem.create(mc.level, file.getFileName().toString(), "preview"));
-            } finally {
-                Files.deleteIfExists(file);
+            var block = new StructureTemplate();
+            block.fillFromWorld(mc.level, STAND.below(), new BlockPos(1, 1, 1), false, List.of(Blocks.AIR));
+            var root = block.save(new CompoundTag());
+            var child = root.copy();
+            child.store("uuid", UUIDUtil.CODEC, UUID.randomUUID());
+            child.put("position", SableNBTUtils.writeVector3d(new Vector3d(1.25, 2, -.5)));
+            child.put("orientation", SableNBTUtils.writeQuaternion(new Quaterniond().rotationX(Math.PI / 3)));
+            var children = new ListTag();
+            children.add(child);
+            root.put("sub_levels", children);
+            try (var out = Files.newOutputStream(file)) {
+                NbtIo.writeCompressed(root, out);
             }
+            deploy(mc, first, SchematicItem.create(mc.level, file.getFileName().toString(), "preview"));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

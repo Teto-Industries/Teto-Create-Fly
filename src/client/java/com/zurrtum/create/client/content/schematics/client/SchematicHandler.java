@@ -31,7 +31,6 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction.Axis;
 import net.minecraft.core.Vec3i;
-import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
@@ -48,6 +47,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Arrays;
 import java.util.List;
 
 public class SchematicHandler {
@@ -81,44 +81,26 @@ public class SchematicHandler {
     }
 
     public void tick(Minecraft mc) {
-        if (mc.gameMode.getPlayerMode() == GameType.SPECTATOR) {
-            if (active) {
-                active = false;
-                syncCooldown = 0;
-                activeHotbarSlot = 0;
-                activeSchematicItem = null;
-            }
-            return;
-        }
-
-        if (activeSchematicItem != null && transformation != null) {
-            transformation.tick();
-        }
-
-        LocalPlayer player = mc.player;
-        ItemStack stack = findBlueprintInHand(player);
+        ItemStack stack = mc.gameMode.getPlayerMode() == GameType.SPECTATOR ? null : findBlueprintInHand(mc.player);
         if (stack == null) {
-            active = false;
-            syncCooldown = 0;
-            if (activeSchematicItem != null && itemLost(player)) {
-                activeHotbarSlot = 0;
-                activeSchematicItem = null;
+            if (active) {
+                deactivate();
             }
             return;
         }
 
         if (!active || !stack.get(AllDataComponents.SCHEMATIC_FILE).equals(displayedSchematic)) {
+            clearPreview();
             init(mc, stack);
-        }
-        if (!active) {
-            return;
+        } else {
+            transformation.tick();
         }
 
         if (syncCooldown > 0) {
             syncCooldown--;
         }
         if (syncCooldown == 1) {
-            sync(player);
+            sync(mc.player);
         }
 
         selectionScreen.update();
@@ -141,6 +123,19 @@ public class SchematicHandler {
         } else {
             selectionScreen = new ToolSelectionScreen(mc, ImmutableList.of(ToolType.DEPLOY), this::equip);
         }
+    }
+
+    public void deactivate() {
+        clearPreview();
+        active = deployed = false;
+        syncCooldown = 0;
+        activeHotbarSlot = 0;
+        activeSchematicItem = null;
+        displayedSchematic = null;
+    }
+
+    private void clearPreview() {
+        Arrays.fill(renderers, null);
     }
 
     private void setupRenderer(Minecraft mc) {
@@ -360,20 +355,6 @@ public class SchematicHandler {
         return stack;
     }
 
-    private boolean itemLost(Player player) {
-        Inventory inventory = player.getInventory();
-        for (int i = 0, size = Inventory.getSelectionSize(); i < size; i++) {
-            if (inventory.getItem(i).is(activeSchematicItem.getItem())) {
-                continue;
-            }
-            if (!ItemStack.matches(inventory.getItem(i), activeSchematicItem)) {
-                continue;
-            }
-            return false;
-        }
-        return true;
-    }
-
     public void markDirty() {
         syncCooldown = SYNC_DELAY;
     }
@@ -419,6 +400,7 @@ public class SchematicHandler {
             selectionScreen = new ToolSelectionScreen(mc, tools, this::equip);
         }
         deployed = true;
+        clearPreview();
         setupRenderer(mc);
     }
 
@@ -438,7 +420,7 @@ public class SchematicHandler {
         mc.player.connection.send(new SchematicPlacePacket(placement));
         activeSchematicItem.set(AllDataComponents.SCHEMATIC_DEPLOYED, false);
         SchematicInstances.clearHash(activeSchematicItem);
-        active = false;
+        deactivate();
         markDirty();
     }
 

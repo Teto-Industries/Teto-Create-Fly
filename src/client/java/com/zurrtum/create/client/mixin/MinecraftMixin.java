@@ -305,7 +305,7 @@ public abstract class MinecraftMixin {
     @Inject(method = "disconnect(Lnet/minecraft/client/gui/screens/Screen;ZZ)V", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/Hud;onDisconnected()V"))
     private void onUnloadWorld(CallbackInfo ci) {
         LevelAttached.invalidateLevel(level);
-        Create.invalidateRenderers();
+        Create.SCHEMATIC_HANDLER.deactivate();
         Create.SOUL_PULSE_EFFECT_HANDLER.refresh();
         AnimationTickHolder.reset();
         ControlsHandler.levelUnloaded();

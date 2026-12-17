@@ -4263,10 +4263,10 @@ index 0000000..af951bf
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicHandlerMixin.java
 new file mode 100644
-index 0000000..3d37b7c
+index 0000000..febb936
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicHandlerMixin.java
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,94 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
 +
 +import com.llamalad7.mixinextras.sugar.Local;
@@ -4291,8 +4291,6 @@ index 0000000..3d37b7c
 +import org.spongepowered.asm.mixin.injection.Inject;
 +import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 +
-+import java.util.Arrays;
-+
 +@Mixin(SchematicHandler.class)
 +public abstract class SchematicHandlerMixin {
 +    @Shadow @Final private SchematicRenderer[] renderers;
@@ -4301,9 +4299,8 @@ index 0000000..3d37b7c
 +    @Unique private boolean sable$hasChildren;
 +    @Unique private boolean sable$mirrorWarningShown;
 +
-+    @Inject(method = "setupRenderer", at = @At("HEAD"))
-+    private void sable$clearPreviousPreview(Minecraft mc, CallbackInfo ci) {
-+        Arrays.fill(renderers, null);
++    @Inject(method = "clearPreview", at = @At("TAIL"))
++    private void sable$clearPreviousPreview(CallbackInfo ci) {
 +        sable$hasChildren = false;
 +        sable$mirrorWarningShown = false;
 +    }
