@@ -2,6 +2,8 @@
 
 ## Current verification snapshot
 
+Wave 2A · `71b253e0`. Logs and raw 1,001-block flight intervals: `desktop:~/develop/wave2a/` (`*-old.log`, `*-sparse.log`). Build, 46/46 standalone, 208/208 integrated, restart 3/3. RX 7700 XT: four scenarios each on vanilla, low, Voxy/Iris 1.11.7 and DH/Iris 1.12.3. Separate BE-shadow and vanilla OIT flights passed. Voxy still fell back in the End (`inIceCaves`). These are renderer subsets, not a pack soak.
+
 Alpha 7 · `da6c3215`. Recorded on `desktop:~/develop/teto-alpha7` under `flock /tmp/teto-desktop-mc.lock`. These are short runs, not a production soak or [world migration](migration.md).
 
 - **Server `b0c88e73`** (HEAD only adds evidence): clean prepare/build, **46/46** standalone, **207/207** integrated, restart **3/3**, light 14 → 0 → 14. See `medium-{build,create-server,server,restart}.log`. The six `69cd2223` review findings were tested on the corrected build, not paired before/after.
@@ -48,6 +50,12 @@ Alpha 7 · `da6c3215`. Recorded on `desktop:~/develop/teto-alpha7` under `flock 
 
 | Fix / area | Teto commits | Extract | Compared revision · reproduction and evidence | Upstream PR / status |
 |---|---|---|---|---|
+| Phase-aware terrain | `30bdbafa` | IrisPipelinesMixin | `1b068754` · DH/Iris 1.12.3 skipped opaque, shadow and translucent draws. At `71b253e0`, the 1,001-block flight changed 739 deck and 4,262 pool pixels; Voxy/Iris 1.11.7 changed 772 and 4,277. No plot skips. | Local |
+| Plot BE shadows | `b36c7b27` | IrisShadowMixin, block_entity_render mixins, BlockEntityRenderDispatcherMixin, PlotBlockEntities, PlotEntityCandidates and extensions | `1b068754` · Iris bypassed main extraction. Complementary HIGH disables BE shadows. With ENTITY_SHADOW=2, main/shadow submissions matched: DH 49,660 each, Voxy 140,192 each, no duplicates. | Local |
+| Persistent plot meshes | `26cbb190` `71b253e0` | PlotSectionMesh, PlotMeshCompiler, PlotSprites, VanillaChunkedSubLevelRenderData, SubLevelBatchedTerrainRenderer, dispatcher and frame/level/shutdown mixins | Before: `30bdbafa` with counters. Low/DH/Voxy flight index allocations 3,264/2,856/3,216 → 0/0/0; no motion rebuilds on either build. Border, pool, copycat, interrupted builds, reload and teardown passed. | Local |
+| VB-01 readiness | `8683e168` `71b253e0` | VanillaChunkedSubLevelRenderData, PlotMeshCompiler | `26cbb190` · Iris exposed a different stride at extraction. Frequent revisions could cancel cold builds before publication. All four clients saw seven ready sections and both moving rotors. | Local |
+| Lift grouping | `29298fa6` | BlockSubLevelLiftProvider, ServerSubLevel | `1b068754` · Body and contraption providers scanned every group. SailPhysicsTests checked 1,024 sail positions in 512 components. | Local |
+| Java excludes | `ec0b6c24` | build.gradle | `1b068754` · Three wildcard duplicates. Verified build and dedicated startup. | Local |
 | Assembly support | `1ac46b3a` | SubLevelAssemblyHelper | `113035f3` · Supported sand and cane failed then survived pending ticks; unsupported pillar still falls. | Candidate |
 | Mass | `5063a69b` `38b8d2f3` | MassData, cardboard tags and properties | `113035f3` · Positive mass needs center as in NeoForge 2.0.6. Ordinary cardboard 4 → 0.5; bound stays 0.5. | Local · [cardboard source](https://github.com/bobqianic/create-aeronautics-fabric/commit/790455c1) |
 | Body retirement | `c98d2da4` | SubLevelHoldingChunkMap | `113035f3` · Disassemble saved assembly, stop: “Body has been removed” before; cargo, glue and no orphans across three JVMs after. | Local |
@@ -109,6 +117,7 @@ Alpha 7 · `da6c3215`. Recorded on `desktop:~/develop/teto-alpha7` under `flock 
 
 | Fix / area | Teto commits | Extract | Compared revision · reproduction and evidence | Upstream PR / status |
 |---|---|---|---|---|
+| Analog transmission | `7c19d5cf` | Simulated analog_transmission/{gear,item}.json | `1b068754` · Missing brass parent on startup. Resource test and all four client logs confirm resolution. | Local |
 | Arm inputs | `1ac46b3a` | SimArmInteractions, AeroArmInteractionPoints | `943753a3` · Capacity and count-limited insert API compiles with Fly. Partial stacks and read-only queries need direct tests. | Candidate |
 | Ponder hooks | `1ac46b3a` | WorldSectionElementImplMixin, PonderUIMixin | `943753a3` · Stale rotation/scale hooks crashed; packaged render loop reached. Multi-axis visuals unverified. | Candidate |
 | Test discovery | `1ac46b3a` | aeronautics/src/gametest, including ClientSkullRenderGameTest | `943753a3` · 26.3 discovery restored (77 server tests), not absent probes. | Test only |
@@ -148,6 +157,7 @@ Local test classes are under `integration-tests/java/`, not upstream extractions
 
 | Fix / area | Teto commits | Extract | Compared revision · reproduction and evidence | Upstream PR / status |
 |---|---|---|---|---|
+| Release terms and lock checks | `9caa369c` `8f479577` | aeronautics.yml, PhysicsStaffClientGameTest | `1b068754` · License absent from release notes; verified upstream LICENSE.md. Lock minimum/hole brightness 154/56 on both Iris profiles. | Teto only |
 | Patch verification | `cd1019d3` | scripts/dev | `543362ca` · New sources caused a clean patch mismatch. Fresh apply and second prepare passed. | Teto only |
 | Restart order | `36085329` | RestartProbe | `041195cb` · Two one-block assemblies before. Wait for entity ticking: one two-block assembly, all three JVM phases passed. | Teto only |
 | Skull probe | `1ac46b3a` | gametest/mixin/SkullRenderProbe | `943753a3` · Local probe registration for 26.3 test discovery, not a visual assertion. | Teto only |
