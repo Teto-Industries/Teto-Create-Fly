@@ -12,6 +12,9 @@ import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import dev.ryanhcode.sable.sublevel.render.PlotBlockEntities;
+import dev.ryanhcode.sable.sublevel.render.PlotMeshCompiler;
+import dev.ryanhcode.sable.sublevel.render.PlotSectionMesh;
+import dev.ryanhcode.sable.sublevel.render.vanilla.VanillaChunkedSubLevelRenderData;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -50,6 +53,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
     private static final BlockPos MIN = SITE.offset(-12, 0, -5);
     private static final BlockPos MAX = SITE.offset(12, 6, 5);
     private static volatile Frames recording;
+    private static Runnable probe;
 
     @Override
     public void runTest(ClientGameTestContext context) {
@@ -63,6 +67,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             LevelRenderEvents.END_MAIN.register(ignored -> {
                 Frames frames = recording;
                 if (frames != null) frames.sample();
+                if (probe != null) probe.run();
             });
         });
         try (var world = context.worldBuilder().create()) {
@@ -87,14 +92,18 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             screenshot(context, "deck");
             if (FabricLoader.getInstance().isModLoaded("iris")) context.runOnClient(client -> checkTerrainAliases());
             var before = context.computeOnClient(client -> Submissions.current());
+            var steady = context.computeOnClient(client -> MeshStats.current());
             flight(context, server, ship);
-            context.runOnClient(client -> before.checkFlight());
+            context.runOnClient(client -> {
+                before.checkFlight();
+                steady.checkMotion();
+            });
             edit(context, server, ship);
-            if (context.computeOnClient(client -> liveBuffers()) != -1) {
-                redraw(context, server, ship);
-                reload(context);
-                fog(context, server);
-            }
+            context.runOnClient(client -> steady.checkEdits());
+            redraw(context, server, ship);
+            interruptRebuild(context, ship);
+            reload(context);
+            fog(context, server);
             disassemble(context, server, ship);
             int cycles = Integer.getInteger("teto.gpuCycles", 0);
             for (int i = 1; i <= cycles; i++) {
@@ -174,7 +183,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
                 && client.level.getBlockState(ship.plot.offset(5, 3, 0)).is(Blocks.WATER)
                 && client.level.getBlockEntity(ship.plot.offset(10, 5, 3)) instanceof KineticBlockEntity rotor
                 && rotor.getSpeed() != 0);
-        context.waitTicks(5);
+        context.waitFor(client -> PlotSectionMesh.liveBufferCount() > 0 && settled());
         checkBuffers(context, true);
         return ship;
     }
@@ -188,27 +197,44 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
         });
         context.waitFor(client -> SubLevelContainer.getContainer(client.level).getSubLevel(ship.id) == null
                 && client.level.getBlockState(SITE).is(Blocks.SPRUCE_PLANKS));
-        context.waitTicks(4);
+        context.waitFor(client -> PlotSectionMesh.liveBufferCount() == 0 && settled());
         checkBuffers(context, false);
     }
 
     private static void checkBuffers(ClientGameTestContext context, boolean assembled) {
-        // The same fixture also runs against the pre-cache Sable jar for the baseline.
-        int live = context.computeOnClient(client -> liveBuffers());
-        if (live != -1 && assembled != (live > 0)) {
-            throw new AssertionError("Unexpected live plot buffers: " + live + " assembled=" + assembled);
-        }
+        int live = context.computeOnClient(client -> PlotSectionMesh.liveBufferCount());
+        if (assembled != (live > 0)) throw new AssertionError("Unexpected live plot buffers: " + live);
         System.out.println("TETO_GPU assembled=" + assembled + " liveBuffers=" + live);
     }
 
-    private static int liveBuffers() {
-        try {
-            var mesh = Class.forName("dev.ryanhcode.sable.sublevel.render.PlotSectionMesh");
-            return (int) mesh.getMethod("liveBufferCount").invoke(null);
-        } catch (ClassNotFoundException baseline) {
-            return -1;
-        } catch (ReflectiveOperationException e) {
-            throw new AssertionError(e);
+    private static boolean settled() {
+        if (VanillaChunkedSubLevelRenderData.failures() != 0) throw new AssertionError("Plot build failed");
+        return PlotMeshCompiler.backlog() == 0 && VanillaChunkedSubLevelRenderData.pending() == 0
+                && PlotSectionMesh.deferredBytes() == 0;
+    }
+
+    private record MeshStats(long allocations, long updates, long rebuilds, long retained) {
+        static MeshStats current() {
+            return new MeshStats(PlotSectionMesh.indexAllocations(), PlotSectionMesh.indexUpdates(),
+                    VanillaChunkedSubLevelRenderData.rebuildCount(), VanillaChunkedSubLevelRenderData.retainedDraws());
+        }
+
+        void checkMotion() {
+            var end = current();
+            System.out.println("TETO_GPU indexAlloc=" + (end.allocations - allocations) + " rebuilds=" + (end.rebuilds - rebuilds)
+                    + " indexUpdates=" + (end.updates - updates) + " backlog=" + PlotMeshCompiler.backlog()
+                    + " deferredBytes=" + PlotSectionMesh.deferredBytes() + " oldestFrames=" + VanillaChunkedSubLevelRenderData.oldestFrames());
+            if (end.allocations != allocations || end.rebuilds != rebuilds) throw new AssertionError("Unstable flight meshes");
+            if (!Minecraft.getInstance().gameRenderer.useImprovedTransparency() && updates == end.updates) {
+                throw new AssertionError("No in-place translucent sorts during motion");
+            }
+        }
+
+        void checkEdits() {
+            var end = current();
+            System.out.println("TETO_GPU retainedDraws=" + (end.retained - retained) + " editRebuilds=" + (end.rebuilds - rebuilds)
+                    + " discarded=" + VanillaChunkedSubLevelRenderData.discardedCount());
+            if (end.retained == retained || end.rebuilds == rebuilds) throw new AssertionError("No retained mesh during edit");
         }
     }
 
@@ -339,17 +365,53 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
         context.waitTicks(5);
     }
 
+    // Invalidate faster than capture can finish, then retire the data during a build.
+    // END_MAIN observes individual render frames even when many fit in one game tick.
+    private static void interruptRebuild(ClientGameTestContext context, Ship ship) {
+        context.waitFor(client -> settled());
+        var before = context.computeOnClient(client -> VanillaChunkedSubLevelRenderData.discardedCount());
+        context.runOnClient(client -> {
+            var body = (ClientSubLevel) SubLevelContainer.getContainer(client.level).getSubLevel(ship.id);
+            var old = body.getRenderData();
+            var section = SectionPos.of(ship.plot);
+            probe = new Runnable() {
+                int frames;
+                @Override public void run() {
+                    if (!old.isSectionCompiled(section.x(), section.y(), section.z())) {
+                        throw new AssertionError("Lost compatible plot mesh during invalidation");
+                    }
+                    if (++frames > 8 && PlotMeshCompiler.backlog() > 0) {
+                        body.closeRenderData();
+                        if (old.isSectionCompiled(section.x(), section.y(), section.z())) {
+                            throw new AssertionError("Closed data still drawable");
+                        }
+                        probe = null;
+                        return;
+                    }
+                    if (frames > 30) throw new AssertionError("No plot rebuild admitted");
+                    old.setDirty(section.x(), section.y(), section.z(), true);
+                }
+            };
+        });
+        context.waitFor(client -> probe == null && settled() && PlotSectionMesh.liveBufferCount() > 0);
+        var cancelled = context.computeOnClient(client -> VanillaChunkedSubLevelRenderData.discardedCount()) - before;
+        if (cancelled < 2) throw new AssertionError("Stale or closed build escaped cancellation");
+        System.out.println("TETO_GPU interrupted=" + cancelled);
+    }
+
     private static void reload(ClientGameTestContext context) {
-        int expected = context.computeOnClient(client -> liveBuffers());
+        context.waitFor(client -> settled());
+        int expected = context.computeOnClient(client -> PlotSectionMesh.liveBufferCount());
+        var builds = context.computeOnClient(client -> VanillaChunkedSubLevelRenderData.rebuildCount());
         context.runOnClient(client -> {
             client.levelExtractor.allChanged();
-            if (liveBuffers() != 0) throw new AssertionError("F3+A retained plot buffers");
+            if (PlotSectionMesh.deferredBytes() == 0 || PlotSectionMesh.liveBufferCount() != expected) {
+                throw new AssertionError("F3+A failed to defer retirement until fence completion");
+            }
         });
-        context.waitTicks(10);
-        if (expected <= 0 || context.computeOnClient(client -> liveBuffers()) != expected) {
-            throw new AssertionError("F3+A did not restore " + expected + " buffers");
-        }
-        System.out.println("TETO_GPU reloadBuffers=" + expected + " -> 0 -> " + expected);
+        context.waitFor(client -> settled() && VanillaChunkedSubLevelRenderData.rebuildCount() > builds
+                && PlotSectionMesh.liveBufferCount() == expected);
+        System.out.println("TETO_GPU reloadBuffers=" + expected + " -> fenced -> " + expected);
         if (!FabricLoader.getInstance().isModLoaded("iris")) return;
         try {
             var iris = Class.forName("net.irisshaders.iris.Iris");
@@ -357,6 +419,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             var toggle = iris.getMethod("toggleShaders", Minecraft.class, boolean.class);
             if (!(boolean) active.invoke(null)) return;
             for (boolean enabled : new boolean[]{false, true}) {
+                long previous = context.computeOnClient(client -> VanillaChunkedSubLevelRenderData.rebuildCount());
                 context.runOnClient(client -> {
                     try {
                         toggle.invoke(null, client, enabled);
@@ -364,8 +427,9 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
                         throw new AssertionError(e);
                     }
                 });
-                context.waitTicks(20);
-                if ((boolean) active.invoke(null) != enabled || context.computeOnClient(client -> liveBuffers()) != expected) {
+                context.waitFor(client -> settled() && VanillaChunkedSubLevelRenderData.rebuildCount() > previous
+                        && PlotSectionMesh.liveBufferCount() > 0);
+                if ((boolean) active.invoke(null) != enabled || (enabled && context.computeOnClient(client -> PlotSectionMesh.liveBufferCount()) != expected)) {
                     throw new AssertionError("Shader transition failed: enabled=" + enabled);
                 }
                 checkReloadedPool(read(screenshot(context, enabled ? "pack-on" : "pack-off")));
@@ -448,6 +512,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
 
     private static Path screenshot(ClientGameTestContext context, String name) {
         context.waitTicks(2);
+        context.waitFor(client -> settled());
         var path = context.takeScreenshot("gpu-airship-" + name);
         System.out.println("TETO_GPU screenshot=" + path);
         return path;
