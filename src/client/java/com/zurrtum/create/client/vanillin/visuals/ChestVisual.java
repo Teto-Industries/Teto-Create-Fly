@@ -155,7 +155,7 @@ public class ChestVisual<T extends BlockEntity & LidBlockEntity> extends Abstrac
     @Override
     public void updateLight(float partialTick) {
         if (instances != null) {
-            int packedLight = neighborCombineResult.apply(brightnessCombiner);
+            int packedLight = adjustPackedLight(neighborCombineResult.apply(brightnessCombiner));
             instances.traverse(instance -> {
                 instance.light(packedLight).setChanged();
             });

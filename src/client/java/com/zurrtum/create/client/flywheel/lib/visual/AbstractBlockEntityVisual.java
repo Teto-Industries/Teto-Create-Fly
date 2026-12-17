@@ -138,7 +138,10 @@ public abstract class AbstractBlockEntityVisual<T extends BlockEntity> extends A
     }
 
     private int packedLight(BlockPos sample) {
-        int light = LightCoordsUtil.getLightCoords(level, sample);
+        return adjustPackedLight(LightCoordsUtil.getLightCoords(level, sample));
+    }
+
+    protected int adjustPackedLight(int light) {
         if (visualizationContext instanceof VisualEmbedding embedding) {
             return (light & 0xfffff) | ((int) ((light >>> 20) * embedding.skyScale()) << 20);
         }

@@ -41,7 +41,11 @@ import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.state.properties.ChestType;
+import com.zurrtum.create.client.flywheel.lib.instance.ColoredLitInstance;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -74,6 +78,9 @@ public final class MixedPlotTest implements PlotBlockEntities.Observer {
                 .setValue(BeltBlock.SLOPE, BeltSlope.HORIZONTAL).setValue(BeltBlock.PART, part), part != BeltPart.START);
     }
 
+    private static final Machine SINGLE = new Machine(-2, 1, Blocks.CHEST.defaultBlockState(), true);
+    private static final Machine WEST = new Machine(-4, 2, Blocks.CHEST.defaultBlockState().setValue(ChestBlock.TYPE, ChestType.LEFT), true);
+    private static final Machine EAST = new Machine(-3, 2, Blocks.CHEST.defaultBlockState().setValue(ChestBlock.TYPE, ChestType.RIGHT), true);
     private static final Machine CONTROLLER = belt(-1, BeltPart.START);
     private static final Machine CANNON = new Machine(3, 2, AeroBlocks.MOUNTED_POTATO_CANNON.getDefaultState()
             .setValue(BlockStateProperties.FACING, Direction.SOUTH), false);
@@ -90,7 +97,7 @@ public final class MixedPlotTest implements PlotBlockEntities.Observer {
             new Machine(-3, -2, AeroBlocks.PROPELLER_BEARING.getDefaultState().setValue(BlockStateProperties.FACING, Direction.UP), true),
             new Machine(0, -2, AeroBlocks.ANDESITE_PROPELLER.getDefaultState().setValue(BlockStateProperties.FACING, Direction.UP), true),
             new Machine(3, -2, SimBlocks.STEERING_WHEEL.getDefaultState(), true),
-            CANNON, LEVER,
+            CANNON, LEVER, SINGLE, WEST, EAST,
             CONTROLLER, belt(0, BeltPart.MIDDLE), belt(1, BeltPart.END));
 
     static void run(ClientGameTestContext context, TestServerContext server) {
@@ -116,6 +123,7 @@ public final class MixedPlotTest implements PlotBlockEntities.Observer {
         }
         context.waitTicks(5);
         verify(context, left, right, false);
+        context.runOnClient(c -> checkChests(c.level, left, true));
         server.runOnServer(mc -> {
             motor(mc.overworld(), left.plot()).generatedSpeed.setValue(-64);
             roof(mc.overworld(), false);
@@ -125,6 +133,7 @@ public final class MixedPlotTest implements PlotBlockEntities.Observer {
         context.runOnClient(c -> c.level.destroyBlockProgress(BREAKER, left.plot(), 6));
         context.waitTicks(3);
         verify(context, left, right, true);
+        context.runOnClient(c -> checkChests(c.level, left, false));
         context.runOnClient(c -> c.level.destroyBlockProgress(BREAKER, left.plot(), -1));
         context.waitTicks(3);
         verify(context, left, right, false);
@@ -168,6 +177,27 @@ public final class MixedPlotTest implements PlotBlockEntities.Observer {
         remove(context, server, right);
         checkScenes(context, 0, 0);
         System.out.println("VISUAL mixed plots OK");
+    }
+
+    private static void checkChests(ClientLevel level, Ship ship, boolean roof) {
+        var manager = VisualizationManagerImpl.get(level);
+        if (manager == null) return;
+        int sky = body(level, ship).getLatestSkyLightScale();
+        if ((sky < 15) != roof) throw new AssertionError("Unexpected chest sky " + sky);
+        for (var chest : List.of(SINGLE, WEST, EAST)) {
+            var pos = chest.at(ship.plot());
+            if (level.getBlockState(pos).getValue(ChestBlock.TYPE) != chest.state.getValue(ChestBlock.TYPE)) {
+                throw new AssertionError("Chest pairing lost: " + pos);
+            }
+            int block = level.getBrightness(LightLayer.BLOCK, (chest == SINGLE ? SINGLE : WEST).at(ship.plot()));
+            if (block == 0 || level.getBrightness(LightLayer.SKY, pos) != 15) throw new AssertionError("Missing chest light input");
+            var samples = new ArrayList<Integer>();
+            manager.blockEntities().getStorage().visualAtPos(pos.asLong()).collectCrumblingInstances(i ->
+                    samples.add(((ColoredLitInstance) i).light));
+            if (samples.isEmpty() || samples.stream().anyMatch(light -> light != LightCoordsUtil.pack(block, sky))) {
+                throw new AssertionError(chest + " expected block/sky " + block + "/" + sky + ", got " + samples);
+            }
+        }
     }
 
     private static void checkDistance(ClientGameTestContext context, Ship ship) {
@@ -216,7 +246,7 @@ public final class MixedPlotTest implements PlotBlockEntities.Observer {
         var min = center.offset(-4, -1, -2);
         var max = center.offset(4, 0, 2);
         for (var pos : BlockPos.betweenClosed(min, max.below())) {
-            level.setBlockAndUpdate(pos, (lit && pos.equals(center.below()) ? Blocks.GLOWSTONE : Blocks.STONE).defaultBlockState());
+            level.setBlockAndUpdate(pos, ((lit && pos.equals(center.below()) || pos.equals(WEST.at(center).below())) ? Blocks.GLOWSTONE : Blocks.STONE).defaultBlockState());
             positions.add(pos.immutable());
         }
         for (var machine : MACHINES) {
