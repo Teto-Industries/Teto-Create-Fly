@@ -6858,12 +6858,82 @@ index 0000000..f6d1281
 +        return baked == 0 || lengthSquared == 0 ? 1 : world / (lengthSquared * baked);
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotRetirement.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotRetirement.java
+new file mode 100644
+index 0000000..fb29de8
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotRetirement.java
+@@ -0,0 +1,64 @@
++package dev.ryanhcode.sable.sublevel.render;
++
++import java.util.ArrayList;
++import java.util.function.Consumer;
++import java.util.function.ToLongFunction;
++
++/** Render-thread FIFO. Fence completion governs slot reuse; successful close governs accounting. */
++final class PlotRetirement<T extends AutoCloseable> {
++    private final Consumer<Runnable> enqueue;
++    private final ToLongFunction<T> size;
++    private final Consumer<Exception> report;
++    private ArrayList<T> pending = new ArrayList<>();
++    private long serial = 1, completed, bytes;
++    private int live;
++    private boolean used;
++
++    PlotRetirement(Consumer<Runnable> enqueue, ToLongFunction<T> size, Consumer<Exception> report) {
++        this.enqueue = enqueue;
++        this.size = size;
++        this.report = report;
++    }
++
++    void allocated() { live++; }
++    int live() { return live; }
++    long bytes() { return bytes; }
++    long completed() { return completed; }
++    boolean inFlight() { return completed < serial - 1; }
++
++    long touch() {
++        used = true;
++        return serial;
++    }
++
++    void retire(T buffer) {
++        bytes += size.applyAsLong(buffer);
++        pending.add(buffer);
++    }
++
++    void flush() {
++        if (!used && pending.isEmpty()) return;
++        long fence = serial;
++        var batch = pending;
++        // queueFencedTask can fail before registering the callback. Until it returns,
++        // the next flush must still see both this batch and the outstanding uses.
++        enqueue.accept(() -> {
++            completed = fence;
++            for (var buffer : batch) {
++                long released = size.applyAsLong(buffer);
++                try {
++                    buffer.close();
++                } catch (Exception failure) {
++                    pending.add(buffer); // Retry only this buffer on the next flush.
++                    report.accept(failure);
++                    continue;
++                }
++                bytes -= released;
++                live--;
++            }
++        });
++        pending = new ArrayList<>();
++        used = false;
++        serial++;
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java
 new file mode 100644
-index 0000000..14b15cf
+index 0000000..86b8ff7
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,212 @@
 +package dev.ryanhcode.sable.sublevel.render;
 +
 +import com.mojang.blaze3d.systems.RenderSystem;
@@ -6872,6 +6942,7 @@ index 0000000..14b15cf
 +import com.mojang.blaze3d.vertex.VertexSorting;
 +import com.mojang.renderpearl.api.buffers.GpuBuffer;
 +import com.mojang.renderpearl.api.vertex.VertexFormat;
++import dev.ryanhcode.sable.Sable;
 +import net.minecraft.client.Minecraft;
 +import net.minecraft.client.renderer.StagedVertexBuffer;
 +import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
@@ -6888,19 +6959,19 @@ index 0000000..14b15cf
 +
 +/** A section generation. Only the pump writes buffers; passes just record last use. */
 +public final class PlotSectionMesh implements AutoCloseable {
-+    private static int liveBuffers;
-+    private static long allocations, uploads, deferredBytes;
-+    private static long frame = 1, completed;
-+    private static boolean drawing, used;
-+    private static final ArrayList<GpuBuffer> retiring = new ArrayList<>();
++    private static final PlotRetirement<GpuBuffer> retirement = new PlotRetirement<>(
++            RenderSystem::queueFencedTask, GpuBuffer::size,
++            failure -> Sable.LOGGER.error("Failed to release a retired plot buffer", failure));
++    private static long allocations, uploads;
++    private static boolean drawing;
 +    private final EnumMap<ChunkSectionLayer, Layer> layers = new EnumMap<>(ChunkSectionLayer.class);
 +    private final ArrayList<GpuBuffer> buffers = new ArrayList<>();
 +    private boolean closed;
 +
-+    public static int liveBufferCount() { return liveBuffers; }
++    public static int liveBufferCount() { return retirement.live(); }
 +    public static long indexAllocations() { return allocations; }
 +    public static long indexUpdates() { return uploads; }
-+    public static long deferredBytes() { return deferredBytes; }
++    public static long deferredBytes() { return retirement.bytes(); }
 +
 +    public static void beginFrame() {
 +        drawing = true;
@@ -6908,25 +6979,13 @@ index 0000000..14b15cf
 +
 +    public static void endFrame() {
 +        drawing = false;
-+        if (!used && retiring.isEmpty()) return;
-+        used = false;
-+        long serial = frame++;
-+        var release = retiring.toArray(GpuBuffer[]::new);
-+        retiring.clear();
-+        RenderSystem.queueFencedTask(() -> {
-+            completed = serial;
-+            for (var buffer : release) {
-+                deferredBytes -= buffer.size();
-+                buffer.close();
-+                liveBuffers--;
-+            }
-+        });
++        retirement.flush();
 +    }
 +
 +    // Only at device shutdown. Normal retirement never waits or needs another world draw.
 +    public static void drain() {
 +        endFrame();
-+        if (completed == frame - 1) return;
++        if (!retirement.inFlight()) return;
 +        try (var fence = RenderSystem.getDevice().createCommandEncoder().createFence()) {
 +            while (!fence.awaitCompletion(100_000_000L)) RenderSystem.executePendingTasks();
 +        }
@@ -7000,7 +7059,7 @@ index 0000000..14b15cf
 +    private GpuBuffer allocate(int usage, ByteBuffer bytes) {
 +        var buffer = RenderSystem.getDevice().createBuffer(() -> "Sable plot mesh", usage, bytes);
 +        buffers.add(buffer);
-+        liveBuffers++;
++        retirement.allocated();
 +        if ((usage & GpuBuffer.USAGE_INDEX) != 0) allocations++;
 +        return buffer;
 +    }
@@ -7010,8 +7069,7 @@ index 0000000..14b15cf
 +        if (closed) return;
 +        closed = true;
 +        for (var layer : layers.values()) if (layer.scratch != null) layer.scratch.close();
-+        for (var buffer : buffers) deferredBytes += buffer.size();
-+        retiring.addAll(buffers);
++        buffers.forEach(retirement::retire);
 +        if (!drawing) endFrame();
 +    }
 +
@@ -7035,7 +7093,7 @@ index 0000000..14b15cf
 +            var vertex = RenderSystem.getDevice().createBuffer(() -> "Sable plot vertices",
 +                    GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, geometry.bytes);
 +            buffers.add(vertex);
-+            liveBuffers++;
++            retirement.allocated();
 +            int usage = GpuBuffer.USAGE_INDEX | (sort == null ? 0 : GpuBuffer.USAGE_COPY_DST);
 +            // No ring for immutable or OIT-only layers. A later classic pass can expand once.
 +            int count = sort != null && eye != null ? slots.length : 1;
@@ -7054,8 +7112,7 @@ index 0000000..14b15cf
 +        }
 +
 +        void touch(int slot) {
-+            used = true;
-+            lastUse[slot] = frame;
++            lastUse[slot] = retirement.touch();
 +        }
 +
 +        StagedVertexBuffer.ExecuteInfo draw() {
@@ -7066,7 +7123,7 @@ index 0000000..14b15cf
 +        void sort(Vec3 eye) {
 +            if (lastEye != null && lastEye.distanceToSqr(eye) < 1.0 / 256) return;
 +            int next = 0;
-+            while (next < slots.length && (next == current || lastUse[next] > completed)) next++;
++            while (next < slots.length && (next == current || lastUse[next] > retirement.completed())) next++;
 +            if (next == slots.length) return;
 +            if (scratch == null) scratch = ByteBufferBuilder.exactlySized(byteCount);
 +            try (var result = sort.buildSortedIndexBuffer(scratch, VertexSorting.byDistance(eye.toVector3f()))) {
@@ -9515,3 +9572,70 @@ index 039132e..f4e6bb0 100644
      "world_border.LevelMixin",
      "world_border.WorldBorderMixin"
    ],
+diff --git a/src/test/java/dev/ryanhcode/sable/sublevel/render/PlotRetirementTest.java b/src/test/java/dev/ryanhcode/sable/sublevel/render/PlotRetirementTest.java
+new file mode 100644
+index 0000000..099ff38
+--- /dev/null
++++ b/src/test/java/dev/ryanhcode/sable/sublevel/render/PlotRetirementTest.java
+@@ -0,0 +1,61 @@
++package dev.ryanhcode.sable.sublevel.render;
++
++import java.util.ArrayDeque;
++import java.util.ArrayList;
++
++/** Standalone JDK test: compile this and PlotRetirement together, then run main. */
++public final class PlotRetirementTest {
++    private static final class Buffer implements AutoCloseable {
++        final int bytes;
++        int attempts;
++
++        Buffer(int bytes) { this.bytes = bytes; }
++
++        @Override public void close() {
++            if (++attempts == 1 && bytes == 2) throw new IllegalStateException("injected close failure");
++        }
++    }
++
++    public static void main(String[] args) {
++        var callbacks = new ArrayDeque<Runnable>();
++        var errors = new ArrayList<Exception>();
++        var fenceFailure = new IllegalStateException("injected fence failure");
++        var queue = new PlotRetirement<Buffer>(new java.util.function.Consumer<>() {
++            boolean first = true;
++            @Override public void accept(Runnable task) {
++                if (first) {
++                    first = false;
++                    throw fenceFailure;
++                }
++                callbacks.add(task);
++            }
++        }, buffer -> buffer.bytes, errors::add);
++        var buffers = new Buffer[]{new Buffer(1), new Buffer(2), new Buffer(4)};
++        for (var buffer : buffers) {
++            queue.allocated();
++            queue.retire(buffer);
++        }
++        long serial = queue.touch();
++        try {
++            queue.flush();
++            throw new AssertionError("Expected fence failure");
++        } catch (IllegalStateException failure) {
++            if (failure != fenceFailure) throw failure;
++        }
++        if (queue.inFlight() || queue.live() != 3 || queue.bytes() != 7 || !callbacks.isEmpty()) {
++            throw new AssertionError("Lost batch or advanced serial before enqueue");
++        }
++        queue.flush();
++        if (!queue.inFlight() || queue.completed() >= serial) throw new AssertionError("Early completion");
++        callbacks.remove().run();
++        if (errors.size() != 1 || queue.completed() != serial || queue.live() != 1 || queue.bytes() != 2) {
++            throw new AssertionError("A failing middle close lost or stranded buffers");
++        }
++        queue.flush();
++        callbacks.remove().run();
++        if (buffers[0].attempts != 1 || buffers[1].attempts != 2 || buffers[2].attempts != 1
++                || queue.live() != 0 || queue.bytes() != 0 || !callbacks.isEmpty()) {
++            throw new AssertionError("Retry replayed a successful close or leaked a buffer");
++        }
++    }
++}
