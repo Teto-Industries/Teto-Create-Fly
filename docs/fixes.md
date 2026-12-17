@@ -2,6 +2,37 @@
 
 ## Current verification snapshot
 
+Wave 4 · `5ce18104` → `8d001f3b`. Desktop prepare and build passed. **46/46** Create standalone, **238/238** integrated (+9 since `8d6018f6`), **3/3** restart JVMs (assemble, disassemble, verify; light 14 → 0 → 14). Both checkouts matched at `8d001f3b`. Both patch exports matched their applied sources on each machine. The root ast-grep scan passed.
+
+RX 7700 XT on headless sway (`/dev/dri/renderD128`): **4/4 full client suites passed**. Each used the 26-entry manifest (+2), logged `TETO_GPU_OK` for the 1,001-block flight and finished successfully. Logs: `desktop:~/develop/wave4/` (`*.out` for the commands, `<profile>.log` for each client).
+
+| Profile | Client additions |
+|---|---|
+| `vanilla` | None |
+| `low` | Sodium 0.9.4, BBE 1.4.1, MoreCulling 1.9.2, Sodium Extra 0.9.7, Cloth Config 26.3.172 |
+| `voxy-opengl` | Sodium 0.9.3-beta.1, Iris 1.11.7, Voxy 0.2.20-beta |
+| `dh-opengl` | Sodium 0.9.4, Iris 1.12.3, Distant Horizons 3.4.1 |
+
+Both Iris runs loaded Complementary Reimagined r5.10.1 + EuphoriaPatcher 1.11.7. Voxy still reports `inIceCaves` as undeclared and falls back to its normal rendering pipeline. The passing suite does not establish that the Voxy shader patch works.
+
+`5ce18104` sets the Cumcraft release criteria. These runs cover the regressions below, not paired reference gameplay or release approval. Local changes only: Create, LyXith Sable `113035f3` and Aeronautics `943753a3`; no upstream PRs opened. Include `sable.mixins.json` with the Sable hooks.
+
+| Teto commit | Owner / extraction point | Reproduction and regression |
+|---|---|---|
+| `2539a9d2` | Sable `GridInventory`, inventory, behaviour and fan processing mixins | `GridMachineryTests`: roll the chute and packager toward the furnace fuel face, then move them to another furnace. Move a fan away from world water and a chute; neither should remain in range. |
+| `b8bb8450` | Create `AirFlowParticle`, `AirParticle`, `AllHandle`; Sable `create/particles` | Move a fan and pipe past the camera. Check airflow direction and pipe particle distance in world space. No dedicated visual assertion. |
+| `70565a99`, `8d001f3b` | Sable `NozzleHoveringHelper`, `NozzleHoveringMixin`, `NozzleBlockEntityExtension` | `NozzlePhysicsTests`: compare free fall with a powered downward nozzle over a second body. Check lift and downward reaction. Dust direction on a rotated impact surface needs a separate visual check. |
+| `a8ef2eaf` | Sable ejector mixins, `SubLevelScanResult`, `SubLevel` | `EjectorPhysicsTests`: launch rotated cargo from a falling ejector. Check the four-scan delay, opposite horizontal momenta and upward separation. |
+| `3d6fa3da` | Sable factory panel and stock ticker mixins; Create `LivingEntityRendererMixin` | Move a panel out of physical reach and seat a rider beside a plot ticker. Check connection range and the logistics hat at the seat. No dedicated client assertion. |
+| `30474613` | Aeronautics `LevititeCrystallizerManager` | `LevititeQueueTests`: save simultaneous Overworld and Nether growth, then reload in reverse order. Check both crystal types and empty queues. |
+| `eb67c623` | Simulated `RopeBreakPacket` | `RopeBreakTests`: deliver a late break after the owner chunk unloads. The packet must not reload the chunk or remove the owner. |
+| `c8df4b22` | Simulated `ServerRopeStrand`; Sable `RopePhysicsObject` | `RopeTransportTests`: check tracking, late join, stop and resume. Native rope snapshots must not duplicate strands and must clear once after the last removal. |
+| `4c07e8bf` | Sable `create/frogports`, `FrogportFrames` | `ChainFrogportTests`: split a loaded chain and count one drop. Move a port out of range and back before catching a parcel. `PlotPickingClientGameTest` targets a rotated chain and its hanging parcel. |
+| `f6c8a01a` | Sable Create interaction mixins and `AbstractBellBlockCallback` | `PlotSurvivalClientGameTest`: check blueprint reach across eight blocks, a north-side bell impact and scrolling to the upper elevator floor. |
+| `55b5a5d8` | Sable `create/tracks`, including `CarriageContraptionVisualMixin` | `PlotTrackClientGameTest`: check local rail axis, selected end and curve on a rotated plot. A nearer hit hides the rail. The test does not assert bogey pixels. |
+
+### Earlier Wave 3B review
+
 Wave 3B review · `3e866246` → `2b6add1c`. Desktop build passed, **46/46** Create standalone, **229/229** integrated (+5), **3/3** restart JVMs (light 14 → 0 → 14). Logs: `desktop:~/develop/wave3br/`. The 20 changed source, test and patch files match the desktop inputs by SHA-256. Both patch exports match their applied sources on both machines. `scripts/dev prepare` and the root ast-grep scan passed.
 
 RX 7700 XT on headless sway: **4/4 full client suites passed** (`vanilla`, `low`, `voxy-opengl` with Iris 1.11.7, `dh-opengl` with Iris 1.12.3). Each ran the 24-entry manifest and logged `TETO_GPU_OK` for the 1,001-block flight. Voxy still logs the pre-existing `inIceCaves` shader compilation error; suite success is not a clean shader log.
