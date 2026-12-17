@@ -2,6 +2,16 @@
 
 ## Current verification snapshot
 
+Wave 2B review · `3bb66892` → `7bf5b175`. Desktop build, 46/46 standalone, 209/209 integrated and restart 3/3 (14 → 0 → 14). RX 7700 XT, headless sway, OpenGL: **5/5** full client runs passed. `desktop:~/develop/wave2br/{vanilla-indirect,vanilla-instancing,low,voxy-opengl,dh-opengl}.log` each reached the last belt test, mixed plots and the 1,001-block flight. The manifest has 20 entries, not 20 individually scored results. Voxy/Iris 1.11.7 and DH/Iris 1.12.3 exercised fallback, not Flywheel. The separate Voxy `inIceCaves` compiler error remains. Both patches verified; local fixes, no upstream PRs opened.
+
+- Aeronautics `943753a3`: `10e6b3a8` (`AeronauticsClient`) and `6d930603` (`SimulatedClient`) retain the residual renderers. The mixed fixture checks one barrel, two bellows and one hovered outline without a second cog or handle.
+- Teto + Aeronautics `PlotScenes`: `1514e776` gates both draw paths at the hull cutoff. The belt stays allocated while its draw and cargo disappear, then return. `ee233e8d` checks CPU and indirect frustum bounds for a 45° child under 2:1:1 scale.
+- Teto + Sable `113035f3`: `55745609` (`ContraptionVisualMixin`) keeps rotor lighting in plot space. Nighttime red-channel means on the three Flywheel runs were 137–139 lit vs 41–42 unlit. `66e194d5` (`block_decal_render/LevelRendererMixin`) scales static decals; the full renderer test compares stage-6 vertices and UVs on a rotating shaft under nonuniform scale.
+- Teto: `c79a03e2` checks packed single and double chest light across roof removal. `7bf5b175` throws after a plot factory allocates a child and shaft, checks rollback and one attempt, then checks both shaft rows in the screenshot.
+- Sable `VanillaChunkedSubLevelRenderData`: `8c046a47` checks cancellation before admission, separately for an observed section and an unresolved anchor with no other backlog.
+
+### Earlier Wave 2B baseline
+
 Wave 2B · `cfafebe0` + test-only `afe6b83d`. Desktop build, 46/46 standalone, 209/209 integrated and restart 3/3 (14 → 0 → 14). Full 20-entry client runs passed on RX 7700 XT, OpenGL headless sway: `desktop:~/develop/wave2b/{vanilla-indirect-c,vanilla-instancing-d,low-c,voxy-opengl-c,dh-opengl-final}.log`. Both Flywheel backends exercised 378 rotating-instance combinations each (context × OIT × light × fog × cutout), including the formerly conflicting fog helpers. Two moving plots, 26 mixed members, belt cargo, held item, reversal, cracks, sky change, rebase, reload and slot reuse; zero tracked environments, instances and scene light sections after removal. Iris kept Flywheel off. Voxy still logs the separate End `inIceCaves` shader error.
 
 Factory flight · `768fe355` + identical fixture vs `cfafebe0`. 1,150 blocks, 117 driven BEs checked at both ends, glowstone, glass and water. One uncapped 1280×720 flight per cell at distance 8, not a multiplayer soak. Logs `*-{before,after}.log` and raw `*-{before,after}-run/gpu-airship-frame-ns.txt` in the same directory. 1% low = reciprocal of the mean slowest 1% of END_MAIN intervals. No uniform improvement under Iris.
