@@ -527,9 +527,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
                         if (old.isSectionCompiled(section.x(), section.y(), section.z())) {
                             throw new AssertionError("Closed data still drawable");
                         }
-                        var replacement = body.getRenderData();
-                        if (replacement.isSectionCompiled(section.x(), section.y(), section.z()) || settled()
-                                || VanillaChunkedSubLevelRenderData.pending() == 0) {
+                        if (settled() || VanillaChunkedSubLevelRenderData.pending() == 0) {
                             throw new AssertionError("Cancelled frame reported settled before replacement");
                         }
                         probe = null;

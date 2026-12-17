@@ -6497,10 +6497,10 @@ index 0000000..889d68e
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotMeshCompiler.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotMeshCompiler.java
 new file mode 100644
-index 0000000..855e4be
+index 0000000..a0e65c7
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotMeshCompiler.java
-@@ -0,0 +1,442 @@
+@@ -0,0 +1,462 @@
 +package dev.ryanhcode.sable.sublevel.render;
 +
 +import com.mojang.blaze3d.vertex.BufferBuilder;
@@ -6589,7 +6589,7 @@ index 0000000..855e4be
 +                if (indexed.failure != null) throw new IllegalStateException("Plot indexing failed", indexed.failure);
 +                capture.indexed = true;
 +            }
-+            if (capture.emit(deadline)) {
++            if (capture.emit(deadline, currentRevision)) {
 +                revision = currentRevision;
 +                replayed = capture.replayed;
 +                capture.payload.eye = sortEye;
@@ -6808,7 +6808,7 @@ index 0000000..855e4be
 +            };
 +        }
 +
-+        boolean emit(long deadline) {
++        boolean emit(long deadline, long revision) {
 +            int limit = Math.min(payload.size, cursor + 256);
 +            while (cursor < limit) {
 +                int from = cursor;
@@ -6823,36 +6823,56 @@ index 0000000..855e4be
 +                if (System.nanoTime() >= deadline) break;
 +            }
 +            if (cursor != payload.size) return false;
-+            reconcile();
-+            return true;
++            return reconcile(deadline, revision);
 +        }
 +
-+        // The admission palette is an occupancy hint, not the publication snapshot.
-+        // Seal on one owner-thread turn. Reuse only batches whose complete read set
-+        // still matches; replay mutable attachments and changed batches at this cut.
-+        private void reconcile() {
-+            try (var slice = output) {
-+                for (var batch : batches) {
-+                    if (batch.view.current()) {
-+                        batch.data.forEach((layer, geometry) -> {
-+                            var target = payload.data.computeIfAbsent(layer, key -> new Geometry(geometry.format));
-+                            target.pages.addAll(geometry.pages);
-+                            target.bytes = Math.addExact(target.bytes, geometry.bytes);
-+                        });
-+                    } else {
-+                        replayed += batch.to - batch.from;
-+                        for (int i = batch.from; i < batch.to; i++) emitCell.emit(payload.occupied[i], level);
-+                    }
-+                }
-+                // A previously empty cell has no read set of its own.
-+                for (int i = 0; i < 4096; i++) {
-+                    int x = i & 15, z = (i >> 4) & 15, y = i >> 8;
-+                    if (!section.getBlockState(x, y, z).isAir() && payload.states.get(x, y, z).isAir()) {
-+                        emitCell.emit(i, level);
-+                    }
-+                }
-+                finish(slice, payload.data);
++        private int checked, airCursor;
++        private long cut;
++
++        // Keep refreshed batches across slices, but never seal a prefix checked
++        // against a different revision. New occupancy has no previous read set.
++        private boolean reconcile(long deadline, long revision) {
++            if (cut != revision) {
++                cut = revision;
++                checked = airCursor = 0;
++                payload.data.clear();
 +            }
++            while (checked < batches.size()) {
++                if (System.nanoTime() >= deadline) return false;
++                var batch = batches.removeFirst();
++                if (!batch.view.current()) {
++                    var view = new PlotCaptureView(level);
++                    batch.data.clear();
++                    try (var slice = output) {
++                        for (int i = batch.from; i < batch.to; i++) emitCell.emit(payload.occupied[i], view);
++                        finish(slice, batch.data);
++                    }
++                    replayed += batch.to - batch.from;
++                    batch = new Batch(batch.from, batch.to, view, batch.data);
++                }
++                batches.addLast(batch);
++                checked++;
++            }
++            while (airCursor < 4096) {
++                if (System.nanoTime() >= deadline) return false;
++                int limit = Math.min(airCursor + 128, 4096);
++                try (var slice = output) {
++                    for (int added = 0; airCursor < limit && added < 16; airCursor++) {
++                        int x = airCursor & 15, z = (airCursor >> 4) & 15, y = airCursor >> 8;
++                        if (!section.getBlockState(x, y, z).isAir() && payload.states.get(x, y, z).isAir()) {
++                            emitCell.emit(airCursor, level);
++                            added++;
++                        }
++                    }
++                    finish(slice, payload.data);
++                }
++            }
++            for (var batch : batches) batch.data.forEach((layer, geometry) -> {
++                var target = payload.data.computeIfAbsent(layer, key -> new Geometry(geometry.format));
++                target.pages.addAll(geometry.pages);
++                target.bytes = Math.addExact(target.bytes, geometry.bytes);
++            });
++            return true;
 +        }
 +
 +        private void finish(Builders slice, EnumMap<ChunkSectionLayer, Geometry> destination) {
@@ -7139,10 +7159,10 @@ index 0000000..cab55f3
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java
 new file mode 100644
-index 0000000..338031f
+index 0000000..d06a51c
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,286 @@
 +package dev.ryanhcode.sable.sublevel.render;
 +
 +import com.mojang.blaze3d.systems.RenderSystem;
@@ -7198,12 +7218,15 @@ index 0000000..338031f
 +
 +    // Only at device shutdown. Normal retirement never waits or needs another world draw.
 +    public static void drain() {
-+        retirement.flush();
-+        if (!retirement.inFlight()) return;
-+        try (var fence = RenderSystem.getDevice().createCommandEncoder().createFence()) {
-+            while (!fence.awaitCompletion(100_000_000L)) RenderSystem.executePendingTasks();
++        for (int attempt = 0; attempt < 8; attempt++) {
++            retirement.flush();
++            if (!retirement.inFlight()) return;
++            try (var fence = RenderSystem.getDevice().createCommandEncoder().createFence()) {
++                while (!fence.awaitCompletion(100_000_000L)) RenderSystem.executePendingTasks();
++            }
++            RenderSystem.executePendingTasks();
 +        }
-+        RenderSystem.executePendingTasks();
++        if (retirement.bytes() != 0) Sable.LOGGER.error("Plot shutdown retained {} bytes", retirement.bytes());
 +    }
 +
 +    public record Layout(VertexFormat solid, VertexFormat cutout, VertexFormat translucent,
@@ -7312,7 +7335,7 @@ index 0000000..338031f
 +        final MeshData.SortState sort;
 +        final StagedVertexBuffer.ExecuteInfo[] slots = new StagedVertexBuffer.ExecuteInfo[3];
 +        final long[] lastUse = new long[slots.length];
-+        final GpuBuffer vertex;
++        GpuBuffer vertex;
 +        final int byteCount, initialSlots;
 +        int allocated, reserved, indexOffset;
 +        ByteBufferBuilder scratch;
@@ -7325,26 +7348,29 @@ index 0000000..338031f
 +            lastEye = eye;
 +            byteCount = Math.multiplyExact(geometry.count, geometry.type.bytes);
 +            if (geometry.indices.length != byteCount) throw new IllegalStateException("Plot index size mismatch");
-+            vertex = allocate(GpuBuffer.USAGE_VERTEX, geometry.bytes);
 +            initialSlots = sort != null && eye != null ? slots.length : 1;
 +        }
 +
 +        // Buffer creation and CPU sorting are indivisible. Charge each separately,
 +        // accumulating admission credit across frames for an oversized index set.
-+        boolean admitIndices(long deadline) {
++        boolean admit(int bytes, long deadline) {
 +            if (System.nanoTime() >= deadline) return false;
-+            int charge = Math.min(remaining, byteCount - reserved);
++            int charge = Math.min(remaining, bytes - reserved);
 +            remaining -= charge;
 +            reserved += charge;
-+            if (reserved < byteCount) return false;
++            if (reserved < bytes) return false;
 +            reserved = 0;
 +            return true;
 +        }
 +
 +        boolean prepareIndices(PlotMeshCompiler.Geometry geometry, long deadline) {
++            if (vertex == null) {
++                if (!admit(geometry.bytes, deadline)) return false;
++                vertex = allocate(GpuBuffer.USAGE_VERTEX, geometry.bytes);
++            }
 +            // Only initialize slot zero. Spare slots stay empty until their first resort.
 +            while (allocated < initialSlots) {
-+                if (!admitIndices(deadline)) return false;
++                if (!admit(byteCount, deadline)) return false;
 +                var index = allocate(GpuBuffer.USAGE_INDEX, byteCount);
 +                slots[allocated++] = new StagedVertexBuffer.ExecuteInfo(vertex, index, geometry.type, 0, 0,
 +                        geometry.count, com.mojang.renderpearl.api.pipeline.PrimitiveTopology.QUADS);
@@ -7388,13 +7414,13 @@ index 0000000..338031f
 +                if (next == slots.length) return;
 +                // A classic pass following OIT can grow the ring on demand.
 +                if (slots[next] == null) {
-+                    if (!admitIndices(deadline)) return;
++                    if (!admit(byteCount, deadline)) return;
 +                    var first = slots[0];
 +                    var index = allocate(GpuBuffer.USAGE_INDEX, byteCount);
 +                    slots[next] = new StagedVertexBuffer.ExecuteInfo(vertex, index, first.indexType(),
 +                            0, 0, first.indexCount(), first.topology());
 +                }
-+                if (!admitIndices(deadline)) return;
++                if (!admit(byteCount, deadline)) return;
 +                if (scratch == null) scratch = ByteBufferBuilder.exactlySized(byteCount);
 +                sorted = sort.buildSortedIndexBuffer(scratch, VertexSorting.byDistance(eye.toVector3f()));
 +                if (sorted.size() != byteCount) throw new IllegalStateException("Plot resort size mismatch");
@@ -8399,10 +8425,10 @@ index c90ac2b..daa609e 100644
      }
  }
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
-index e5fb954..909b5d6 100644
+index e5fb954..561de74 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
-@@ -1,435 +1,330 @@
+@@ -1,435 +1,334 @@
  package dev.ryanhcode.sable.sublevel.render.vanilla;
 
 -import dev.ryanhcode.sable.companion.math.BoundingBox3i;
@@ -8539,8 +8565,11 @@ index e5fb954..909b5d6 100644
 +    public static long failures() { return failures; }
 +    // Read demand at the query, not from the last admission queue. Extraction,
 +    // cancellation and edits can all happen between prepare() and END_MAIN.
++    private static long cancelledFrame = -1;
++
 +    public static int pending() {
-+        int count = 0;
++        // A cancelled visible request cannot be observed again until the next extraction.
++        int count = cancelledFrame == frame ? 1 : 0;
 +        for (var owner : owners) {
 +            count += owner.anchors.size();
 +            for (var variants : owner.meshes.values()) for (var entry : variants) {
@@ -8574,12 +8603,12 @@ index e5fb954..909b5d6 100644
 -        final int relX = (x - origin.x());
 -        final int relY = (y - origin.y());
 -        final int relZ = (z - origin.z());
--
++    public record Publication(long serial, long revision, boolean current, int solidQuads, int replayedCells) {}
+
 -        if (relX < 0 || relY < 0 || relZ < 0) {
 -            return null;
 -        }
-+    public record Publication(long serial, long revision, boolean current, int solidQuads, int replayedCells) {}
-
+-
 -        if (relX >= size.x() || relY >= size.y() || relZ >= size.z()) {
 -            return null;
 +    public Publication publication(long node) {
@@ -8854,7 +8883,7 @@ index e5fb954..909b5d6 100644
 -        this.dirtyRenderSections.clear();
 -        this.playerChangedSections.clear();
 -    }
--
+
 -    @Override
 -    public int getVisibleSectionCount() {
 -        return this.allRenderSections.size();
@@ -8864,7 +8893,7 @@ index e5fb954..909b5d6 100644
 -    public ClientSubLevel getSubLevel() {
 -        return this.subLevel;
 -    }
-
+-
 -    @Override
 -    public boolean isSectionCompiled(final int x, final int y, final int z) {
 -        if (this.renderSections == null) {
@@ -8924,6 +8953,7 @@ index e5fb954..909b5d6 100644
 -            return;
 +        void cancel() {
 +            if (job == null) return;
++            if (demanded()) cancelledFrame = frame;
 +            job.close();
 +            job = null;
 +            discarded++;
