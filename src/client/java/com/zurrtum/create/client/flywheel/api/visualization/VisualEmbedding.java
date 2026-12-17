@@ -3,6 +3,7 @@ package com.zurrtum.create.client.flywheel.api.visualization;
 import com.zurrtum.create.client.flywheel.api.backend.BackendImplemented;
 import org.joml.Matrix3fc;
 import org.joml.Matrix4fc;
+import org.joml.Vector4f;
 
 /**
  * A visualization context that can apply a transformation to instances created through its instancer provider.
@@ -22,6 +23,20 @@ public interface VisualEmbedding extends VisualizationContext {
      * @param normal The normal matrix.
      */
     void transforms(Matrix4fc pose, Matrix3fc normal);
+
+    /**
+     * Select a lighting scene and copy the local-to-scene transform. Children inherit this scene
+     * and compose their local poses onto the transform. Scene zero samples the world using the
+     * composed model pose and unscaled sky, as does a root without an explicit scene.
+     */
+    void setLighting(int scene, float sky, Matrix4fc transform);
+
+    /** Project local xyz and radius w into the engine frustum's origin-relative coordinates. */
+    void projectSphere(Vector4f sphere);
+
+    net.minecraft.core.Vec3i engineOrigin();
+
+    float skyScale();
 
     /**
      * Delete this embedding.

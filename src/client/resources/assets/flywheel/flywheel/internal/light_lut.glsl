@@ -44,9 +44,14 @@ bool _flw_nextLut(uint base, int coord, out uint next) {
     return false;
 }
 
-bool _flw_chunkCoordToSectionIndex(ivec3 sectionPos, out uint index) {
+bool _flw_chunkCoordToSectionIndex(uint scene, ivec3 sectionPos, out uint index) {
+    uint sceneBase;
+    if (_flw_nextLut(0u, int(scene), sceneBase) || sceneBase == 0u) {
+        return true;
+    }
+
     uint first;
-    if (_flw_nextLut(0u, sectionPos.y, first) || first == 0u) {
+    if (_flw_nextLut(sceneBase, sectionPos.y, first) || first == 0u) {
         return true;
     }
 
@@ -91,8 +96,12 @@ bool _flw_isSolid(uint sectionOffset, uvec3 blockInSectionPos) {
 }
 
 bool flw_lightFetch(ivec3 blockPos, out vec2 lightCoord) {
+    return flw_lightFetch(0u, blockPos, lightCoord);
+}
+
+bool flw_lightFetch(uint scene, ivec3 blockPos, out vec2 lightCoord) {
     uint lightSectionIndex;
-    if (_flw_chunkCoordToSectionIndex(blockPos >> 4, lightSectionIndex)) {
+    if (_flw_chunkCoordToSectionIndex(scene, blockPos >> 4, lightSectionIndex)) {
         return false;
     }
     // The offset of the section in the light buffer.
@@ -308,13 +317,17 @@ vec3 _flw_lightForDirection(uint[27] lights, vec3 interpolant, uint c00, uint c0
 }
 
 bool flw_light(vec3 worldPos, vec3 normal, out FlwLightAo light) {
+    return flw_light(0u, flw_renderOrigin, worldPos, normal, light);
+}
+
+bool flw_light(uint scene, ivec3 origin, vec3 scenePos, vec3 normal, out FlwLightAo light) {
     // Always use the section of the block we are contained in to ensure accuracy.
     // We don't want to interpolate between sections, but also we might not be able
     // to rely on the existence neighboring sections, so don't do any extra rounding here.
-    ivec3 blockPos = ivec3(floor(worldPos)) + flw_renderOrigin;
+    ivec3 blockPos = ivec3(floor(scenePos)) + origin;
 
     uint lightSectionIndex;
-    if (_flw_chunkCoordToSectionIndex(blockPos >> 4, lightSectionIndex)) {
+    if (_flw_chunkCoordToSectionIndex(scene, blockPos >> 4, lightSectionIndex)) {
         return false;
     }
     // The offset of the section in the light buffer.
@@ -328,10 +341,10 @@ bool flw_light(vec3 worldPos, vec3 normal, out FlwLightAo light) {
 
     // The lowest corner of the 2x2x2 area we'll be trilinear interpolating.
     // The ugly bit on the end evaluates to -1 or 0 depending on which side of 0.5 we are.
-    uvec3 lowestCorner = blockInSectionPos + ivec3(floor(fract(worldPos) - 0.5));
+    uvec3 lowestCorner = blockInSectionPos + ivec3(floor(fract(scenePos) - 0.5));
 
     // The distance our fragment is from the center of the lowest corner.
-    vec3 interpolant = fract(worldPos - 0.5);
+    vec3 interpolant = fract(scenePos - 0.5);
 
     // Fetch everything for trilinear interpolation
     // Hypothetically we could re-order these and do some calculations in-between fetches
@@ -372,7 +385,7 @@ bool flw_light(vec3 worldPos, vec3 normal, out FlwLightAo light) {
     // Fetch everything in a 3x3x3 area centered around the block.
     uint[27] lights = _flw_fetchLight3x3x3(sectionOffset, blockInSectionPos, solid);
 
-    vec3 interpolant = fract(worldPos);
+    vec3 interpolant = fract(scenePos);
 
     // Average the light in relevant directions at each corner, skipping directions that would have no influence
 

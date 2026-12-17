@@ -16,18 +16,22 @@ import com.zurrtum.create.client.flywheel.lib.visual.SimpleDynamicVisual;
 import com.zurrtum.create.client.flywheel.lib.visual.component.HitboxComponent;
 import com.zurrtum.create.client.flywheel.lib.visual.util.InstanceRecycler;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
-import it.unimi.dsi.fastutil.longs.Long2IntMap;
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.util.LightCoordsUtil;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelAccessor;
-import org.jspecify.annotations.Nullable;
 import org.lwjgl.system.MemoryUtil;
 
 import java.util.BitSet;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * A managed arena of light sections for uploading to the GPU.
@@ -49,12 +53,26 @@ public class LightStorage implements Effect {
     public static final int SOLID_SIZE_BYTES = MoreMath.ceilingDiv(BLOCKS_PER_SECTION, Integer.SIZE) * Integer.BYTES;
     public static final int SECTION_SIZE_BYTES = SOLID_SIZE_BYTES + LIGHT_SIZE_BYTES;
     private static final int DEFAULT_ARENA_CAPACITY_SECTIONS = 64;
-    private static final int INVALID_SECTION = -1;
+    private static final Scene WORLD = new Scene(0, new UUID(0, 0), 0, 0, new ChunkPos(0, 0), new ChunkPos(0, 0));
+
+    public record Scene(int id, UUID generation, int centerChunkX, int centerChunkZ, ChunkPos min, ChunkPos max) {
+        boolean contains(int x, int z) {
+            return x >= min.x() && x <= max.x() && z >= min.z() && z <= max.z();
+        }
+
+        long lutKey(long section) {
+            return SectionPos.offset(section, -centerChunkX, 0, -centerChunkZ);
+        }
+    }
+
+    private record TrackedSection(Scene scene, long lutKey, int index) {}
 
     private final LevelAccessor level;
     private final LightLut lut;
     public final CpuArena arena;
-    private final Long2IntMap section2ArenaIndex;
+    private final Long2ObjectMap<TrackedSection> tracked = new Long2ObjectOpenHashMap<>();
+    private Map<Long, Scene> scenes = Map.of();
+    private Set<Scene> regions = Set.of();
     private final LightDataCollector collector;
 
     private final BitSet changed = new BitSet();
@@ -62,15 +80,13 @@ public class LightStorage implements Effect {
     private boolean isDebugOn;
 
     private final LongSet updatedSections = new LongOpenHashSet();
-    @Nullable
-    private LongSet requestedSections;
+    private LongSet requestedSections = LongSet.of();
+    private boolean topologyDirty;
 
     public LightStorage(LevelAccessor level) {
         this.level = level;
         lut = new LightLut();
         arena = new CpuArena(SECTION_SIZE_BYTES, DEFAULT_ARENA_CAPACITY_SECTIONS);
-        section2ArenaIndex = new Long2IntOpenHashMap();
-        section2ArenaIndex.defaultReturnValue(INVALID_SECTION);
         collector = LightDataCollector.of(level);
     }
 
@@ -92,6 +108,36 @@ public class LightStorage implements Effect {
      */
     public void sections(LongSet sections) {
         requestedSections = sections;
+        topologyDirty = true;
+    }
+
+    // Called at the same plan boundary as sections(), keyed by absolute ChunkPos.pack(x, z).
+    public void scenes(Map<Long, Scene> sections) {
+        if (!scenes.equals(sections)) {
+            scenes = Map.copyOf(sections);
+            regions = Set.copyOf(sections.values());
+            topologyDirty = true;
+        }
+    }
+
+    private Scene sceneFor(long section) {
+        int x = SectionPos.x(section), z = SectionPos.z(section);
+        var loaded = scenes.get(ChunkPos.pack(x, z));
+        if (loaded != null) return loaded;
+        // A visual can request padded sections across an unloaded chunk edge. Never
+        // insert a distant scene address into the dense world layer of the LUT.
+        for (var region : regions) if (region.contains(x, z)) return region;
+        return WORLD;
+    }
+
+    public int nonWorldSectionCount() {
+        int count = 0;
+        for (var entry : tracked.values()) {
+            if (entry.scene.id != 0) {
+                count++;
+            }
+        }
+        return count;
     }
 
     public void onLightUpdate(long section) {
@@ -114,22 +160,14 @@ public class LightStorage implements Effect {
                 isDebugOn = BackendDebugFlags.LIGHT_STORAGE_VIEW;
             }
 
-            if (updatedSections.isEmpty() && requestedSections == null) {
+            if (updatedSections.isEmpty() && !topologyDirty) {
                 return;
             }
 
-            removeUnusedSections();
-
-            // Start building the set of sections we need to collect this frame.
-            LongSet sectionsToCollect;
-            if (requestedSections == null) {
-                // If none were requested, then we need to collect all sections that received updates.
-                sectionsToCollect = new LongOpenHashSet();
-            } else {
-                // If we did receive a new set of requested sections, we only
-                // need to collect the sections that weren't yet tracked.
-                sectionsToCollect = new LongOpenHashSet(requestedSections);
-                sectionsToCollect.removeAll(section2ArenaIndex.keySet());
+            LongSet sectionsToCollect = new LongOpenHashSet();
+            if (topologyDirty) {
+                reconcileSections(sectionsToCollect);
+                topologyDirty = false;
             }
 
             // updatedSections contains all sections that received light updates,
@@ -140,7 +178,7 @@ public class LightStorage implements Effect {
                     for (int y = -1; y <= 1; y++) {
                         for (int z = -1; z <= 1; z++) {
                             long section = SectionPos.offset(updatedSection, x, y, z);
-                            if (section2ArenaIndex.containsKey(section)) {
+                            if (tracked.containsKey(section)) {
                                 sectionsToCollect.add(section);
                             }
                         }
@@ -152,45 +190,32 @@ public class LightStorage implements Effect {
             sectionsToCollect.forEach(this::collectSection);
 
             updatedSections.clear();
-            requestedSections = null;
         });
     }
 
-    private void removeUnusedSections() {
-        if (requestedSections == null) {
-            return;
-        }
-
-        boolean anyRemoved = false;
-
-        var entries = section2ArenaIndex.long2IntEntrySet();
-        var it = entries.iterator();
+    private void reconcileSections(LongSet sectionsToCollect) {
+        // Retire all old keys before inserting any replacements: two scenes may swap IDs.
+        var it = tracked.long2ObjectEntrySet().iterator();
+        boolean removed = false;
         while (it.hasNext()) {
             var entry = it.next();
-            var section = entry.getLongKey();
-
-            if (!requestedSections.contains(section)) {
-                arena.free(entry.getIntValue());
-                endTrackingSection(section);
-                it.remove();
-                anyRemoved = true;
+            long section = entry.getLongKey();
+            var old = entry.getValue();
+            if (requestedSections.contains(section) && old.scene.equals(sceneFor(section))) {
+                continue;
             }
+            lut.remove(old.scene.id, old.lutKey);
+            changed.clear(old.index);
+            arena.free(old.index);
+            it.remove();
+            removed = true;
         }
-
-        if (anyRemoved) {
+        if (removed) {
             lut.prune();
             needsLutRebuild = true;
         }
-    }
-
-    private void beginTrackingSection(long section, int index) {
-        lut.add(section, index);
-        needsLutRebuild = true;
-    }
-
-    private void endTrackingSection(long section) {
-        lut.remove(section);
-        needsLutRebuild = true;
+        sectionsToCollect.addAll(requestedSections);
+        sectionsToCollect.removeAll(tracked.keySet());
     }
 
     public int capacity() {
@@ -211,18 +236,26 @@ public class LightStorage implements Effect {
     }
 
     private int indexForSection(long section) {
-        int out = section2ArenaIndex.get(section);
-
-        // Need to allocate.
-        if (out == INVALID_SECTION) {
-            out = arena.alloc();
-            section2ArenaIndex.put(section, out);
-            beginTrackingSection(section, out);
+        var existing = tracked.get(section);
+        if (existing != null) {
+            return existing.index;
         }
-        return out;
+        var scene = sceneFor(section);
+        var entry = new TrackedSection(scene, scene.lutKey(section), arena.alloc());
+        tracked.put(section, entry);
+        lut.add(scene.id, entry.lutKey, entry.index);
+        needsLutRebuild = true;
+        return entry.index;
     }
 
     public void delete() {
+        tracked.clear();
+        scenes = Map.of();
+        regions = Set.of();
+        requestedSections = LongSet.of();
+        updatedSections.clear();
+        changed.clear();
+        lut.indices.prune(scene -> true);
         arena.delete();
     }
 
@@ -274,7 +307,7 @@ public class LightStorage implements Effect {
         }
 
         private void setupSectionBoxes() {
-            section2ArenaIndex.keySet().forEach(l -> {
+            tracked.keySet().forEach(l -> {
                 var x = SectionPos.x(l) * 16 - renderOrigin.getX();
                 var y = SectionPos.y(l) * 16 - renderOrigin.getY();
                 var z = SectionPos.z(l) * 16 - renderOrigin.getZ();
@@ -289,8 +322,22 @@ public class LightStorage implements Effect {
         }
 
         private void setupLutRangeBoxes() {
-            var first = lut.indices;
+            var seen = new HashSet<Scene>();
+            for (var entry : tracked.values()) {
+                if (seen.add(entry.scene)) {
+                    setupLutRangeBoxes(entry.scene);
+                }
+            }
+        }
 
+        private void setupLutRangeBoxes(Scene scene) {
+            // Display ranges at the absolute section addresses, alongside setupSectionBoxes().
+            var first = lut.indices.get(scene.id);
+            if (first == null) {
+                return;
+            }
+            int originX = renderOrigin.getX() - scene.centerChunkX * 16;
+            int originZ = renderOrigin.getZ() - scene.centerChunkZ * 16;
             var base1 = first.base();
             var size1 = first.size();
 
@@ -320,7 +367,7 @@ public class LightStorage implements Effect {
                 float minLocal3 = Float.POSITIVE_INFINITY;
                 float maxLocal3 = Float.NEGATIVE_INFINITY;
 
-                float debug2 = base2 * 16 - renderOrigin.getX();
+                float debug2 = base2 * 16 - originX;
 
                 for (int x = 0; x < size2; x++) {
                     var third = second.getRaw(x);
@@ -332,7 +379,7 @@ public class LightStorage implements Effect {
                     var base3 = third.base();
                     var size3 = third.size();
 
-                    float x2 = (base2 + x) * 16 - renderOrigin.getX() + 7.5f;
+                    float x2 = (base2 + x) * 16 - originX + 7.5f;
 
                     min3 = Math.min(min3, base3);
                     max3 = Math.max(max3, base3 + size3);
@@ -340,21 +387,19 @@ public class LightStorage implements Effect {
                     minLocal3 = Math.min(minLocal3, base3);
                     maxLocal3 = Math.max(maxLocal3, base3 + size3);
 
-                    float debug3 = base3 * 16 - renderOrigin.getZ();
+                    float debug3 = base3 * 16 - originZ;
 
-                    for (int z = 0; z < size3; z++) {
-                        boxes.get().setIdentityTransform().translate(x2, y2, debug3).scale(1, 1, size3 * 16)
-                            .color(0, 0, 255).light(LightCoordsUtil.FULL_BRIGHT).setChanged();
-                    }
+                    boxes.get().setIdentityTransform().translate(x2, y2, debug3).scale(1, 1, size3 * 16)
+                        .color(0, 0, 255).light(LightCoordsUtil.FULL_BRIGHT).setChanged();
                 }
 
-                boxes.get().setIdentityTransform().translate(debug2, y2, minLocal3 * 16 - renderOrigin.getZ())
+                boxes.get().setIdentityTransform().translate(debug2, y2, minLocal3 * 16 - originZ)
                     .scale(size2 * 16, 1, (maxLocal3 - minLocal3) * 16).color(255, 0, 0)
                     .light(LightCoordsUtil.FULL_BRIGHT).setChanged();
             }
 
             boxes.get().setIdentityTransform()
-                .translate(min2 * 16 - renderOrigin.getX(), debug1, min3 * 16 - renderOrigin.getZ())
+                .translate(min2 * 16 - originX, debug1, min3 * 16 - originZ)
                 .scale((max2 - min2) * 16, size1 * 16, (max3 - min3) * 16).color(0, 255, 0)
                 .light(LightCoordsUtil.FULL_BRIGHT).setChanged();
         }

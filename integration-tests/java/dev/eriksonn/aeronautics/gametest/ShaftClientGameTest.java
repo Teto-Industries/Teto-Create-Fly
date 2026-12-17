@@ -6,7 +6,14 @@ import com.mojang.renderpearl.backend.opengl.GlTexture;
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.client.flywheel.api.backend.BackendManager;
 import com.zurrtum.create.client.flywheel.backend.Backends;
+import com.zurrtum.create.client.flywheel.backend.compile.ContextShader;
 import com.zurrtum.create.client.flywheel.backend.compile.IndirectPrograms;
+import com.zurrtum.create.client.flywheel.backend.compile.InstancingPrograms;
+import com.zurrtum.create.client.flywheel.backend.compile.PipelineCompiler;
+import com.zurrtum.create.client.flywheel.lib.material.CutoutShaders;
+import com.zurrtum.create.client.flywheel.lib.material.FogShaders;
+import com.zurrtum.create.client.flywheel.lib.material.LightShaders;
+import com.zurrtum.create.client.flywheel.lib.material.SimpleMaterial;
 import com.zurrtum.create.client.flywheel.backend.engine.indirect.DepthPyramid;
 import com.zurrtum.create.client.flywheel.backend.gl.GlStateTracker;
 import com.zurrtum.create.client.flywheel.lib.util.ShadersModHelper;
@@ -74,14 +81,17 @@ public final class ShaftClientGameTest implements FabricClientGameTest {
             context.waitTicks(55);
             context.runOnClient(mc -> {
                 boolean shaders = ShadersModHelper.isShaderPackInUse();
-                if (BackendManager.currentBackend() != (shaders ? BackendManager.offBackend() : Backends.INDIRECT)) {
-                    throw new AssertionError("Expected indirect rendering unless shaders are active");
+                boolean instancing = Boolean.getBoolean("teto.instancing");
+                var expected = instancing ? Backends.INSTANCING : Backends.INDIRECT;
+                if (BackendManager.currentBackend() != (shaders ? BackendManager.offBackend() : expected)) {
+                    throw new AssertionError("Unexpected Flywheel backend");
                 }
-                if (!shaders) {
+                if (!shaders && Boolean.getBoolean("teto.gpu")) checkShaders(instancing);
+                if (!shaders && !instancing) {
                     checkDrawCountBinding();
                     checkReduction();
                 }
-                System.out.println("TETO_SHAFT backend=" + (shaders ? "shaders" : "flywheel:indirect"));
+                System.out.println("TETO_SHAFT backend=" + (shaders ? "shaders" : instancing ? "flywheel:instancing" : "flywheel:indirect"));
             });
             int frame = 0;
             for (var target : List.of(HUB, HUB.east(11), HUB.east(20), HUB.west(11), HUB.west(20),
@@ -95,6 +105,33 @@ public final class ShaftClientGameTest implements FabricClientGameTest {
                 checkRows(context.takeScreenshot("shafts-" + frame++), projection);
             }
         }
+    }
+
+    private static void checkShaders(boolean instancing) {
+        int count = 0;
+        try (var ignored = GlStateTracker.getRestoreState()) {
+            var type = AllInstanceTypes.ROTATING;
+            for (var context : ContextShader.values()) {
+                for (var oit : PipelineCompiler.OitMode.values()) {
+                    for (var light : List.of(LightShaders.FLAT, LightShaders.SMOOTH, LightShaders.SMOOTH_WHEN_EMBEDDED)) {
+                        for (var fog : List.of(FogShaders.NONE, FogShaders.LINEAR, FogShaders.LINEAR_FADE)) {
+                            for (var cutout : List.of(CutoutShaders.OFF, CutoutShaders.HALF)) {
+                                var material = SimpleMaterial.builder().light(light).fog(fog).cutout(cutout).build();
+                                var program = instancing ? InstancingPrograms.get().get(type, context, material, oit)
+                                        : IndirectPrograms.get().getIndirectProgram(type, context, material, oit);
+                                if (program == null) throw new AssertionError("Missing " + context + " / " + oit);
+                                count++;
+                            }
+                        }
+                    }
+                }
+            }
+            var fullscreen = instancing ? InstancingPrograms.get().oitPrograms() : IndirectPrograms.get().oitPrograms();
+            fullscreen.getOitDepthProgram();
+            fullscreen.getOitCompositeProgram();
+            if (!instancing) IndirectPrograms.get().getCullingProgram(type);
+        }
+        System.out.println("TETO_SHAFT shader combinations=" + count);
     }
 
     private static void checkDrawCountBinding() {

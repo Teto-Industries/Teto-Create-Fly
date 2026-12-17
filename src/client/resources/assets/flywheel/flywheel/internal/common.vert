@@ -69,6 +69,11 @@ vec2 getCrumblingTexCoord() {
 #ifdef FLW_EMBEDDED
 mat4 _flw_modelMatrix;
 mat3 _flw_normalMatrix;
+mat4 _flw_lightingSceneMatrix;
+out vec3 _flw_lightingPos;
+out vec3 _flw_lightingNormal;
+flat out uint _flw_lightingScene;
+flat out float _flw_lightingSkyLightScale;
 #endif
 
 #ifdef _FLW_DEBUG
@@ -87,6 +92,10 @@ void _flw_main(in FlwInstance instance, in uint stableInstanceID, in uint baseVe
     #endif
 
     #ifdef FLW_EMBEDDED
+    // Directional AO is in scene axes, not the world axes used for diffuse lighting.
+    _flw_lightingPos = (_flw_lightingSceneMatrix * flw_vertexPos).xyz;
+    mat3 lightingNormal = _flw_lightingScene == 0u ? _flw_normalMatrix : transpose(inverse(mat3(_flw_lightingSceneMatrix)));
+    _flw_lightingNormal = normalize(lightingNormal * flw_vertexNormal);
     flw_vertexPos = _flw_modelMatrix * flw_vertexPos;
     flw_vertexNormal = _flw_normalMatrix * flw_vertexNormal;
     #endif

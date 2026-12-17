@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.Map;
 
 public abstract class Storage<T> {
-    private final Map<T, Visual> visuals = new Reference2ObjectOpenHashMap<>();
+    protected final Map<T, Visual> visuals = new Reference2ObjectOpenHashMap<>();
     protected final PlanMap<DynamicVisual, DynamicVisual.Context> dynamicVisuals = new PlanMap<>();
     protected final PlanMap<TickableVisual, TickableVisual.Context> tickableVisuals = new PlanMap<>();
     protected final List<SimpleDynamicVisual> simpleDynamicVisuals = new ArrayList<>();
@@ -62,6 +62,11 @@ public abstract class Storage<T> {
      * @return true if the object is currently capable of being visualized.
      */
     public abstract boolean willAccept(T obj);
+
+    /** Separate queues may have a stricter mutation boundary than ordinary visual work. */
+    public boolean defer(Transaction<T> transaction) {
+        return false;
+    }
 
     public void add(VisualizationContext visualizationContext, T obj, float partialTick) {
         Visual visual = visuals.get(obj);
@@ -125,23 +130,16 @@ public abstract class Storage<T> {
         lightUpdatedVisuals.clear();
         shaderLightVisuals.clear();
 
-        visuals.replaceAll((obj, visual) -> {
-            visual.delete();
-
-            var out = createRaw(visualizationContext, obj, partialTick);
-
-            if (out != null) {
-                setup(out, partialTick);
-            }
-
-            return out;
-        });
+        var keys = new ArrayList<>(visuals.keySet());
+        visuals.values().forEach(Visual::delete);
+        visuals.clear();
+        for (var obj : keys) add(visualizationContext, obj, partialTick);
     }
 
     @Nullable
     protected abstract Visual createRaw(VisualizationContext visualizationContext, T obj, float partialTick);
 
-    private void setup(Visual visual, float partialTick) {
+    protected void setup(Visual visual, float partialTick) {
         if (visual instanceof DynamicVisual dynamic) {
             if (visual instanceof SimpleDynamicVisual simpleDynamic) {
                 simpleDynamicVisuals.add(simpleDynamic);

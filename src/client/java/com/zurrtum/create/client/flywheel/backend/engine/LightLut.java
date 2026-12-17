@@ -8,29 +8,34 @@ import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 // Massive kudos to RogueLogix for figuring out this LUT scheme.
-// First layer is Y, then X, then Z.
+// Scene, then Y, X and Z. Internal offsets and index+1 leaves reserve zero for misses.
 public final class LightLut {
-    public final Layer<Layer<IntLayer>> indices = new Layer<>();
+    public final Layer<Layer<Layer<IntLayer>>> indices = new Layer<>();
 
-    public void add(long position, int index) {
+    public void add(int scene, long position, int index) {
         final var x = SectionPos.x(position);
         final var y = SectionPos.y(position);
         final var z = SectionPos.z(position);
 
-        indices.computeIfAbsent(y, Layer::new).computeIfAbsent(x, IntLayer::new).set(z, index + 1);
+        indices.computeIfAbsent(scene, Layer::new).computeIfAbsent(y, Layer::new)
+            .computeIfAbsent(x, IntLayer::new).set(z, index + 1);
     }
 
     public void prune() {
         // Maybe this could be done better incrementally?
-        indices.prune(middle -> middle.prune(IntLayer::prune));
+        indices.prune(scene -> scene.prune(middle -> middle.prune(IntLayer::prune)));
     }
 
-    public void remove(long section) {
+    public void remove(int scene, long section) {
         final var x = SectionPos.x(section);
         final var y = SectionPos.y(section);
         final var z = SectionPos.z(section);
 
-        var first = indices.get(y);
+        var root = indices.get(scene);
+        if (root == null) {
+            return;
+        }
+        var first = root.get(y);
 
         if (first == null) {
             return;
@@ -47,7 +52,8 @@ public final class LightLut {
 
     public IntArrayList flatten() {
         final var out = new IntArrayList();
-        indices.fillLut(out, (yIndices, lut) -> yIndices.fillLut(lut, IntLayer::fillLut));
+        indices.fillLut(out, (scene, scenes) ->
+            scene.fillLut(scenes, (yIndices, lut) -> yIndices.fillLut(lut, IntLayer::fillLut)));
         return out;
     }
 
@@ -161,6 +167,9 @@ public final class LightLut {
             var leadingZeros = getLeadingZeros();
 
             if (leadingZeros == nextLayer.length) {
+                nextLayer = new Object[0];
+                hasBase = false;
+                base = 0;
                 return true;
             }
 

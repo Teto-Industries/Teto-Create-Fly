@@ -74,7 +74,8 @@ bool _flw_isVisible(uint instanceIndex, uint modelIndex) {
 
     flw_transformBoundingSphere(instance, center, radius);
 
-    if (matrixIndex > 0) {
+    // Index zero is unembedded. Only the world pose participates in frustum and depth tests.
+    if (matrixIndex != 0u) {
         transformBoundingSphere(_flw_matrices[matrixIndex].pose, center, radius);
     }
 

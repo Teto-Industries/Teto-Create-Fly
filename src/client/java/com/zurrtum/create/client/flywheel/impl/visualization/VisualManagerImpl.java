@@ -37,12 +37,14 @@ public class VisualManagerImpl<T, S extends Storage<T>> implements VisualManager
             return;
         }
 
-        queue.add(Transaction.add(obj));
+        var transaction = Transaction.add(obj);
+        if (!storage.defer(transaction)) queue.add(transaction);
     }
 
     @Override
     public void queueRemove(T obj) {
-        queue.add(Transaction.remove(obj));
+        var transaction = Transaction.remove(obj);
+        if (!storage.defer(transaction)) queue.add(transaction);
     }
 
     @Override
@@ -51,7 +53,8 @@ public class VisualManagerImpl<T, S extends Storage<T>> implements VisualManager
             return;
         }
 
-        queue.add(Transaction.update(obj));
+        var transaction = Transaction.update(obj);
+        if (!storage.defer(transaction)) queue.add(transaction);
     }
 
     public void processQueue(VisualizationContext visualizationContext, float partialTick) {
@@ -91,6 +94,7 @@ public class VisualManagerImpl<T, S extends Storage<T>> implements VisualManager
     }
 
     public void invalidate() {
+        queue.clear();
         getStorage().invalidate();
     }
 }

@@ -1,6 +1,7 @@
 package com.zurrtum.create.client.flywheel.lib.visual;
 
 import com.zurrtum.create.client.flywheel.api.visual.*;
+import com.zurrtum.create.client.flywheel.api.visualization.VisualEmbedding;
 import com.zurrtum.create.client.flywheel.api.visualization.VisualManager;
 import com.zurrtum.create.client.flywheel.api.visualization.VisualizationContext;
 import com.zurrtum.create.client.flywheel.lib.instance.FlatLit;
@@ -14,6 +15,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.UnknownNullability;
 import org.joml.FrustumIntersection;
+import org.joml.Vector4f;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Iterator;
@@ -107,6 +109,11 @@ public abstract class AbstractBlockEntityVisual<T extends BlockEntity> extends A
         float y = visualPos.getY() + 0.5f;
         float z = visualPos.getZ() + 0.5f;
         // Default to checking a sphere exactly encompassing the block.
+        if (visualizationContext instanceof VisualEmbedding embedding) {
+            var sphere = new Vector4f(x, y, z, MoreMath.SQRT_3_OVER_2);
+            embedding.projectSphere(sphere);
+            return frustum.testSphere(sphere.x, sphere.y, sphere.z, sphere.w);
+        }
         return frustum.testSphere(x, y, z, MoreMath.SQRT_3_OVER_2);
     }
 
@@ -119,15 +126,31 @@ public abstract class AbstractBlockEntityVisual<T extends BlockEntity> extends A
      * @return {@code true} if this visual shouldn't be updated this frame based on its distance from the camera.
      */
     public boolean doDistanceLimitThisFrame(DynamicVisual.Context context) {
+        if (visualizationContext instanceof VisualEmbedding embedding) {
+            var sphere = new Vector4f(visualPos.getX() + .5f, visualPos.getY() + .5f, visualPos.getZ() + .5f, 0);
+            embedding.projectSphere(sphere);
+            var origin = embedding.engineOrigin();
+            double distance = context.camera().pos.distanceToSqr(origin.getX() + (double) sphere.x,
+                origin.getY() + (double) sphere.y, origin.getZ() + (double) sphere.z);
+            return !context.limiter().shouldUpdate(distance);
+        }
         return !context.limiter().shouldUpdate(pos.distToCenterSqr(context.camera().pos));
     }
 
+    private int packedLight(BlockPos sample) {
+        int light = LightCoordsUtil.getLightCoords(level, sample);
+        if (visualizationContext instanceof VisualEmbedding embedding) {
+            return (light & 0xfffff) | ((int) ((light >>> 20) * embedding.skyScale()) << 20);
+        }
+        return light;
+    }
+
     protected int computePackedLight() {
-        return LightCoordsUtil.getLightCoords(level, pos);
+        return packedLight(pos);
     }
 
     protected void relight(BlockPos pos, @Nullable FlatLit... instances) {
-        FlatLit.relight(LightCoordsUtil.getLightCoords(level, pos), instances);
+        FlatLit.relight(packedLight(pos), instances);
     }
 
     protected void relight(@Nullable FlatLit... instances) {
@@ -135,7 +158,7 @@ public abstract class AbstractBlockEntityVisual<T extends BlockEntity> extends A
     }
 
     protected void relight(BlockPos pos, Iterator<? extends @Nullable FlatLit> instances) {
-        FlatLit.relight(LightCoordsUtil.getLightCoords(level, pos), instances);
+        FlatLit.relight(packedLight(pos), instances);
     }
 
     protected void relight(Iterator<? extends @Nullable FlatLit> instances) {
@@ -143,7 +166,7 @@ public abstract class AbstractBlockEntityVisual<T extends BlockEntity> extends A
     }
 
     protected void relight(BlockPos pos, Iterable<? extends @Nullable FlatLit> instances) {
-        FlatLit.relight(LightCoordsUtil.getLightCoords(level, pos), instances);
+        FlatLit.relight(packedLight(pos), instances);
     }
 
     protected void relight(Iterable<? extends @Nullable FlatLit> instances) {

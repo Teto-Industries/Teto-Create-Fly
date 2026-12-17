@@ -15,7 +15,10 @@ import org.joml.Matrix3f;
 import org.joml.Matrix3fc;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
+import org.joml.Vector3f;
+import org.joml.Vector4f;
 import org.jspecify.annotations.Nullable;
+import org.lwjgl.system.MemoryUtil;
 
 public class EmbeddedEnvironment implements VisualEmbedding, Environment {
     private final EngineImpl engine;
@@ -28,6 +31,13 @@ public class EmbeddedEnvironment implements VisualEmbedding, Environment {
     private final Matrix3f normal = new Matrix3f();
     private final Matrix4f poseComposed = new Matrix4f();
     private final Matrix3f normalComposed = new Matrix3f();
+
+    private int scene = -1; // inherit
+    private float sky;
+    private final Matrix4f lighting = new Matrix4f();
+    private int sceneComposed;
+    private float skyComposed;
+    private final Matrix4f lightingComposed = new Matrix4f();
 
     public int matrixIndex;
 
@@ -58,6 +68,34 @@ public class EmbeddedEnvironment implements VisualEmbedding, Environment {
     }
 
     @Override
+    public void setLighting(int scene, float sky, Matrix4fc transform) {
+        this.scene = scene;
+        this.sky = sky;
+        lighting.set(transform);
+    }
+
+    @Override
+    public void projectSphere(Vector4f sphere) {
+        var scale = pose.getScale(new Vector3f());
+        float radius = sphere.w * Math.max(scale.x, Math.max(scale.y, scale.z));
+        sphere.w = 1;
+        pose.transform(sphere);
+        sphere.w = radius;
+        if (parent != null) parent.projectSphere(sphere);
+    }
+
+    @Override
+    public Vec3i engineOrigin() {
+        return engine.renderOrigin();
+    }
+
+    @Override
+    public float skyScale() {
+        if (scene > 0) return sky;
+        return scene == 0 || parent == null ? 1 : parent.skyScale();
+    }
+
+    @Override
     public InstancerProvider instancerProvider() {
         return instancerProvider;
     }
@@ -83,6 +121,9 @@ public class EmbeddedEnvironment implements VisualEmbedding, Environment {
     public void setupDraw(GlProgram program) {
         program.setMat4(EmbeddingUniforms.MODEL_MATRIX, poseComposed);
         program.setMat3(EmbeddingUniforms.NORMAL_MATRIX, normalComposed);
+        program.setUInt(EmbeddingUniforms.LIGHTING_SCENE, sceneComposed);
+        program.setFloat(EmbeddingUniforms.SKY_LIGHT_SCALE, skyComposed);
+        program.setMat4(EmbeddingUniforms.LIGHTING_MATRIX, lightingComposed);
     }
 
     @Override
@@ -91,23 +132,38 @@ public class EmbeddedEnvironment implements VisualEmbedding, Environment {
     }
 
     public void flush(long ptr) {
-        poseComposed.identity();
-        normalComposed.identity();
-
-        composeMatrices(poseComposed, normalComposed);
+        composeInto(this);
+        if (sceneComposed == 0) {
+            lightingComposed.set(poseComposed);
+            skyComposed = 1;
+        }
 
         ExtraMemoryOps.putMatrix4f(ptr, poseComposed);
-        ExtraMemoryOps.putMatrix3fPadded(ptr + 16 * Float.BYTES, normalComposed);
+        ExtraMemoryOps.putMatrix3fPadded(ptr + 64, normalComposed);
+        MemoryUtil.memPutFloat(ptr + 112, skyComposed);
+        MemoryUtil.memPutInt(ptr + 116, sceneComposed);
+        MemoryUtil.memPutLong(ptr + 120, 0L);
+        ExtraMemoryOps.putMatrix4f(ptr + 128, lightingComposed);
     }
 
-    private void composeMatrices(Matrix4f pose, Matrix3f normal) {
-        if (parent != null) {
-            parent.composeMatrices(pose, normal);
-            pose.mul(this.pose);
-            normal.mul(this.normal);
+    // Recurse over local transforms, not the parent's last flush (which may be from another frame).
+    private void composeInto(EmbeddedEnvironment target) {
+        if (parent == null) {
+            target.poseComposed.set(pose);
+            target.normalComposed.set(normal);
+            target.sceneComposed = 0;
         } else {
-            pose.set(this.pose);
-            normal.set(this.normal);
+            parent.composeInto(target);
+            target.poseComposed.mul(pose);
+            target.normalComposed.mul(normal);
+        }
+
+        if (scene >= 0) {
+            target.sceneComposed = scene;
+            target.skyComposed = sky;
+            target.lightingComposed.set(lighting);
+        } else if (target.sceneComposed != 0) {
+            target.lightingComposed.mul(pose);
         }
     }
 

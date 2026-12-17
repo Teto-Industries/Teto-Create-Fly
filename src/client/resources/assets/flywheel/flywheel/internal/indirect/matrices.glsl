@@ -3,9 +3,8 @@ struct Matrices {
     vec4 normalA;
     vec4 normalB;
     vec4 normalC;
+    float skyLightScale;
+    uint lightingScene;
+    uvec2 padding;
+    mat4 lightingSceneMatrix;
 };
-
-void _flw_unpackMatrices(in Matrices mats, out mat4 pose, out mat3 normal) {
-    pose = mats.pose;
-    normal = mat3(mats.normalA.xyz, mats.normalB.xyz, mats.normalC.xyz);
-}

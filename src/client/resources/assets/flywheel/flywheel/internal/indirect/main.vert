@@ -14,7 +14,7 @@ layout(std430, binding = _FLW_DRAW_BUFFER_BINDING) restrict readonly buffer Draw
 };
 
 #ifdef FLW_EMBEDDED
-layout(std430, binding = _FLW_MATRIX_BUFFER_BINDING) restrict buffer MatrixBuffer {
+layout(std430, binding = _FLW_MATRIX_BUFFER_BINDING) restrict readonly buffer MatrixBuffer {
     Matrices _flw_matrices[];
 };
 #endif
@@ -40,7 +40,12 @@ void main() {
     _flw_packedMaterial = uvec2(draw.packedFogAndCutout, packedMaterialProperties);
 
     #ifdef FLW_EMBEDDED
-    _flw_unpackMatrices(_flw_matrices[draw.matrixIndex], _flw_modelMatrix, _flw_normalMatrix);
+    Matrices mats = _flw_matrices[draw.matrixIndex];
+    _flw_modelMatrix = mats.pose;
+    _flw_normalMatrix = mat3(mats.normalA.xyz, mats.normalB.xyz, mats.normalC.xyz);
+    _flw_lightingScene = mats.lightingScene;
+    _flw_lightingSkyLightScale = mats.skyLightScale;
+    _flw_lightingSceneMatrix = mats.lightingSceneMatrix;
     #endif
 
     #ifdef _FLW_CRUMBLING

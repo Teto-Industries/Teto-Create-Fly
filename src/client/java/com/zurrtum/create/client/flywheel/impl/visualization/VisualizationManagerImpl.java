@@ -8,12 +8,16 @@ import com.zurrtum.create.client.flywheel.api.task.Plan;
 import com.zurrtum.create.client.flywheel.api.visual.DynamicVisual;
 import com.zurrtum.create.client.flywheel.api.visual.Effect;
 import com.zurrtum.create.client.flywheel.api.visual.TickableVisual;
+import com.zurrtum.create.client.flywheel.api.visualization.SceneProvider;
 import com.zurrtum.create.client.flywheel.api.visualization.VisualManager;
+import com.zurrtum.create.client.flywheel.api.visualization.VisualizationContext;
 import com.zurrtum.create.client.flywheel.api.visualization.VisualizationLevel;
 import com.zurrtum.create.client.flywheel.api.visualization.VisualizationManager;
 import com.zurrtum.create.client.flywheel.backend.engine.CrumblingBlockManager;
 import com.zurrtum.create.client.flywheel.backend.engine.EngineImpl;
+import com.zurrtum.create.client.flywheel.backend.engine.LightStorage;
 import com.zurrtum.create.client.flywheel.impl.FlwConfig;
+import com.zurrtum.create.client.flywheel.impl.FlwImpl;
 import com.zurrtum.create.client.flywheel.impl.task.Flag;
 import com.zurrtum.create.client.flywheel.impl.task.FlwTaskExecutor;
 import com.zurrtum.create.client.flywheel.impl.task.RaisePlan;
@@ -29,6 +33,7 @@ import com.zurrtum.create.client.flywheel.lib.task.SimplePlan;
 import com.zurrtum.create.client.flywheel.lib.util.LevelAttached;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.oit.OitStage;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.core.SectionPos;
@@ -43,6 +48,9 @@ import org.joml.FrustumIntersection;
 import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
 
+import java.util.HashMap;
+import java.util.Map;
+
 /**
  * A manager class for a single level where visualization is supported.
  */
@@ -51,6 +59,55 @@ public class VisualizationManagerImpl implements VisualizationManager {
         VisualizationManagerImpl::new,
         VisualizationManagerImpl::delete
     );
+
+    private static volatile @Nullable SceneProvider sceneProvider;
+
+    public static void registerSceneProvider(SceneProvider provider) {
+        sceneProvider = provider;
+    }
+
+    public record SceneStats(int embeddings, int members, int lightSections, int scene, float sky,
+                             boolean active, boolean skip) {}
+
+    public static SceneStats sceneStats(Level level, @Nullable BlockEntity be) {
+        var manager = get(level);
+        if (manager == null || manager.getEngineImpl() == null) return new SceneStats(0, 0, 0, 0, 1, false, false);
+        return manager.blockEntities.getStorage().stats(be, manager.getEngineImpl().lightStorage().nonWorldSectionCount());
+    }
+
+    /** Commit before renderer extraction. Only successful factories may suppress vanilla geometry. */
+    public static Map<BlockEntity, Boolean> prepareScenes(ClientLevel level, CameraRenderState camera, float tick) {
+        var provider = sceneProvider;
+        if (provider == null) return Map.of();
+        var manager = get(level);
+        if (manager == null) return Map.of();
+        manager.taskExecutor.syncUntil(manager.tickFlag::isRaised);
+        manager.taskExecutor.syncUntil(manager.frameFlag::isRaised);
+        var init = manager.lateInit();
+        if (!(init.engine instanceof EngineImpl engine)) return Map.of();
+        try {
+            var scenes = provider.capture(level, tick);
+            var sections = new HashMap<Long, LightStorage.Scene>();
+            for (var scene : scenes) {
+                var lighting = new LightStorage.Scene(scene.id(), scene.generation(), scene.centerChunk().x(),
+                    scene.centerChunk().z(), scene.min(), scene.max());
+                for (long chunk : scene.chunks()) sections.put(chunk, lighting);
+            }
+            engine.lightStorage().scenes(sections);
+            if (engine.updateRenderOrigin(camera)) {
+                manager.blockEntities.getStorage().recreateAll(init.visualizationContext, tick);
+                manager.entities.getStorage().recreateAll(init.visualizationContext, tick);
+                manager.effects.getStorage().recreateAll(init.visualizationContext, tick);
+            }
+            init.prepared = true;
+            return manager.blockEntities.getStorage().prepare(init.visualizationContext, scenes, tick);
+        } catch (RuntimeException failure) {
+            // A throwing constructor can already have allocated instances without returning a visual.
+            FlwImpl.LOGGER.error("Failed to prepare embedded scenes", failure);
+            reset(level);
+            return Map.of();
+        }
+    }
 
     private final TaskExecutorImpl taskExecutor;
     private final DistanceUpdateLimiterImpl frameLimiter;
@@ -76,7 +133,7 @@ public class VisualizationManagerImpl implements VisualizationManager {
         taskExecutor = FlwTaskExecutor.get();
         frameLimiter = createUpdateLimiter();
 
-        blockEntities = new VisualManagerImpl<>(new BlockEntityStorage());
+        blockEntities = new VisualManagerImpl<>(new BlockEntityStorage(sceneProvider));
         entities = new VisualManagerImpl<>(new EntityStorage());
         effects = new VisualManagerImpl<>(new EffectStorage());
         crumblingBlockManager = new CrumblingBlockManager(blockEntities.getStorage());
@@ -88,6 +145,8 @@ public class VisualizationManagerImpl implements VisualizationManager {
 
     private class LateInit {
         private final Engine engine;
+        private final VisualizationContext visualizationContext;
+        private boolean prepared;
 
         private final Plan<RenderContext> framePlan;
         private final Plan<TickableVisual.Context> tickPlan;
@@ -95,7 +154,7 @@ public class VisualizationManagerImpl implements VisualizationManager {
         private LateInit(LevelAccessor level) {
             engine = BackendManager.currentBackend().createEngine(level);
 
-            var visualizationContext = engine.createVisualizationContext();
+            visualizationContext = engine.createVisualizationContext();
 
             var recreate = SimplePlan.<RenderContext>of(
                 context -> blockEntities.getStorage().recreateAll(visualizationContext, context.partialTick()),
@@ -110,7 +169,12 @@ public class VisualizationManagerImpl implements VisualizationManager {
                     effects.framePlan(visualizationContext)
                 ));
 
-            framePlan = IfElsePlan.on((RenderContext ctx) -> engine.updateRenderOrigin(ctx.levelRenderState().cameraRenderState))
+            framePlan = IfElsePlan.on((RenderContext ctx) -> {
+                // The extraction cut owns the origin through draw, including null recreations.
+                if (!prepared) return engine.updateRenderOrigin(ctx.levelRenderState().cameraRenderState);
+                prepared = false;
+                return false;
+            })
                 .ifTrue(recreate).ifFalse(update).plan().then(SimplePlan.of(() -> {
                     if (blockEntities.areGpuLightSectionsDirty() || entities.areGpuLightSectionsDirty() || effects.areGpuLightSectionsDirty()) {
                         var out = new LongOpenHashSet();
@@ -162,7 +226,7 @@ public class VisualizationManagerImpl implements VisualizationManager {
 
     @Contract("null -> false")
     public static boolean supportsVisualization(@Nullable LevelAccessor level) {
-        if (!BackendManager.isBackendOn()) {
+        if (!BackendManager.isBackendOn() || (sceneProvider != null && sceneProvider.fallbackActive())) {
             return false;
         }
 
@@ -265,7 +329,6 @@ public class VisualizationManagerImpl implements VisualizationManager {
 
         LateInit lateInit = lateInit();
         lateInit.framePlan.execute(taskExecutor, context);
-        lateInit.engine.flush(crumblingBlockManager, context);
     }
 
     /**
@@ -273,7 +336,9 @@ public class VisualizationManagerImpl implements VisualizationManager {
      */
     private void render(RenderContext context) {
         taskExecutor.syncUntil(frameFlag::isRaised);
-        lateInit().engine.render(crumblingBlockManager, context);
+        var engine = lateInit().engine;
+        engine.flush(crumblingBlockManager, context);
+        engine.render(crumblingBlockManager, context);
     }
 
     private void renderOit(

@@ -5,18 +5,17 @@ import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
 
 public class EnvironmentStorage {
-    public static final int MATRIX_SIZE_BYTES = (16 + 12) * Float.BYTES;
+    // std430 Matrices in internal/indirect/matrices.glsl, shared by draw and cull.
+    public static final int MATRIX_SIZE_BYTES = 192;
 
     protected final Object lock = new Object();
 
     protected final ReferenceSet<EmbeddedEnvironment> environments = new ReferenceLinkedOpenHashSet<>();
 
-    // Note than the arena starts indexing at zero, but we reserve zero for the identity matrix.
-    // Any time an ID from the arena is written we want to add one to it.
     public final CpuArena arena = new CpuArena(MATRIX_SIZE_BYTES, 32);
 
     {
-        // Reserve the identity matrix. Burns a few bytes but oh well.
+        // Index zero means no embedding; the cull shader skips this entry.
         arena.alloc();
     }
 
@@ -26,6 +25,10 @@ public class EnvironmentStorage {
                 environment.matrixIndex = arena.alloc();
             }
         }
+    }
+
+    public int size() {
+        return environments.size();
     }
 
     public void flush() {
@@ -42,6 +45,7 @@ public class EnvironmentStorage {
     }
 
     public void delete() {
+        environments.clear();
         arena.delete();
     }
 }

@@ -2,7 +2,6 @@ package com.zurrtum.create.client.flywheel.backend.engine.indirect;
 
 import com.zurrtum.create.client.flywheel.backend.engine.embed.EnvironmentStorage;
 import org.lwjgl.opengl.GL46;
-import org.lwjgl.system.MemoryUtil;
 
 public class MatrixBuffer {
     private final ResizableStorageArray matrices = new ResizableStorageArray(EnvironmentStorage.MATRIX_SIZE_BYTES);
@@ -11,17 +10,14 @@ public class MatrixBuffer {
         var arena = environmentStorage.arena;
         var capacity = arena.capacity();
 
-        if (capacity == 0) {
-            return;
-        }
-
         matrices.ensureCapacity(capacity);
 
-        stagingBuffer.enqueueCopy(
-            arena.byteCapacity(), matrices.handle(), 0, ptr -> {
-                MemoryUtil.memCopy(arena.indexToPointer(0), ptr, arena.byteCapacity());
-            }
-        );
+        // The CPU arena may have more spare slots than the GPU allocation. Copy only
+        // the indexed range, skipping the reserved, never-read slot zero.
+        if (capacity > 1) {
+            long offset = arena.byteOffsetOf(1);
+            stagingBuffer.enqueueCopy(arena.indexToPointer(1), arena.byteOffsetOf(capacity) - offset, matrices.handle(), offset);
+        }
     }
 
     public void bind() {
