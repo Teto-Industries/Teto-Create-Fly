@@ -13,6 +13,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.util.datafix.DataFixers;
@@ -39,6 +40,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.zip.GZIPInputStream;
 
@@ -142,21 +144,19 @@ public class SchematicItem extends Item {
 
     private static CompoundTag updateToCurrentVersion(CompoundTag nbt, boolean clientSide, Path dir, Path file) {
         int currentVersion = SharedConstants.getCurrentVersion().dataVersion().version();
-        int fromVersion = NbtUtils.getDataVersion(nbt, currentVersion);
-        if (currentVersion == fromVersion || nbt.contains("SkipUpdate")) {
-            SchematicBlockStates.upgrade(nbt);
-            return nbt;
+        boolean updateRoot = needsUpdate(nbt, currentVersion);
+        boolean updateChildren = upgradeSubLevels(nbt, currentVersion);
+        CompoundTag updated = updateRoot ? updateStructure(nbt, currentVersion) : nbt;
+        if (updated != nbt && nbt.contains("sub_levels")) {
+            updated.put("sub_levels", nbt.get("sub_levels"));
         }
-        String prefix = dir.relativize(file).toString();
-        prefix = prefix.substring(0, prefix.length() - 4);
-        CompoundTag updated = DataFixTypes.STRUCTURE.update(
-            DataFixers.getDataFixer(),
-            nbt,
-            fromVersion,
-            currentVersion
-        );
         SchematicBlockStates.upgrade(updated);
-        if (updated != nbt) {
+        if (!updateRoot && !updateChildren) {
+            return updated;
+        }
+        if (updated != nbt || updateChildren) {
+            String prefix = dir.relativize(file).toString();
+            prefix = prefix.substring(0, prefix.length() - 4);
             Path backups =
                 clientSide ? CreatePaths.SCHEMATICS_BACKUPS_DIR : CreatePaths.UPLOADED_SCHEMATICS_BACKUPS_DIR;
             try {
@@ -181,6 +181,45 @@ public class SchematicItem extends Item {
         } catch (Exception _) {
         }
         return nbt;
+    }
+
+    private static boolean needsUpdate(CompoundTag template, int currentVersion) {
+        return !template.contains("SkipUpdate") && NbtUtils.getDataVersion(template, currentVersion) != currentVersion;
+    }
+
+    private static CompoundTag updateStructure(CompoundTag template, int currentVersion) {
+        return DataFixTypes.STRUCTURE.update(
+            DataFixers.getDataFixer(),
+            template,
+            NbtUtils.getDataVersion(template, currentVersion),
+            currentVersion
+        );
+    }
+
+    // Each child is a complete structure with its own data version. Root structure DFU
+    // doesn't visit them. Leave malformed entries in place for the template decoder.
+    private static boolean upgradeSubLevels(CompoundTag root, int currentVersion) {
+        var children = root.getListOrEmpty("sub_levels");
+        boolean changed = false;
+        for (int i = 0; i < children.size(); i++) {
+            if (!(children.get(i) instanceof CompoundTag child)) {
+                continue;
+            }
+            if (needsUpdate(child, currentVersion)) {
+                CompoundTag updated = updateStructure(child, currentVersion);
+                for (String key : List.of("uuid", "position", "orientation")) {
+                    Tag metadata = child.get(key);
+                    if (metadata != null) {
+                        updated.put(key, metadata);
+                    }
+                }
+                child = NbtUtils.addDataVersion(updated, currentVersion);
+                children.set(i, child);
+                changed = true;
+            }
+            SchematicBlockStates.upgrade(child);
+        }
+        return changed;
     }
 
     @Override

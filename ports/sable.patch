@@ -360,6 +360,251 @@ index ba4c8fa..5df2ccf 100644
      }
 
      /**
+diff --git a/src/main/java/dev/ryanhcode/sable/api/schematic/SubLevelSchematicSerializationContext.java b/src/main/java/dev/ryanhcode/sable/api/schematic/SubLevelSchematicSerializationContext.java
+index 0881a1e..47954c4 100644
+--- a/src/main/java/dev/ryanhcode/sable/api/schematic/SubLevelSchematicSerializationContext.java
++++ b/src/main/java/dev/ryanhcode/sable/api/schematic/SubLevelSchematicSerializationContext.java
+@@ -26,6 +26,15 @@ public class SubLevelSchematicSerializationContext {
+     private Function<BlockPos, BlockPos> setupTransform;
+     private final Type type;
+     private final BoundingBox3i boundingBox;
++    private @Nullable UUID rootId;
++
++    public @Nullable UUID getRootId() {
++        return rootId;
++    }
++
++    public void setRootId(@Nullable UUID rootId) {
++        this.rootId = rootId;
++    }
+
+     public SubLevelSchematicSerializationContext(final Type type, final BoundingBox3i boundingBox) {
+         this.type = type;
+diff --git a/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SubLevelExport.java b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SubLevelExport.java
+new file mode 100644
+index 0000000..60f5138
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SubLevelExport.java
+@@ -0,0 +1,81 @@
++package dev.ryanhcode.sable.compatibility.create.schematics;
++
++import com.zurrtum.create.content.schematics.SchematicAndQuillItem;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext;
++import dev.ryanhcode.sable.companion.math.BoundingBox3d;
++import dev.ryanhcode.sable.companion.math.BoundingBox3i;
++import dev.ryanhcode.sable.companion.math.JOMLConversion;
++import dev.ryanhcode.sable.util.SableNBTUtils;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.UUIDUtil;
++import net.minecraft.nbt.CompoundTag;
++import net.minecraft.nbt.ListTag;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.Blocks;
++import net.minecraft.world.level.levelgen.structure.BoundingBox;
++import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
++import net.minecraft.world.phys.AABB;
++import net.minecraft.world.phys.Vec3;
++import org.joml.Quaterniond;
++
++import java.util.ArrayList;
++import java.util.List;
++import java.util.UUID;
++
++public final class SubLevelExport extends SubLevelSchematicSerializationContext {
++    private record Child(BlockPos min, BlockPos max, SchematicMapping mapping) {}
++
++    private final List<Child> children = new ArrayList<>();
++
++    public SubLevelExport(Level level, BoundingBox box) {
++        super(Type.SAVE, new BoundingBox3i(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ()));
++        var origin = new BlockPos(box.minX(), box.minY(), box.minZ());
++        setSetupTransform(pos -> (BlockPos) pos);
++        setPlaceTransform(pos -> ((BlockPos) pos).subtract(origin));
++
++        var selection = new BoundingBox3d(box.minX(), box.minY(), box.minZ(), box.maxX() + 1, box.maxY() + 1, box.maxZ() + 1);
++        var parent = Sable.HELPER.getContaining(level, origin);
++        if (parent != null) {
++            setRootId(parent.getUniqueId());
++            selection.transform(parent.logicalPose(), selection);
++        }
++
++        // Snapshot bounds and reserve all IDs before even the root block entities are saved.
++        for (var child : Sable.HELPER.getAllIntersecting(level, selection)) {
++            if (child == parent) continue;
++            var bounds = child.getPlot().getBoundingBox();
++            if (bounds == BoundingBox3i.EMPTY) continue;
++            var min = new BlockPos(bounds.minX(), bounds.minY(), bounds.minZ());
++            var max = new BlockPos(bounds.maxX(), bounds.maxY(), bounds.maxZ());
++            var corner = child.logicalPose().transformPosition(Vec3.atLowerCornerOf(min));
++            var rotation = new Quaterniond(child.logicalPose().orientation());
++            if (parent != null) {
++                corner = parent.logicalPose().transformPositionInverse(corner);
++                rotation.premul(parent.logicalPose().orientation().conjugate(new Quaterniond()));
++            }
++            var relative = JOMLConversion.toJOML(corner.subtract(Vec3.atLowerCornerOf(origin)));
++            var mapping = new SchematicMapping(relative, rotation, UUID.randomUUID(), pos -> ((BlockPos) pos).subtract(min));
++            getMappings().put(child.getUniqueId(), mapping);
++            children.add(new Child(min, max, mapping));
++        }
++    }
++
++    public void appendChildren(Level level, CompoundTag root) {
++        if (children.isEmpty()) return;
++        var tags = new ListTag();
++        for (var child : children) {
++            var template = new StructureTemplate();
++            var size = child.max.subtract(child.min).offset(1, 1, 1);
++            template.fillFromWorld(level, child.min, size, true, List.of(Blocks.AIR));
++            var tag = template.save(new CompoundTag());
++            SchematicAndQuillItem.replaceStructureVoidWithAir(tag);
++            SchematicAndQuillItem.clampGlueBoxes(level, AABB.encapsulatingFullBlocks(child.min, child.max), tag);
++            tag.store("uuid", UUIDUtil.CODEC, child.mapping.newUUID());
++            tag.put("position", SableNBTUtils.writeVector3d(child.mapping.newCorner()));
++            tag.put("orientation", SableNBTUtils.writeQuaternion(child.mapping.newOrientation()));
++            tags.add(tag);
++        }
++        root.put("sub_levels", tags);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SubLevelTemplates.java b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SubLevelTemplates.java
+new file mode 100644
+index 0000000..0652ec1
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SubLevelTemplates.java
+@@ -0,0 +1,132 @@
++package dev.ryanhcode.sable.compatibility.create.schematics;
++
++import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.StructureTemplateExtension.SubLevelTemplate;
++import dev.ryanhcode.sable.util.SableNBTUtils;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.HolderGetter;
++import net.minecraft.core.UUIDUtil;
++import net.minecraft.nbt.CompoundTag;
++import net.minecraft.nbt.IntTag;
++import net.minecraft.nbt.ListTag;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.Block;
++import net.minecraft.world.level.dimension.DimensionType;
++import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
++
++import java.util.ArrayList;
++import java.util.HashSet;
++import java.util.List;
++import java.util.UUID;
++
++public final class SubLevelTemplates {
++    private SubLevelTemplates() {}
++
++    public static List<SubLevelTemplate> decode(HolderGetter<Block> blocks, CompoundTag root) {
++        var templates = new ArrayList<SubLevelTemplate>();
++        var ids = new HashSet<UUID>();
++        for (var entry : root.getList("sub_levels").orElseThrow()) {
++            if (!(entry instanceof CompoundTag tag) || tag.contains("sub_levels")) {
++                throw new IllegalArgumentException("Expected a single layer of sub-level templates");
++            }
++            var uuid = tag.read("uuid", UUIDUtil.CODEC).orElseThrow();
++            if (!ids.add(uuid)) throw new IllegalArgumentException("Duplicate sub-level UUID");
++
++            var position = SableNBTUtils.readVector3d(vector(tag, "position"));
++            var rotation = vector(tag, "orientation");
++            rotation.getDouble("w").orElseThrow();
++            var orientation = SableNBTUtils.readQuaternion(rotation);
++            if (!position.isFinite() || position.lengthSquared() > (double) Level.MAX_LEVEL_SIZE * Level.MAX_LEVEL_SIZE
++                    || !orientation.isFinite() || Math.abs(orientation.lengthSquared() - 1) > 1e-4) {
++                throw new IllegalArgumentException("Invalid sub-level pose");
++            }
++            validateContents(tag);
++            var template = new StructureTemplate();
++            template.load(blocks, tag);
++            templates.add(new SubLevelTemplate(uuid, position, orientation.normalize(), template));
++        }
++        return List.copyOf(templates);
++    }
++
++    private static CompoundTag vector(CompoundTag tag, String key) {
++        var vector = tag.getCompound(key).orElseThrow();
++        for (var axis : List.of("x", "y", "z")) vector.getDouble(axis).orElseThrow();
++        return vector;
++    }
++
++    // Vanilla tolerates missing coordinates and unknown palette indices by substituting zero
++    // and air. Both are lossy for plot inventories and attachment points.
++    private static void validateContents(CompoundTag tag) {
++        var size = coordinates(tag, "size");
++        // Placement starts at the middle of the center chunk. The actual dimension's
++        // remaining height and plot bounds are checked again at placement time.
++        int span = (8 << SubLevelContainer.DEFAULT_LOG_PLOT_SIZE) - 8;
++        if (size.getX() <= 0 || size.getY() <= 0 || size.getZ() <= 0 || size.getX() > span
++                || size.getZ() > span || size.getY() > DimensionType.Y_SIZE / 2) {
++            throw new IllegalArgumentException("Invalid sub-level size");
++        }
++        var blocks = tag.getList("blocks").orElseThrow();
++        if (blocks.isEmpty()) throw new IllegalArgumentException("Empty sub-level");
++        int states = paletteSize(tag);
++        var seen = new HashSet<BlockPos>();
++        for (int i = 0; i < blocks.size(); i++) {
++            var block = blocks.getCompound(i).orElseThrow();
++            var pos = coordinates(block, "pos");
++            if (pos.getX() < 0 || pos.getY() < 0 || pos.getZ() < 0 || pos.getX() >= size.getX()
++                    || pos.getY() >= size.getY() || pos.getZ() >= size.getZ() || !seen.add(pos)) {
++                throw new IllegalArgumentException("Invalid sub-level block position");
++            }
++            if (block.contains("nbt") && block.getCompound("nbt").isEmpty()) {
++                throw new IllegalArgumentException("Invalid sub-level block entity");
++            }
++            if (!(block.get("state") instanceof IntTag state) || state.intValue() < 0 || state.intValue() >= states) {
++                throw new IllegalArgumentException("Invalid sub-level palette index");
++            }
++        }
++        if (!tag.contains("entities")) return;
++        var entities = tag.getList("entities").orElseThrow();
++        for (int i = 0; i < entities.size(); i++) {
++            var entity = entities.getCompound(i).orElseThrow();
++            var pos = entity.getList("pos").orElseThrow();
++            if (pos.size() != 3 || entity.getCompound("nbt").isEmpty()) {
++                throw new IllegalArgumentException("Invalid sub-level entity");
++            }
++            // Vanilla writes integer lists; Create's glue cropper can write an int array.
++            var block = entity.read("blockPos", BlockPos.CODEC).orElseThrow();
++            if (Math.abs((long) block.getX()) > span || Math.abs((long) block.getZ()) > span
++                    || Math.abs((long) block.getY()) > DimensionType.Y_SIZE / 2) {
++                throw new IllegalArgumentException("Invalid sub-level entity block position");
++            }
++            for (int axis = 0; axis < 3; axis++) {
++                double coordinate = pos.getDouble(axis).orElseThrow();
++                if (!Double.isFinite(coordinate) || Math.abs(coordinate) > (axis == 1 ? DimensionType.Y_SIZE / 2 : span)) {
++                    throw new IllegalArgumentException("Invalid sub-level entity position");
++                }
++            }
++        }
++    }
++
++    private static int paletteSize(CompoundTag tag) {
++        if (!tag.contains("palettes")) return stateCount(tag.getList("palette").orElseThrow());
++        var palettes = tag.getList("palettes").orElseThrow();
++        int count = stateCount(palettes.getList(0).orElseThrow());
++        for (int i = 1; i < palettes.size(); i++) {
++            if (stateCount(palettes.getList(i).orElseThrow()) != count) {
++                throw new IllegalArgumentException("Inconsistent sub-level palette sizes");
++            }
++        }
++        return count;
++    }
++
++    private static int stateCount(ListTag palette) {
++        if (palette.compoundStream().count() != palette.size()) throw new IllegalArgumentException("Invalid palette");
++        return palette.size();
++    }
++
++    private static BlockPos coordinates(CompoundTag tag, String key) {
++        var pos = tag.getList(key).orElseThrow();
++        if (pos.size() != 3 || !(pos.get(0) instanceof IntTag x) || !(pos.get(1) instanceof IntTag y)
++                || !(pos.get(2) instanceof IntTag z)) throw new IllegalArgumentException("Invalid " + key);
++        return new BlockPos(x.intValue(), y.intValue(), z.intValue());
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/fabric/SableFabric.java b/src/main/java/dev/ryanhcode/sable/fabric/SableFabric.java
 index 4f97568..6b1e632 100644
 --- a/src/main/java/dev/ryanhcode/sable/fabric/SableFabric.java
@@ -3333,6 +3578,147 @@ index 0000000..32529aa
 +    @Override
 +    public Vector3dc getCenterOfMass(final BlockGetter level, final BlockState state) {
 +        return JOMLConversion.HALF;
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicExportMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicExportMixin.java
+new file mode 100644
+index 0000000..af951bf
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicExportMixin.java
+@@ -0,0 +1,40 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
++
++import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.content.schematics.SchematicExport;
++import dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext;
++import dev.ryanhcode.sable.compatibility.create.schematics.SubLevelExport;
++import net.minecraft.core.BlockPos;
++import net.minecraft.nbt.CompoundTag;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.levelgen.structure.BoundingBox;
++import net.minecraft.world.phys.AABB;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++import java.nio.file.Path;
++
++@Mixin(SchematicExport.class)
++public abstract class SchematicExportMixin {
++    @WrapMethod(method = "saveSchematic")
++    private static SchematicExport.SchematicExportResult sable$save(Path dir, String name, boolean overwrite,
++            Level level, BlockPos first, BlockPos second, Operation<SchematicExport.SchematicExportResult> original) {
++        var previous = SubLevelSchematicSerializationContext.getCurrentContext();
++        var export = new SubLevelExport(level, BoundingBox.fromCorners(first, second));
++        SubLevelSchematicSerializationContext.setCurrentContext(export);
++        try {
++            return original.call(dir, name, overwrite, level, first, second);
++        } finally {
++            SubLevelSchematicSerializationContext.setCurrentContext(previous);
++        }
++    }
++
++    @WrapOperation(method = "saveSchematic", at = @At(value = "INVOKE", target =
++            "Lcom/zurrtum/create/content/schematics/SchematicAndQuillItem;clampGlueBoxes(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/phys/AABB;Lnet/minecraft/nbt/CompoundTag;)V"))
++    private static void sable$appendChildren(Level level, AABB bounds, CompoundTag data, Operation<Void> original) {
++        original.call(level, bounds, data);
++        ((SubLevelExport) SubLevelSchematicSerializationContext.getCurrentContext()).appendChildren(level, data);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicLevelMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicLevelMixin.java
+new file mode 100644
+index 0000000..9b580cf
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicLevelMixin.java
+@@ -0,0 +1,19 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
++
++import com.zurrtum.create.catnip.levelWrappers.SchematicLevel;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.SchematicLevelExtension;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Unique;
++
++import java.util.ArrayList;
++import java.util.List;
++
++@Mixin(SchematicLevel.class)
++public abstract class SchematicLevelMixin implements SchematicLevelExtension {
++    @Unique private final List<SchematicSubLevel> sable$subLevels = new ArrayList<>();
++
++    @Override
++    public List<SchematicSubLevel> sable$getSubLevels() {
++        return this.sable$subLevels;
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/StructureTemplateMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/StructureTemplateMixin.java
+new file mode 100644
+index 0000000..85931f2
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/StructureTemplateMixin.java
+@@ -0,0 +1,64 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.sugar.Local;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext;
++import dev.ryanhcode.sable.compatibility.create.schematics.SubLevelTemplates;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.StructureTemplateExtension;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.HolderGetter;
++import net.minecraft.nbt.CompoundTag;
++import net.minecraft.world.entity.Entity;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.Block;
++import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++import java.util.List;
++
++@Mixin(StructureTemplate.class)
++public abstract class StructureTemplateMixin implements StructureTemplateExtension {
++    @Unique private List<SubLevelTemplate> sable$subLevels = List.of();
++    @Unique private boolean sable$invalidSubLevels;
++
++    @Inject(method = "load", at = @At("TAIL"))
++    private void sable$load(HolderGetter<Block> blocks, CompoundTag data, CallbackInfo ci) {
++        this.sable$subLevels = List.of();
++        this.sable$invalidSubLevels = false;
++        if (!data.contains("sub_levels")) return;
++
++        try {
++            this.sable$subLevels = SubLevelTemplates.decode(blocks, data);
++        } catch (RuntimeException invalid) {
++            this.sable$invalidSubLevels = true;
++            Sable.LOGGER.warn("Invalid sub-level schematic", invalid);
++        }
++    }
++
++    @ModifyExpressionValue(method = "fillEntityList", at = @At(value = "INVOKE", target =
++            "Lnet/minecraft/world/level/Level;getEntitiesOfClass(Ljava/lang/Class;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;"))
++    private List<Entity> sable$filterEntities(List<Entity> entities, @Local(argsOnly = true) Level level,
++                                               @Local(argsOnly = true, ordinal = 0) BlockPos origin) {
++        var context = SubLevelSchematicSerializationContext.getCurrentContext();
++        if (context == null || context.getType() != SubLevelSchematicSerializationContext.Type.SAVE) return entities;
++
++        var owner = Sable.HELPER.getContaining(level, origin);
++        return entities.stream().filter(entity -> Sable.HELPER.getContaining(entity) == owner
++                || Sable.HELPER.getTrackingSubLevel(entity) == owner).toList();
++    }
++
++    @Override
++    public List<SubLevelTemplate> sable$getSubLevels() {
++        return this.sable$subLevels;
++    }
++
++    @Override
++    public boolean sable$hasInvalidSubLevels() {
++        return this.sable$invalidSubLevels;
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/sticker/ContraptionMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/sticker/ContraptionMixin.java
@@ -6475,6 +6861,55 @@ index 0000000..315e7ff
 +    @Nullable FixedConstraintHandle sable$getConstraint();
 +
 +    void sable$removeConstraint();
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/schematics/SchematicLevelExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/schematics/SchematicLevelExtension.java
+new file mode 100644
+index 0000000..00fd722
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/schematics/SchematicLevelExtension.java
+@@ -0,0 +1,19 @@
++package dev.ryanhcode.sable.mixinterface.compatibility.create.schematics;
++
++import com.zurrtum.create.catnip.levelWrappers.SchematicLevel;
++import org.joml.Quaterniond;
++import org.joml.Vector3d;
++
++import java.util.List;
++import java.util.UUID;
++
++public interface SchematicLevelExtension {
++    List<SchematicSubLevel> sable$getSubLevels();
++
++    record SchematicSubLevel(UUID uuid, Vector3d position, Quaterniond orientation, SchematicLevel level) {
++        public SchematicSubLevel {
++            position = new Vector3d(position);
++            orientation = new Quaterniond(orientation);
++        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/schematics/StructureTemplateExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/schematics/StructureTemplateExtension.java
+new file mode 100644
+index 0000000..251c069
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/schematics/StructureTemplateExtension.java
+@@ -0,0 +1,18 @@
++package dev.ryanhcode.sable.mixinterface.compatibility.create.schematics;
++
++import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
++import org.joml.Quaterniond;
++import org.joml.Vector3d;
++
++import java.util.List;
++import java.util.UUID;
++
++public interface StructureTemplateExtension {
++    List<SubLevelTemplate> sable$getSubLevels();
++
++    /** Invalid children invalidate the whole schematic, not just the missing plots. */
++    boolean sable$hasInvalidSubLevels();
++
++    record SubLevelTemplate(UUID uuid, Vector3d position, Quaterniond orientation, StructureTemplate template) {
++    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/vmp/PlotTracker.java b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/vmp/PlotTracker.java
 new file mode 100644
@@ -11330,7 +11765,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..0e2ea66 100644
+index 039132e..3188ffc 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -11408,7 +11843,7 @@ index 039132e..0e2ea66 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +121,55 @@
+@@ -96,10 +121,58 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
@@ -11456,6 +11891,9 @@ index 039132e..0e2ea66 100644
 +    "compatibility.create.redstone_contacts.RedstoneContactBlockMixin",
      "compatibility.create.RedstoneLinkNetworkHandlerMixin",
 +    "compatibility.create.MovingRedstoneLinksMixin",
++    "compatibility.create.schematics.StructureTemplateMixin",
++    "compatibility.create.schematics.SchematicLevelMixin",
++    "compatibility.create.schematics.SchematicExportMixin",
      "compatibility.scalablelux.BlockStarLightEngineMixin",
      "compatibility.scalablelux.StarLightEngineMixin",
      "compatibility.scalablelux.StarLightInterfaceMixin",
@@ -11464,7 +11902,7 @@ index 039132e..0e2ea66 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +259,7 @@
+@@ -189,6 +262,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -11472,7 +11910,7 @@ index 039132e..0e2ea66 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +274,7 @@
+@@ -203,6 +277,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -11480,7 +11918,7 @@ index 039132e..0e2ea66 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +284,8 @@
+@@ -212,6 +287,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",

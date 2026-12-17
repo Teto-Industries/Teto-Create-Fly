@@ -7,7 +7,9 @@ import com.zurrtum.create.catnip.registry.RegisteredObjectsHelper;
 import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ProblemReporter;
@@ -15,6 +17,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.StateHolder;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -33,8 +36,9 @@ public class SchematicAndQuillItem extends Item {
 
         NBTHelper.iterateCompoundList(
             nbt.getListOrEmpty("palette"), c -> {
-                if (c.getString("Name").map(name -> name.equals(structureVoid)).orElse(false)) {
-                    c.putString("Name", air);
+                String key = c.contains(StateHolder.ID_TAG) ? StateHolder.ID_TAG : NbtUtils.LEGACY_BLOCK_STATE_ID_TAG;
+                if (c.getString(key).filter(structureVoid::equals).isPresent()) {
+                    c.putString(key, air);
                 }
             }
         );
@@ -66,7 +70,12 @@ public class SchematicAndQuillItem extends Item {
 
                 CompoundTag entityTag = new CompoundTag();
                 entityTag.store("pos", Vec3.CODEC, vec3);
-                entityTag.store("blockPos", BlockPos.CODEC, blockpos);
+                // StructureTemplate reads a list of ints, not BlockPos.CODEC's int array.
+                ListTag coordinates = new ListTag();
+                coordinates.add(IntTag.valueOf(blockpos.getX()));
+                coordinates.add(IntTag.valueOf(blockpos.getY()));
+                coordinates.add(IntTag.valueOf(blockpos.getZ()));
+                entityTag.put("blockPos", coordinates);
                 entityTag.put("nbt", view.buildResult());
                 listtag.add(entityTag);
             }
