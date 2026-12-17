@@ -2,6 +2,7 @@ package com.zurrtum.create.client.flywheel.backend.engine.embed;
 
 import com.zurrtum.create.client.flywheel.api.visualization.SceneProvider.Scene;
 import com.zurrtum.create.client.flywheel.backend.engine.CpuArena;
+import com.zurrtum.create.client.flywheel.backend.engine.VisualAllocation;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
@@ -40,6 +41,7 @@ public class EnvironmentStorage {
         synchronized (lock) {
             if (environments.add(environment)) {
                 environment.matrixIndex = arena.alloc();
+                VisualAllocation.track(environment);
             }
         }
     }

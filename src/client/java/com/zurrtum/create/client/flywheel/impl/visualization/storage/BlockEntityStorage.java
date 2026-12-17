@@ -7,6 +7,8 @@ import com.zurrtum.create.client.flywheel.api.visualization.SceneProvider;
 import com.zurrtum.create.client.flywheel.api.visualization.SceneProvider.Scene;
 import com.zurrtum.create.client.flywheel.api.visualization.VisualEmbedding;
 import com.zurrtum.create.client.flywheel.api.visualization.VisualizationContext;
+import com.zurrtum.create.client.flywheel.backend.engine.VisualAllocation;
+import com.zurrtum.create.client.flywheel.impl.FlwImpl;
 import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl.SceneStats;
 import com.zurrtum.create.client.flywheel.lib.visualization.VisualizationHelper;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -32,6 +34,7 @@ public class BlockEntityStorage extends Storage<BlockEntity> {
     private final @Nullable SceneProvider provider;
     private final ConcurrentLinkedQueue<Transaction<BlockEntity>> pending = new ConcurrentLinkedQueue<>();
     private final Map<UUID, Group> groups = new HashMap<>();
+    private final Map<BlockEntity, UUID> failed = new IdentityHashMap<>();
     private final Map<BlockEntity, Member> members = new IdentityHashMap<>();
 
     public BlockEntityStorage(@Nullable SceneProvider provider) {
@@ -110,12 +113,14 @@ public class BlockEntityStorage extends Storage<BlockEntity> {
             if (scene == null || group != groups.get(scene.generation()) || !group.embedding.renderOrigin().equals(scene.center())
                 || dirty.get(be) == Action.REMOVE) remove(be);
         }
+        failed.entrySet().removeIf(entry -> entry.getKey().isRemoved()
+            || scenes.stream().noneMatch(scene -> scene.generation().equals(entry.getValue())));
         var ownership = new IdentityHashMap<BlockEntity, Boolean>();
         for (var scene : scenes) {
             var group = groups.get(scene.generation());
             if (group != null) group.prepare(scene, root.renderOrigin());
             for (var be : scene.members()) {
-                if (desired.get(be) != scene) continue;
+                if (desired.get(be) != scene || scene.generation().equals(failed.get(be))) continue;
                 var member = members.get(be);
                 if (member == null) {
                     var factory = VisualizationHelper.getVisualizer(be);
@@ -125,10 +130,24 @@ public class BlockEntityStorage extends Storage<BlockEntity> {
                         groups.put(scene.generation(), group);
                         group.prepare(scene, root.renderOrigin());
                     }
-                    var visual = factory.createVisual(group.embedding, be, tick);
+                    var embedding = group.embedding;
+                    BlockEntityVisual<?> visual;
+                    try {
+                        visual = VisualAllocation.create(() -> {
+                            var created = factory.createVisual(embedding, be, tick);
+                            if (created != null) {
+                                visuals.put(be, created);
+                                setup(created, tick);
+                            }
+                            return created;
+                        });
+                    } catch (RuntimeException failure) {
+                        failed.put(be, scene.generation());
+                        remove(be);
+                        FlwImpl.LOGGER.warn("Falling back to full renderer for {} in scene {}", be.getBlockPos(), scene.generation(), failure);
+                        continue;
+                    }
                     if (visual == null) continue;
-                    setup(visual, tick);
-                    visuals.put(be, visual);
                     posLookup.put(be.getBlockPos().asLong(), visual);
                     group.count++;
                     member = new Member(group, factory);
@@ -190,6 +209,7 @@ public class BlockEntityStorage extends Storage<BlockEntity> {
 
     @Override
     public void invalidate() {
+        failed.clear();
         pending.clear();
         posLookup.clear();
         super.invalidate();

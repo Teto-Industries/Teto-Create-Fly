@@ -17,7 +17,6 @@ import com.zurrtum.create.client.flywheel.backend.engine.CrumblingBlockManager;
 import com.zurrtum.create.client.flywheel.backend.engine.EngineImpl;
 import com.zurrtum.create.client.flywheel.backend.engine.LightStorage;
 import com.zurrtum.create.client.flywheel.impl.FlwConfig;
-import com.zurrtum.create.client.flywheel.impl.FlwImpl;
 import com.zurrtum.create.client.flywheel.impl.task.Flag;
 import com.zurrtum.create.client.flywheel.impl.task.FlwTaskExecutor;
 import com.zurrtum.create.client.flywheel.impl.task.RaisePlan;
@@ -85,29 +84,22 @@ public class VisualizationManagerImpl implements VisualizationManager {
         manager.taskExecutor.syncUntil(manager.frameFlag::isRaised);
         var init = manager.lateInit();
         if (!(init.engine instanceof EngineImpl engine)) return Map.of();
-        try {
-            var scenes = provider.capture(level, camera.pos, tick);
-            engine.environmentStorage().setScenes(scenes);
-            var sections = new HashMap<Long, LightStorage.Scene>();
-            for (var scene : scenes) {
-                var lighting = new LightStorage.Scene(scene.id(), scene.generation(), scene.centerChunk().x(),
-                    scene.centerChunk().z(), scene.min(), scene.max());
-                for (long chunk : scene.chunks()) sections.put(chunk, lighting);
-            }
-            engine.lightStorage().scenes(sections);
-            if (engine.updateRenderOrigin(camera)) {
-                manager.blockEntities.getStorage().recreateAll(init.visualizationContext, tick);
-                manager.entities.getStorage().recreateAll(init.visualizationContext, tick);
-                manager.effects.getStorage().recreateAll(init.visualizationContext, tick);
-            }
-            init.prepared = true;
-            return manager.blockEntities.getStorage().prepare(init.visualizationContext, scenes, tick);
-        } catch (RuntimeException failure) {
-            // A throwing constructor can already have allocated instances without returning a visual.
-            FlwImpl.LOGGER.error("Failed to prepare embedded scenes", failure);
-            reset(level);
-            return Map.of();
+        var scenes = provider.capture(level, camera.pos, tick);
+        engine.environmentStorage().setScenes(scenes);
+        var sections = new HashMap<Long, LightStorage.Scene>();
+        for (var scene : scenes) {
+            var lighting = new LightStorage.Scene(scene.id(), scene.generation(), scene.centerChunk().x(),
+                scene.centerChunk().z(), scene.min(), scene.max());
+            for (long chunk : scene.chunks()) sections.put(chunk, lighting);
         }
+        engine.lightStorage().scenes(sections);
+        if (engine.updateRenderOrigin(camera)) {
+            manager.blockEntities.getStorage().recreateAll(init.visualizationContext, tick);
+            manager.entities.getStorage().recreateAll(init.visualizationContext, tick);
+            manager.effects.getStorage().recreateAll(init.visualizationContext, tick);
+        }
+        init.prepared = true;
+        return manager.blockEntities.getStorage().prepare(init.visualizationContext, scenes, tick);
     }
 
     private final TaskExecutorImpl taskExecutor;

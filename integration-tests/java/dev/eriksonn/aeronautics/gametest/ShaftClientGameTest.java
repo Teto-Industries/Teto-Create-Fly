@@ -4,6 +4,13 @@ import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.backend.opengl.GlTexture;
 import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.AllBlockEntityTypes;
+import com.zurrtum.create.client.flywheel.api.instance.Instance;
+import com.zurrtum.create.client.flywheel.api.visual.BlockEntityVisual;
+import com.zurrtum.create.client.flywheel.api.visualization.BlockEntityVisualizer;
+import com.zurrtum.create.client.flywheel.api.visualization.VisualizationContext;
+import com.zurrtum.create.client.flywheel.api.visualization.VisualizerRegistry;
+import com.zurrtum.create.content.kinetics.simpleRelays.BracketedKineticBlockEntity;
 import com.zurrtum.create.client.flywheel.api.backend.BackendManager;
 import com.zurrtum.create.client.flywheel.backend.Backends;
 import com.zurrtum.create.client.flywheel.backend.compile.ContextShader;
@@ -14,6 +21,7 @@ import com.zurrtum.create.client.flywheel.lib.material.CutoutShaders;
 import com.zurrtum.create.client.flywheel.lib.material.FogShaders;
 import com.zurrtum.create.client.flywheel.lib.material.LightShaders;
 import com.zurrtum.create.client.flywheel.lib.material.SimpleMaterial;
+import com.zurrtum.create.client.flywheel.backend.engine.InstanceHandleImpl;
 import com.zurrtum.create.client.flywheel.backend.engine.embed.EmbeddedEnvironment;
 import com.zurrtum.create.client.flywheel.backend.engine.embed.EnvironmentStorage;
 import com.zurrtum.create.client.flywheel.backend.engine.indirect.BufferBindings;
@@ -117,6 +125,55 @@ public final class ShaftClientGameTest implements FabricClientGameTest {
                 });
                 checkRows(context.takeScreenshot("shafts-" + frame++), projection);
             }
+            if (context.computeOnClient(c -> BackendManager.isBackendOn())) checkFactoryFailure(context, plot);
+        }
+    }
+
+    private static void checkFactoryFailure(ClientGameTestContext context, BlockPos plot) {
+        var type = AllBlockEntityTypes.BRACKETED_KINETIC;
+        var original = VisualizerRegistry.getVisualizer(type);
+        var manager = context.computeOnClient(c -> VisualizationManagerImpl.getOrThrow(c.level));
+        var storage = manager.blockEntities().getStorage();
+        var stationary = context.computeOnClient(c -> storage.visualAtPos(HUB.below().asLong()));
+        var factory = new BlockEntityVisualizer<BracketedKineticBlockEntity>() {
+            int attempts;
+            Instance allocated;
+
+            @Override
+            public BlockEntityVisual<? super BracketedKineticBlockEntity> createVisual(VisualizationContext ctx,
+                    BracketedKineticBlockEntity be, float tick) {
+                if (!be.getBlockPos().equals(plot)) return original.createVisual(ctx, be, tick);
+                attempts++;
+                var child = ctx.createEmbedding(ctx.renderOrigin());
+                original.createVisual(child, be, tick).collectCrumblingInstances(i -> allocated = i);
+                throw new IllegalStateException("Intentional plot factory failure after allocation");
+            }
+
+            @Override
+            public boolean skipVanillaRender(BracketedKineticBlockEntity be) {
+                return original.skipVanillaRender(be);
+            }
+        };
+        try {
+            context.runOnClient(c -> {
+                VisualizerRegistry.setVisualizer(type, factory);
+                manager.blockEntities().queueRemove(c.level.getBlockEntity(plot));
+            });
+            context.waitTicks(8);
+            var projection = context.computeOnClient(c -> {
+                if (manager != VisualizationManagerImpl.get(c.level) || stationary == null
+                        || stationary != storage.visualAtPos(HUB.below().asLong()) || storage.visualAtPos(plot.asLong()) != null
+                        || factory.attempts != 1 || factory.allocated == null
+                        || !(((InstanceHandleImpl<?>) factory.allocated.handle()).state instanceof InstanceHandleImpl.Deleted<?>)
+                        || manager.getEngineImpl().environmentStorage().size() != 1) {
+                    throw new AssertionError("Factory failure escaped isolation, attempts=" + factory.attempts);
+                }
+                var camera = c.gameRenderer.mainCamera();
+                return camera.getViewRotationProjectionMatrix(new Matrix4f()).translate(camera.position().reverse().toVector3f());
+            });
+            checkRows(context.takeScreenshot("shafts-factory-failure"), projection);
+        } finally {
+            context.runOnClient(c -> VisualizerRegistry.setVisualizer(type, original));
         }
     }
 

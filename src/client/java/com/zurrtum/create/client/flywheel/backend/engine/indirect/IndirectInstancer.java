@@ -5,6 +5,7 @@ import com.zurrtum.create.client.flywheel.api.instance.InstanceWriter;
 import com.zurrtum.create.client.flywheel.backend.engine.AbstractInstancer;
 import com.zurrtum.create.client.flywheel.backend.engine.InstanceHandleImpl;
 import com.zurrtum.create.client.flywheel.backend.engine.InstancerKey;
+import com.zurrtum.create.client.flywheel.backend.engine.VisualAllocation;
 import com.zurrtum.create.client.flywheel.backend.util.AtomicBitSet;
 import com.zurrtum.create.client.flywheel.lib.math.MoreMath;
 import org.jetbrains.annotations.UnknownNullability;
@@ -439,7 +440,7 @@ public class IndirectInstancer<I extends Instance> extends AbstractInstancer<I> 
         I instance = type.create(handle);
 
         addInner(instance, handle);
-
+        VisualAllocation.track(instance);
         return instance;
     }
 

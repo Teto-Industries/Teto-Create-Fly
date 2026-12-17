@@ -57,6 +57,7 @@ public abstract class BaseInstancer<I extends Instance> extends AbstractInstance
         synchronized (lock) {
             handle.index = instances.size();
             addLocked(instance, handle);
+            VisualAllocation.track(instance);
             return instance;
         }
     }
