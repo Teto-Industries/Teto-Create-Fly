@@ -11,6 +11,7 @@ import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import dev.ryanhcode.sable.sublevel.render.PlotBlockEntities;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -85,7 +86,9 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             context.waitTicks(120);
             screenshot(context, "deck");
             if (FabricLoader.getInstance().isModLoaded("iris")) context.runOnClient(client -> checkTerrainAliases());
+            var before = context.computeOnClient(client -> Submissions.current());
             flight(context, server, ship);
+            context.runOnClient(client -> before.checkFlight());
             edit(context, server, ship);
             if (context.computeOnClient(client -> liveBuffers()) != -1) {
                 redraw(context, server, ship);
@@ -206,6 +209,26 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             return -1;
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
+        }
+    }
+
+    private record Submissions(long main, long shadow, long duplicates) {
+        static Submissions current() {
+            return new Submissions(PlotBlockEntities.mainSubmissions(), PlotBlockEntities.shadowSubmissions(),
+                    PlotBlockEntities.duplicateSubmissions());
+        }
+
+        void checkFlight() {
+            var end = current();
+            System.out.println("TETO_GPU plotBE main=" + (end.main - main) + " shadow=" + (end.shadow - shadow)
+                    + " duplicates=" + (end.duplicates - duplicates));
+            if (end.duplicates != duplicates) throw new AssertionError("Duplicate plot BE in one pass");
+            if (!FabricLoader.getInstance().isModLoaded("iris")) return;
+            if (end.main <= main) throw new AssertionError("Missing Iris main plot BE pass");
+            // Complementary HIGH sets shadowBlockEntities=false. Exercise both settings.
+            if (Boolean.getBoolean("teto.beShadows") != (end.shadow > shadow)) {
+                throw new AssertionError("Iris plot BE submissions do not match shadowBlockEntities");
+            }
         }
     }
 

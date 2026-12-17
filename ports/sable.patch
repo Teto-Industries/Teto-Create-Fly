@@ -3249,6 +3249,56 @@ index 1828759..774d4c8 100644
 -}
 \ No newline at end of file
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/BlockEntityRenderDispatcherMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/BlockEntityRenderDispatcherMixin.java
+index 293f92a..a444517 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/BlockEntityRenderDispatcherMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/BlockEntityRenderDispatcherMixin.java
+@@ -1,13 +1,16 @@
+ package dev.ryanhcode.sable.mixin.sublevel_render;
+
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+ import dev.ryanhcode.sable.mixinterface.BlockEntityRenderDispatcherExtension;
++import dev.ryanhcode.sable.sublevel.render.PlotEntityCandidates;
+ import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
+ import net.minecraft.world.phys.Vec3;
+ import org.jetbrains.annotations.Nullable;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.Unique;
+ import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.ModifyArg;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+ @Mixin(BlockEntityRenderDispatcher.class)
+ public abstract class BlockEntityRenderDispatcherMixin implements BlockEntityRenderDispatcherExtension {
+@@ -15,13 +18,22 @@ public abstract class BlockEntityRenderDispatcherMixin implements BlockEntityRen
+     @Unique
+     private Vec3 sable$cameraPos;
+
+-    @ModifyArg(method = "tryExtractRenderState", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/blockentity/BlockEntityRenderer;shouldRender(Lnet/minecraft/world/level/block/entity/BlockEntity;Lnet/minecraft/world/phys/Vec3;)Z"), index = 1)
+-    public Vec3 sable$moveCameraPosForCheck(final Vec3 pCameraPos) {
+-        return this.sable$cameraPos != null ? this.sable$cameraPos : pCameraPos;
++    // Both shouldRender and extractRenderState read cameraPos.
++    @ModifyExpressionValue(method = "tryExtractRenderState", at = @At(value = "FIELD",
++            target = "Lnet/minecraft/client/renderer/blockentity/BlockEntityRenderDispatcher;cameraPos:Lnet/minecraft/world/phys/Vec3;"))
++    private Vec3 sable$localCamera(Vec3 original) {
++        return sable$cameraPos != null ? sable$cameraPos : original;
+     }
+
+     @Override
+-    public void sable$setCameraPosition(@Nullable final Vec3 pos) {
+-        this.sable$cameraPos = pos;
++    public Vec3 sable$setCameraPosition(@Nullable Vec3 pos) {
++        var previous = sable$cameraPos;
++        sable$cameraPos = pos;
++        return previous;
++    }
++
++    @Inject(method = "onResourceManagerReload", at = @At("RETURN"))
++    private void sable$refreshCandidates(CallbackInfo ci) {
++        PlotEntityCandidates.reload();
+     }
+ }
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/LevelRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/LevelRendererMixin.java
 index 3f32940..e0933fe 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/LevelRendererMixin.java
@@ -3298,23 +3348,99 @@ index 3f32940..e0933fe 100644
 +        VanillaSubLevelRenderDispatcher.closeRenderData(Minecraft.getInstance().level);
 +    }
  }
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelChunkMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelChunkMixin.java
+new file mode 100644
+index 0000000..384df6b
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelChunkMixin.java
+@@ -0,0 +1,37 @@
++package dev.ryanhcode.sable.mixin.sublevel_render.block_entity_render;
++
++import dev.ryanhcode.sable.sublevel.render.PlotEntityCandidates;
++import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import net.minecraft.world.level.chunk.LevelChunk;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
++
++@Mixin(LevelChunk.class)
++public abstract class LevelChunkMixin implements PlotEntityCandidates.Owner {
++    @Unique private PlotEntityCandidates sable$candidates;
++
++    @Override
++    public PlotEntityCandidates sable$candidates(BlockEntityRenderDispatcher dispatcher) {
++        if (sable$candidates == null || !sable$candidates.current()) {
++            sable$candidates = PlotEntityCandidates.index((LevelChunk) (Object) this, dispatcher);
++        }
++        return sable$candidates;
++    }
++
++    @Inject(method = {"setBlockEntity", "removeBlockEntity", "clearAllBlockEntities"}, at = @At("RETURN"))
++    private void sable$invalidateCandidates(CallbackInfo ci) {
++        sable$candidates = null;
++    }
++
++    // Lazy cleanup of a BE marked removed bypasses removeBlockEntity.
++    @Inject(method = "getBlockEntity(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/chunk/LevelChunk$EntityCreationType;)Lnet/minecraft/world/level/block/entity/BlockEntity;",
++            at = @At(value = "INVOKE", ordinal = 1, target = "Ljava/util/Map;remove(Ljava/lang/Object;)Ljava/lang/Object;"))
++    private void sable$purgeCandidates(CallbackInfoReturnable<BlockEntity> cir) {
++        sable$candidates = null;
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
-index b42abe2..5c4747f 100644
+index b42abe2..a3e7d41 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelExtractorMixin.java
-@@ -10,8 +10,11 @@ import dev.ryanhcode.sable.mixinterface.sublevel_render.BlockEntityTransformsHol
+@@ -1,42 +1,21 @@
+ package dev.ryanhcode.sable.mixin.sublevel_render.block_entity_render;
+
+-import com.mojang.blaze3d.vertex.PoseStack;
+-import dev.ryanhcode.sable.Sable;
+-import dev.ryanhcode.sable.api.sublevel.ClientSubLevelContainer;
+-import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+-import dev.ryanhcode.sable.compatibility.entityculling.EntityCullingCompat;
+-import dev.ryanhcode.sable.mixinterface.BlockEntityRenderDispatcherExtension;
+ import dev.ryanhcode.sable.mixinterface.sublevel_render.BlockEntityTransformsHolder;
  import dev.ryanhcode.sable.mixinterface.sublevel_render.SubLevelBlockEntityRenderExtension;
- import dev.ryanhcode.sable.sublevel.ClientSubLevel;
- import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
-+import dev.ryanhcode.sable.sublevel.render.SubLevelBatchedTerrainRenderer;
- import dev.ryanhcode.sable.sublevel.render.SubLevelRenderData;
+-import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+-import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
+-import dev.ryanhcode.sable.sublevel.render.SubLevelRenderData;
 +import dev.ryanhcode.sable.sublevel.render.dispatcher.VanillaSubLevelRenderDispatcher;
  import net.minecraft.client.Camera;
+-import net.minecraft.client.Minecraft;
 +import net.minecraft.client.DeltaTracker;
- import net.minecraft.client.Minecraft;
  import net.minecraft.client.multiplayer.ClientLevel;
  import net.minecraft.client.renderer.LevelRenderer;
-@@ -50,11 +53,25 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+-import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
+-import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
+-import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
+ import net.minecraft.client.renderer.extract.LevelExtractor;
+-import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
+ import net.minecraft.client.renderer.state.level.LevelRenderState;
+-import net.minecraft.core.BlockPos;
+-import net.minecraft.server.level.BlockDestructionProgress;
+-import net.minecraft.util.LightCoordsUtil;
+-import net.minecraft.world.level.block.entity.BlockEntity;
+-import net.minecraft.world.phys.Vec3;
+-import org.joml.*;
+ import org.spongepowered.asm.mixin.Final;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.Shadow;
+-import org.spongepowered.asm.mixin.Unique;
+ import org.spongepowered.asm.mixin.injection.At;
+ import org.spongepowered.asm.mixin.injection.Inject;
+ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+-import java.util.SortedSet;
+-
+ @Mixin(LevelExtractor.class)
+ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+     @Shadow
+@@ -50,11 +29,27 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
      @Final
      private LevelRenderState levelRenderState;
 
@@ -3323,11 +3449,13 @@ index b42abe2..5c4747f 100644
 +    @Inject(method = "setLevel", at = @At("HEAD"))
 +    private void sable$releaseOldPlots(ClientLevel next, CallbackInfo ci) {
 +        if (this.level == null || this.level == next) return;
++        ((BlockEntityTransformsHolder) levelRenderer).sable$mainPlotEntities().clear();
 +        VanillaSubLevelRenderDispatcher.closeRenderData(this.level);
 +    }
 +
 +    @Inject(method = "allChanged", at = @At("HEAD"))
 +    private void sable$reloadPlots(CallbackInfo ci) {
++        ((BlockEntityTransformsHolder) levelRenderer).sable$mainPlotEntities().clear();
 +        VanillaSubLevelRenderDispatcher.closeRenderData(this.level);
 +    }
 +
@@ -3342,58 +3470,199 @@ index b42abe2..5c4747f 100644
              final CallbackInfo ci
      ) {
          this.sable$extractSubLevelBlockEntities(camera, partialTick, levelRenderState);
-@@ -83,12 +100,15 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
-
-         try (final EntityCullingCompat.Scope ignored = EntityCullingCompat.suspendBlockEntityCulling()) {
-             for (final ClientSubLevel subLevel : container.getAllSubLevels()) {
-+                final var pose = subLevel.renderPose(partialTick);
-+                if (!SubLevelBatchedTerrainRenderer.visible(subLevel, pose, cameraPosition, null)) continue;
-+                boolean inView = SubLevelBatchedTerrainRenderer.visible(subLevel, pose, cameraPosition, camera.getCullFrustum());
-                 final SubLevelRenderData renderData = subLevel.getRenderData();
-                 if (renderData == null) {
-                     continue;
-                 }
-
+@@ -66,94 +61,7 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
+             final float partialTick,
+             final LevelRenderState levelRenderState
+     ) {
+-        ((BlockEntityTransformsHolder) this.levelRenderer).sable$getBlockEntityTransforms().clear();
+-        levelRenderState.blockEntityRenderStates.removeIf(state -> Sable.HELPER.getContainingClient(state.blockPos) != null);
+-        ClientLevel level = Minecraft.getInstance().level;
+-        if (level == null) {
+-            return;
+-        }
+-
+-        final ClientSubLevelContainer container = SubLevelContainer.getContainer(level);
+-        if (container == null) {
+-            return;
+-        }
+-
+-        final Vec3 cameraPosition = camera.position();
+-        final BlockEntityRenderDispatcherExtension dispatcherExtension = (BlockEntityRenderDispatcherExtension) this.levelRenderer.blockEntityRenderDispatcher();
+-
+-        try (final EntityCullingCompat.Scope ignored = EntityCullingCompat.suspendBlockEntityCulling()) {
+-            for (final ClientSubLevel subLevel : container.getAllSubLevels()) {
+-                final SubLevelRenderData renderData = subLevel.getRenderData();
+-                if (renderData == null) {
+-                    continue;
+-                }
+-
 -                final Vector3dc rotationPoint = subLevel.renderPose(partialTick).rotationPoint();
-+                final Vector3dc rotationPoint = pose.rotationPoint();
-                 final Matrix4f transformation = renderData.getTransformation(cameraPosition.x, cameraPosition.y, cameraPosition.z);
-                 final Vector3f localCamera = transformation.invert(new Matrix4f()).transformPosition(new Vector3f());
-
-@@ -105,8 +125,6 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
-                                 continue;
-                             }
-
+-                final Matrix4f transformation = renderData.getTransformation(cameraPosition.x, cameraPosition.y, cameraPosition.z);
+-                final Vector3f localCamera = transformation.invert(new Matrix4f()).transformPosition(new Vector3f());
+-
+-                dispatcherExtension.sable$setCameraPosition(new Vec3(
+-                        localCamera.x + rotationPoint.x(),
+-                        localCamera.y + rotationPoint.y(),
+-                        localCamera.z + rotationPoint.z()
+-                ));
+-
+-                try {
+-                    for (final PlotChunkHolder holder : subLevel.getPlot().getLoadedChunks()) {
+-                        for (final BlockEntity blockEntity : holder.getChunk().getBlockEntities().values()) {
+-                            if (blockEntity.isRemoved()) {
+-                                continue;
+-                            }
+-
 -                            final BlockPos blockPos = blockEntity.getBlockPos();
 -                            final ModelFeatureRenderer.CrumblingOverlay crumblingOverlay = this.sable$createCrumblingOverlay(blockPos, transformation, rotationPoint);
-                             final BlockEntityRenderDispatcher dispatcher = this.levelRenderer.blockEntityRenderDispatcher();
-                             final BlockEntityRenderer<?, ?> renderer = dispatcher.getRenderer(blockEntity);
-                             // 第 4 个参数不是「force」而是「本次只提取哪一类方块实体」：tryExtractRenderState 要求它与
-@@ -117,12 +135,15 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
-                             // 之前固定传 false 会一律返回 null —— 而原版路径提取出来的那份又被上面的 removeIf 删掉，
-                             // 结果就是储罐液体、加农炮炮体等完全不渲染。
-                             final boolean offScreen = renderer != null && renderer.shouldRenderOffScreen();
-+                            if (!inView && !offScreen) continue;
-+                            final BlockPos blockPos = blockEntity.getBlockPos();
-+                            var crumblingOverlay = this.sable$createCrumblingOverlay(blockPos, transformation, rotationPoint);
-                             final BlockEntityRenderState renderState = dispatcher.tryExtractRenderState(blockEntity, partialTick, crumblingOverlay, offScreen);
-                             if (renderState == null) {
-                                 continue;
-                             }
-
+-                            final BlockEntityRenderDispatcher dispatcher = this.levelRenderer.blockEntityRenderDispatcher();
+-                            final BlockEntityRenderer<?, ?> renderer = dispatcher.getRenderer(blockEntity);
+-                            // 第 4 个参数不是「force」而是「本次只提取哪一类方块实体」：tryExtractRenderState 要求它与
+-                            // renderer.shouldRenderOffScreen() 完全相等，否则直接返回 null（原版从可见 section 提取时传
+-                            // false、从 getGloballyRenderedBlockEntities 提取时传 true）。这里逐个遍历子关卡的方块实体，
+-                            // 两类都要，所以按 renderer 自身的取值传。
+-                            // FluidTank / Schematicannon 等 Create 渲染器把 shouldRenderOffScreen 覆写成 true，
+-                            // 之前固定传 false 会一律返回 null —— 而原版路径提取出来的那份又被上面的 removeIf 删掉，
+-                            // 结果就是储罐液体、加农炮炮体等完全不渲染。
+-                            final boolean offScreen = renderer != null && renderer.shouldRenderOffScreen();
+-                            final BlockEntityRenderState renderState = dispatcher.tryExtractRenderState(blockEntity, partialTick, crumblingOverlay, offScreen);
+-                            if (renderState == null) {
+-                                continue;
+-                            }
+-
 -                            final Vector3d physicalCenter = subLevel.renderPose(partialTick).transformPosition(
-+                            final Vector3d physicalCenter = pose.transformPosition(
-                                     new Vector3d(blockPos.getX() + 0.5, blockPos.getY() + 0.5, blockPos.getZ() + 0.5)
-                             );
-                             renderState.lightCoords = LightCoordsUtil.getLightCoords(
-@@ -130,7 +151,7 @@ public class LevelExtractorMixin implements SubLevelBlockEntityRenderExtension {
-                                     BlockPos.containing(physicalCenter.x, physicalCenter.y, physicalCenter.z)
-                             );
-                             levelRenderState.blockEntityRenderStates.add(renderState);
+-                                    new Vector3d(blockPos.getX() + 0.5, blockPos.getY() + 0.5, blockPos.getZ() + 0.5)
+-                            );
+-                            renderState.lightCoords = LightCoordsUtil.getLightCoords(
+-                                    level,
+-                                    BlockPos.containing(physicalCenter.x, physicalCenter.y, physicalCenter.z)
+-                            );
+-                            levelRenderState.blockEntityRenderStates.add(renderState);
 -                            ((BlockEntityTransformsHolder) this.levelRenderer).sable$getBlockEntityTransforms().put(renderState, new BlockEntityTransformsHolder.SableBlockEntityTransform(transformation, (Vector3d) rotationPoint, new Quaternionf(subLevel.renderPose(partialTick).orientation())));
-+                            ((BlockEntityTransformsHolder) this.levelRenderer).sable$getBlockEntityTransforms().put(renderState, new BlockEntityTransformsHolder.SableBlockEntityTransform(transformation, (Vector3d) rotationPoint, new Quaternionf(pose.orientation())));
-                         }
-                     }
-                 } finally {
+-                        }
+-                    }
+-                } finally {
+-                    dispatcherExtension.sable$setCameraPosition(null);
+-                }
+-            }
+-        }
+-    }
+-
+-    @Unique
+-    private ModelFeatureRenderer.CrumblingOverlay sable$createCrumblingOverlay(final BlockPos blockPos, final Matrix4f transformation, final Vector3dc rotationPoint) {
+-        final SortedSet<BlockDestructionProgress> progress = this.level.destructionProgress().get(blockPos.asLong());
+-        if (progress == null || progress.isEmpty()) {
+-            return null;
+-        }
+-
+-        final PoseStack poseStack = new PoseStack();
+-        poseStack.mulPose(transformation);
+-        poseStack.translate(
+-                blockPos.getX() - rotationPoint.x(),
+-                blockPos.getY() - rotationPoint.y(),
+-                blockPos.getZ() - rotationPoint.z()
+-        );
+-        return new ModelFeatureRenderer.CrumblingOverlay(progress.last().getProgress(), poseStack.last());
++        ((BlockEntityTransformsHolder) levelRenderer).sable$mainPlotEntities()
++                .collect(camera, partialTick, camera.getCullFrustum(), levelRenderState);
+     }
+ }
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelRendererMixin.java
+index 6f5eea3..19a5f1b 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelRendererMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/block_entity_render/LevelRendererMixin.java
+@@ -1,68 +1,47 @@
+ package dev.ryanhcode.sable.mixin.sublevel_render.block_entity_render;
+
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+ import com.llamalad7.mixinextras.sugar.Local;
+ import com.mojang.blaze3d.vertex.PoseStack;
+ import dev.ryanhcode.sable.mixinterface.sublevel_render.BlockEntityTransformsHolder;
++import dev.ryanhcode.sable.sublevel.render.PlotBlockEntities;
+ import net.minecraft.client.renderer.LevelRenderer;
+ import net.minecraft.client.renderer.SubmitNodeCollector;
++import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
+ import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
+-import net.minecraft.client.renderer.state.level.LevelRenderState;
+-import net.minecraft.core.BlockPos;
+-import net.minecraft.world.phys.Vec3;
+-import org.joml.Quaternionf;
++import net.minecraft.client.renderer.state.level.CameraRenderState;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.Unique;
+ import org.spongepowered.asm.mixin.injection.At;
+ import org.spongepowered.asm.mixin.injection.Inject;
+ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+-import java.util.IdentityHashMap;
+-import java.util.Map;
+-
+ @Mixin(LevelRenderer.class)
+-public class LevelRendererMixin implements BlockEntityTransformsHolder {
+-
+-    @Unique
+-    public final Map<BlockEntityRenderState, SableBlockEntityTransform> sable$blockEntityTransforms = new IdentityHashMap<>();
+-
+-    @Unique
+-    private Quaternionf sable$cameraOrientation;
++public abstract class LevelRendererMixin implements BlockEntityTransformsHolder {
++    @Unique private final PlotBlockEntities sable$entities = new PlotBlockEntities(false);
+
+     @Override
+-    public Map<BlockEntityRenderState, SableBlockEntityTransform> sable$getBlockEntityTransforms() {
+-        return this.sable$blockEntityTransforms;
++    public PlotBlockEntities sable$mainPlotEntities() {
++        return sable$entities;
+     }
+
+-    @Inject(method = "submitBlockEntities", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/PoseStack;translate(DDD)V", shift = At.Shift.AFTER))
+-    public void sable$transformBlockEntity(PoseStack poseStack, LevelRenderState levelRenderState, SubmitNodeCollector submitNodeCollector, CallbackInfo ci, @Local final BlockEntityRenderState renderState, @Local final BlockPos blockPos) {
+-        final SableBlockEntityTransform transform = this.sable$blockEntityTransforms.remove(renderState);
+-        if (transform == null) {
+-            return;
+-        }
+-
+-        final Vec3 cameraPosition = levelRenderState.cameraRenderState.pos;
+-        poseStack.translate(
+-                -(blockPos.getX() - cameraPosition.x),
+-                -(blockPos.getY() - cameraPosition.y),
+-                -(blockPos.getZ() - cameraPosition.z)
+-        );
+-        poseStack.mulPose(transform.transformation());
+-        poseStack.translate(
+-                blockPos.getX() - transform.rotationPoint().x(),
+-                blockPos.getY() - transform.rotationPoint().y(),
+-                blockPos.getZ() - transform.rotationPoint().z()
+-        );
+-
+-        this.sable$cameraOrientation = new Quaternionf(levelRenderState.cameraRenderState.orientation);
+-        levelRenderState.cameraRenderState.orientation = new Quaternionf(transform.orientation()).conjugate().mul(levelRenderState.cameraRenderState.orientation);
++    @Inject(method = "submitBlockEntities", at = @At("RETURN"))
++    private void sable$finish(CallbackInfo ci) {
++        sable$entities.clear();
+     }
+
+-    @Inject(method = "submitBlockEntities", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/blockentity/BlockEntityRenderDispatcher;submit(Lnet/minecraft/client/renderer/blockentity/state/BlockEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V", shift = At.Shift.AFTER))
+-    private void sable$restoreCameraOrientation(PoseStack poseStack, net.minecraft.client.renderer.state.level.LevelRenderState levelRenderState, SubmitNodeCollector submitNodeCollector, CallbackInfo ci) {
+-        if (this.sable$cameraOrientation != null) {
+-            levelRenderState.cameraRenderState.orientation = this.sable$cameraOrientation;
+-            this.sable$cameraOrientation = null;
+-        }
++    @WrapOperation(method = "submitBlockEntities", at = @At(value = "INVOKE",
++            target = "Lcom/mojang/blaze3d/vertex/PoseStack;translate(DDD)V"))
++    private void sable$translate(PoseStack stack, double x, double y, double z, Operation<Void> original,
++                                 @Local BlockEntityRenderState state) {
++        sable$entities.translate(state, stack, x, y, z, original);
+     }
+
++    @WrapOperation(method = "submitBlockEntities", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/client/renderer/blockentity/BlockEntityRenderDispatcher;submit(Lnet/minecraft/client/renderer/blockentity/state/BlockEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V"))
++    private void sable$submit(BlockEntityRenderDispatcher dispatcher, BlockEntityRenderState state, PoseStack stack,
++                              SubmitNodeCollector collector, CameraRenderState camera, Operation<Void> original) {
++        sable$entities.submit(dispatcher, state, stack, collector, camera, original);
++    }
+ }
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/sodium/IrisPipelinesMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/sodium/IrisPipelinesMixin.java
 new file mode 100644
 index 0000000..b759a31
@@ -3429,15 +3698,29 @@ index 0000000..b759a31
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/sodium/IrisShadowMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/sodium/IrisShadowMixin.java
 new file mode 100644
-index 0000000..b813472
+index 0000000..d84240b
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/sodium/IrisShadowMixin.java
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,72 @@
 +package dev.ryanhcode.sable.mixin.sublevel_render.impl.sodium;
 +
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.llamalad7.mixinextras.sugar.Local;
++import com.mojang.blaze3d.vertex.PoseStack;
++import dev.ryanhcode.sable.sublevel.render.PlotBlockEntities;
 +import dev.ryanhcode.sable.sublevel.render.SubLevelBatchedTerrainRenderer;
++import net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer;
++import net.minecraft.client.Camera;
++import net.minecraft.client.renderer.SubmitNodeCollector;
++import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
++import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
++import net.minecraft.client.renderer.culling.Frustum;
++import net.minecraft.client.renderer.state.level.CameraRenderState;
++import net.minecraft.client.renderer.state.level.LevelRenderState;
 +import org.spongepowered.asm.mixin.Mixin;
 +import org.spongepowered.asm.mixin.Pseudo;
++import org.spongepowered.asm.mixin.Unique;
 +import org.spongepowered.asm.mixin.injection.At;
 +import org.spongepowered.asm.mixin.injection.Inject;
 +import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -3445,14 +3728,50 @@ index 0000000..b813472
 +@Pseudo
 +@Mixin(targets = "net.irisshaders.iris.shadows.ShadowRenderer", remap = false)
 +public abstract class IrisShadowMixin {
++    @Unique private final PlotBlockEntities sable$entities = new PlotBlockEntities(true);
++    @Unique private Frustum sable$entityFrustum;
++
 +    @Inject(method = "renderShadows", at = @At("HEAD"))
 +    private void sable$beginShadows(CallbackInfo ci) {
 +        SubLevelBatchedTerrainRenderer.ShadowPass.active = true;
 +    }
 +
++    // Both Iris versions prepare the terrain frustum first and the entity frustum second.
++    // 1.12 moved the body of renderShadows into renderShadowPass.
++    @WrapOperation(method = {"renderShadows", "renderShadowPass"}, at = @At(value = "INVOKE", ordinal = 1,
++            target = "Lnet/minecraft/client/renderer/culling/Frustum;prepare(DDD)V"), require = 1)
++    private void sable$shadowBounds(Frustum frustum, double x, double y, double z, Operation<Void> original) {
++        original.call(frustum, x, y, z);
++        sable$entityFrustum = frustum;
++    }
++
++    // Inside the pack's BE gate and before the light-only filter.
++    @Inject(method = "extractVisibleBlockEntities", at = @At(value = "INVOKE", shift = At.Shift.AFTER,
++            target = "Lnet/caffeinemc/mods/sodium/client/render/SodiumWorldRenderer;extractBlockEntities(Lnet/minecraft/client/Camera;FLit/unimi/dsi/fastutil/longs/Long2ObjectMap;Lnet/minecraft/client/renderer/state/level/LevelRenderState;)V"))
++    private void sable$collect(SodiumWorldRenderer sodium, float tick, Camera camera, LevelRenderState state,
++                               boolean lightOnly, CallbackInfo ci) {
++        sable$entities.collect(camera, tick, sable$entityFrustum, state);
++    }
++
 +    @Inject(method = "renderShadows", at = @At("RETURN"))
 +    private void sable$endShadows(CallbackInfo ci) {
++        sable$entities.clear();
++        sable$entityFrustum = null;
 +        SubLevelBatchedTerrainRenderer.ShadowPass.active = false;
++    }
++
++    @WrapOperation(method = "renderBlockEntities", at = @At(value = "INVOKE",
++            target = "Lcom/mojang/blaze3d/vertex/PoseStack;translate(DDD)V"))
++    private void sable$translate(PoseStack stack, double x, double y, double z, Operation<Void> original,
++                                 @Local BlockEntityRenderState state) {
++        sable$entities.translate(state, stack, x, y, z, original);
++    }
++
++    @WrapOperation(method = "renderBlockEntities", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/client/renderer/blockentity/BlockEntityRenderDispatcher;submit(Lnet/minecraft/client/renderer/blockentity/state/BlockEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V"))
++    private void sable$submit(BlockEntityRenderDispatcher dispatcher, BlockEntityRenderState state, PoseStack stack,
++                              SubmitNodeCollector collector, CameraRenderState camera, Operation<Void> original) {
++        sable$entities.submit(dispatcher, state, stack, collector, camera, original);
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/sodium/SodiumChunkSectionMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/sodium/SodiumChunkSectionMixin.java
@@ -4670,6 +4989,17 @@ index 0000000..e147c61
 +        return state.is(AllBlocks.REDSTONE_CONTACT) || state.is(AllBlocks.ELEVATOR_CONTACT);
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/BlockEntityRenderDispatcherExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/BlockEntityRenderDispatcherExtension.java
+index fc00f15..38730ee 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixinterface/BlockEntityRenderDispatcherExtension.java
++++ b/src/main/java/dev/ryanhcode/sable/mixinterface/BlockEntityRenderDispatcherExtension.java
+@@ -4,5 +4,5 @@ import net.minecraft.world.phys.Vec3;
+ import org.jetbrains.annotations.Nullable;
+
+ public interface BlockEntityRenderDispatcherExtension {
+-    void sable$setCameraPosition(@Nullable Vec3 pos);
++    @Nullable Vec3 sable$setCameraPosition(@Nullable Vec3 pos);
+ }
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/StickerBlockEntityExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/StickerBlockEntityExtension.java
 new file mode 100644
 index 0000000..315e7ff
@@ -4729,6 +5059,43 @@ index 0000000..b85b236
 +public interface PlotBroadcasts {
 +    void sable$cancelBroadcast(PlotChunkHolder holder);
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/sublevel_render/BlockEntityTransformsHolder.java b/src/main/java/dev/ryanhcode/sable/mixinterface/sublevel_render/BlockEntityTransformsHolder.java
+index 5535a0a..73bc90a 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixinterface/sublevel_render/BlockEntityTransformsHolder.java
++++ b/src/main/java/dev/ryanhcode/sable/mixinterface/sublevel_render/BlockEntityTransformsHolder.java
+@@ -1,29 +1,8 @@
+ package dev.ryanhcode.sable.mixinterface.sublevel_render;
+
+-import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
+-import org.joml.Matrix4f;
+-import org.joml.Quaternionf;
+-import org.joml.Vector3d;
+-import org.joml.Vector3dc;
++import dev.ryanhcode.sable.sublevel.render.PlotBlockEntities;
+
+-import java.util.Map;
+-
+-/**
+- * Exposes the sub-level block-entity transform map that lives on
+- * {@code LevelRenderer} so that {@code LevelExtractor} can populate it.
+- *
+- * <p>mc26.3 port: block entities are extracted on {@code LevelExtractor} but
+- * submitted on {@code LevelRenderer}. The map used to be a plain
+- * {@code @Unique} mixin field which other mixins cannot reference at compile
+- * time; this interface bridges the two.
+- */
++/** Shares the main pass between LevelExtractor and LevelRenderer, not with Iris. */
+ public interface BlockEntityTransformsHolder {
+-
+-    Map<BlockEntityRenderState, SableBlockEntityTransform> sable$getBlockEntityTransforms();
+-
+-    record SableBlockEntityTransform(Matrix4f transformation, Vector3d rotationPoint, Quaternionf orientation) {
+-        public SableBlockEntityTransform(final Matrix4f transformation, final Vector3dc rotationPoint, final Quaternionf orientation) {
+-            this(new Matrix4f(transformation), new Vector3d(rotationPoint), new Quaternionf(orientation));
+-        }
+-    }
++    PlotBlockEntities sable$mainPlotEntities();
+ }
 diff --git a/src/main/java/dev/ryanhcode/sable/physics/callback/BeltBlockCallback.java b/src/main/java/dev/ryanhcode/sable/physics/callback/BeltBlockCallback.java
 new file mode 100644
 index 0000000..a9db73b
@@ -5650,6 +6017,220 @@ index 85c2aaf..d5d61b6 100644
              cache.chunkMap.modified = true;
          }
 
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotBlockEntities.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotBlockEntities.java
+new file mode 100644
+index 0000000..4263593
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotBlockEntities.java
+@@ -0,0 +1,158 @@
++package dev.ryanhcode.sable.sublevel.render;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.mojang.blaze3d.vertex.PoseStack;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
++import dev.ryanhcode.sable.companion.math.Pose3dc;
++import dev.ryanhcode.sable.compatibility.entityculling.EntityCullingCompat;
++import dev.ryanhcode.sable.mixinterface.BlockEntityRenderDispatcherExtension;
++import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
++import net.minecraft.client.Camera;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.multiplayer.ClientLevel;
++import net.minecraft.client.renderer.SubmitNodeCollector;
++import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
++import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
++import net.minecraft.client.renderer.culling.Frustum;
++import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
++import net.minecraft.client.renderer.state.level.CameraRenderState;
++import net.minecraft.client.renderer.state.level.LevelRenderState;
++import net.minecraft.core.BlockPos;
++import net.minecraft.util.LightCoordsUtil;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import net.minecraft.world.phys.Vec3;
++import org.joml.Matrix4f;
++import org.joml.Quaternionf;
++import org.joml.Vector3d;
++
++import java.util.IdentityHashMap;
++import java.util.List;
++
++/** One per pass owner. Iris extracts and submits while the main pass is still pending. */
++public final class PlotBlockEntities {
++    private static long mainSubmissions;
++    private static long shadowSubmissions;
++    private static long duplicateSubmissions;
++
++    public static long mainSubmissions() { return mainSubmissions; }
++    public static long shadowSubmissions() { return shadowSubmissions; }
++    public static long duplicateSubmissions() { return duplicateSubmissions; }
++
++    private final boolean shadow;
++    private final IdentityHashMap<BlockEntityRenderState, Transform> transforms = new IdentityHashMap<>();
++    private final LongOpenHashSet submitted = new LongOpenHashSet();
++    private final Vector3d center = new Vector3d();
++    private final BlockPos.MutableBlockPos lightCell = new BlockPos.MutableBlockPos();
++
++    public PlotBlockEntities(boolean shadow) {
++        this.shadow = shadow;
++    }
++
++    public void clear() {
++        transforms.clear();
++        submitted.clear();
++    }
++
++    public void collect(Camera camera, float tick, Frustum frustum, LevelRenderState state) {
++        clear();
++        var client = Minecraft.getInstance();
++        var level = client.level;
++        if (level == null) return;
++        var container = SubLevelContainer.getContainer(level);
++        if (container == null) return;
++        var output = state.blockEntityRenderStates;
++        output.removeIf(entity -> Sable.HELPER.getContainingClient(entity.blockPos) != null);
++        var dispatcher = client.getBlockEntityRenderDispatcher();
++        var extension = (BlockEntityRenderDispatcherExtension) dispatcher;
++        var eye = camera.position();
++        try (var ignored = EntityCullingCompat.suspendBlockEntityCulling()) {
++            for (var body : container.getAllSubLevels()) {
++                var pose = body.renderPose(tick);
++                if (!SubLevelBatchedTerrainRenderer.visible(body, pose, eye, null)) continue;
++                var transform = Transform.of(pose, eye, state.cameraRenderState.orientation);
++                var previous = extension.sable$setCameraPosition(pose.transformPositionInverse(eye));
++                try {
++                    for (var holder : body.getPlot().getLoadedChunks()) {
++                        var chunk = holder.getChunk();
++                        var candidates = ((PlotEntityCandidates.Owner) chunk).sable$candidates(dispatcher);
++                        for (var section : candidates.sections()) {
++                            var bounds = SubLevelBatchedTerrainRenderer.sectionBounds(pose, chunk.getPos(), section.minY());
++                            if (frustum.isVisible(bounds.inflate(1))) {
++                                extract(section.entities(), false, dispatcher, tick, level, pose, transform, output);
++                            }
++                        }
++                        // Renderers such as tanks have geometry outside the owning section.
++                        extract(candidates.offScreen(), true, dispatcher, tick, level, pose, transform, output);
++                    }
++                } finally {
++                    extension.sable$setCameraPosition(previous);
++                }
++            }
++        }
++    }
++
++    private void extract(List<BlockEntity> entities, boolean offScreen, BlockEntityRenderDispatcher dispatcher,
++                         float tick, ClientLevel level, Pose3dc pose, Transform transform, List<BlockEntityRenderState> output) {
++        for (var entity : entities) {
++            if (entity.isRemoved()) continue;
++            var pos = entity.getBlockPos();
++            // Vanilla requires the flag to match shouldRenderOffScreen, even when in view.
++            var state = dispatcher.tryExtractRenderState(entity, tick, transform.cracks(level, pos), offScreen);
++            if (state == null) continue;
++            var physical = pose.transformPosition(center.set(pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5));
++            state.lightCoords = LightCoordsUtil.getLightCoords(level, lightCell.set(physical.x, physical.y, physical.z));
++            output.add(state);
++            transforms.put(state, transform);
++        }
++    }
++
++    public void translate(BlockEntityRenderState state, PoseStack stack, double x, double y, double z, Operation<Void> original) {
++        var transform = transforms.get(state);
++        if (transform == null) original.call(stack, x, y, z);
++        else transform.apply(stack, state.blockPos);
++    }
++
++    public void submit(BlockEntityRenderDispatcher dispatcher, BlockEntityRenderState state, PoseStack stack,
++                       SubmitNodeCollector collector, CameraRenderState camera, Operation<Void> original) {
++        var transform = transforms.get(state);
++        if (transform == null) {
++            original.call(dispatcher, state, stack, collector, camera);
++            return;
++        }
++        var saved = camera.orientation;
++        camera.orientation = transform.localOrientation;
++        try {
++            original.call(dispatcher, state, stack, collector, camera);
++            if (!submitted.add(state.blockPos.asLong())) duplicateSubmissions++;
++            if (shadow) shadowSubmissions++;
++            else mainSubmissions++;
++        } finally {
++            camera.orientation = saved;
++        }
++    }
++
++    private record Transform(Matrix4f matrix, Vector3d pivot, Quaternionf localOrientation) {
++        static Transform of(Pose3dc pose, Vec3 eye, Quaternionf camera) {
++            var p = pose.position();
++            var s = pose.scale();
++            var rotation = new Quaternionf(pose.orientation());
++            var matrix = new Matrix4f().translation((float) (p.x() - eye.x), (float) (p.y() - eye.y), (float) (p.z() - eye.z))
++                    .rotate(rotation).scale((float) s.x(), (float) s.y(), (float) s.z());
++            return new Transform(matrix, new Vector3d(pose.rotationPoint()), rotation.conjugate().mul(camera));
++        }
++
++        void apply(PoseStack stack, BlockPos pos) {
++            stack.mulPose(matrix);
++            stack.translate(pos.getX() - pivot.x, pos.getY() - pivot.y, pos.getZ() - pivot.z);
++        }
++
++        ModelFeatureRenderer.CrumblingOverlay cracks(ClientLevel level, BlockPos pos) {
++            var progress = level.destructionProgress().get(pos.asLong());
++            if (progress == null || progress.isEmpty()) return null;
++            var stack = new PoseStack();
++            apply(stack, pos);
++            return new ModelFeatureRenderer.CrumblingOverlay(progress.last().getProgress(), stack.last());
++        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotEntityCandidates.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotEntityCandidates.java
+new file mode 100644
+index 0000000..8cc4d2a
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotEntityCandidates.java
+@@ -0,0 +1,44 @@
++package dev.ryanhcode.sable.sublevel.render;
++
++import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import net.minecraft.world.level.chunk.LevelChunk;
++
++import java.util.ArrayList;
++import java.util.HashMap;
++import java.util.List;
++
++/** Owned by the chunk, so replacing or unloading a plot never leaves a global BE index behind. */
++public record PlotEntityCandidates(long generation, List<Section> sections, List<BlockEntity> offScreen) {
++    public interface Owner {
++        PlotEntityCandidates sable$candidates(BlockEntityRenderDispatcher dispatcher);
++    }
++
++    public record Section(int minY, List<BlockEntity> entities) {}
++
++    private static long rendererGeneration;
++
++    public static void reload() {
++        rendererGeneration++;
++    }
++
++    public boolean current() {
++        return generation == rendererGeneration;
++    }
++
++    public static PlotEntityCandidates index(LevelChunk chunk, BlockEntityRenderDispatcher dispatcher) {
++        var sections = new HashMap<Integer, Section>();
++        var global = new ArrayList<BlockEntity>();
++        for (var entity : chunk.getBlockEntities().values()) {
++            var renderer = dispatcher.getRenderer(entity);
++            if (renderer == null) continue;
++            if (renderer.shouldRenderOffScreen()) {
++                global.add(entity);
++            } else {
++                int minY = entity.getBlockPos().getY() & ~15;
++                sections.computeIfAbsent(minY, y -> new Section(y, new ArrayList<>())).entities.add(entity);
++            }
++        }
++        return new PlotEntityCandidates(rendererGeneration, List.copyOf(sections.values()), global);
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotMaterials.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotMaterials.java
 new file mode 100644
 index 0000000..889d68e
@@ -8229,7 +8810,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..5838c01 100644
+index 039132e..a56bf57 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -8270,8 +8851,11 @@ index 039132e..5838c01 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -67,6 +76,9 @@
+@@ -65,8 +74,12 @@
+     "sublevel_render.LevelRendererMixin",
+     "sublevel_render.MovingBlockFeatureRendererMixin",
      "sublevel_render.RenderSectionMixin",
++    "sublevel_render.block_entity_render.LevelChunkMixin",
      "sublevel_render.block_entity_render.LevelExtractorMixin",
      "sublevel_render.block_entity_render.LevelRendererMixin",
 +    "sublevel_render.impl.sodium.IrisPipelinesMixin",
@@ -8280,7 +8864,7 @@ index 039132e..5838c01 100644
      "sublevel_render.impl.vanilla.ChunkSectionsToRenderMixin",
      "sublevel_render.impl.vanilla.CompileTaskMixin",
      "sublevel_render.impl.vanilla.LevelRendererMixin",
-@@ -77,6 +89,10 @@
+@@ -77,6 +90,10 @@
      "sublevel_sounds.ClientLevelMixin",
      "sublevel_sounds.SoundEngineMixin",
      "toast.IntegratedServerMixin",
@@ -8291,7 +8875,7 @@ index 039132e..5838c01 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +112,45 @@
+@@ -96,10 +113,45 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
@@ -8337,7 +8921,7 @@ index 039132e..5838c01 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +240,7 @@
+@@ -189,6 +241,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -8345,7 +8929,7 @@ index 039132e..5838c01 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +255,7 @@
+@@ -203,6 +256,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -8353,7 +8937,7 @@ index 039132e..5838c01 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +265,8 @@
+@@ -212,6 +266,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
