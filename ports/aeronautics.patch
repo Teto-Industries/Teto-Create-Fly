@@ -313,10 +313,10 @@ index bcde8c6..be56006 100644
          return 1;
      }
 diff --git a/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json b/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
-index 63f9019..48eee89 100644
+index 63f9019..74a5f4a 100644
 --- a/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
 +++ b/aeronautics/src/gametest/resources/aeronautics-gametest.mixins.json
-@@ -4,15 +4,16 @@
+@@ -4,15 +4,17 @@
    "package": "dev.eriksonn.aeronautics.gametest.mixin",
    "compatibilityLevel": "JAVA_25",
    "mixins": [
@@ -333,6 +333,7 @@ index 63f9019..48eee89 100644
 -    "PlungerWorldProjectionProbe"
 +    "DedicatedClientEventIsolation",
 +    "CannonSubmissionProbe",
++    "ThrottleSubmissionProbe",
 +    "NavigationItemProbe",
 +    "PlotTrackingProbe",
 +    "DirectEntityRenderProbe",
@@ -2599,7 +2600,7 @@ index 3c8d2e0..7e88dd2 100644
                              new EntityLoaderData(20, 40, 1, 1, 0, false, true, false)))
                      .register();
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java b/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
-index a5ca634..fda80fe 100644
+index a5ca634..1891c84 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
 @@ -1,7 +1,5 @@
@@ -2919,11 +2920,14 @@ index a5ca634..fda80fe 100644
          AllBlockEntityBehaviours.add(SimBlockEntityTypes.MODULATING_LINKED_RECEIVER.get(), LinkBehaviour::new);
          AllBlockEntityBehaviours.add(SimBlockEntityTypes.SIMPLE_BE.get(), LegacyKineticTooltipBehaviour::new, KineticAudioBehaviour::new);
          AllBlockEntityBehaviours.add(SimBlockEntityTypes.TORSION_SPRING.get(), LegacyKineticTooltipBehaviour::new, KineticAudioBehaviour::new, LegacyScrollValueClientBehaviour::new);
-@@ -376,7 +105,7 @@ public class SimulatedClient {
+@@ -375,8 +104,9 @@ public class SimulatedClient {
+         SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.GIMBAL_SENSOR.get()).factory(GimbalSensorVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.SWIVEL_BEARING.get()).factory(SwivelBearingVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.STEERING_WHEEL.get()).factory(SteeringWheelVisual::new).apply();
-         SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.THROTTLE_LEVER.get()).factory(ThrottleLeverVisual::new).apply();
+-        SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.THROTTLE_LEVER.get()).factory(ThrottleLeverVisual::new).apply();
 -        SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.NAVIGATION_TABLE.get()).factory(NavTableVisual::new).apply();
++        SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.THROTTLE_LEVER.get())
++                .factory(ThrottleLeverVisual::new).neverSkipVanillaRender().apply();
 +        SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.NAVIGATION_TABLE.get()).factory(NavTableVisual::new).neverSkipVanillaRender().apply();
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.MODULATING_LINKED_RECEIVER.get()).factory(ModulatingLinkVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.REDSTONE_INDUCTOR.get()).factory(RedstoneInductorVisual::new).apply();
