@@ -1,6 +1,7 @@
 package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.AllItems;
 import com.zurrtum.create.content.contraptions.OrientedContraptionEntity;
 import com.zurrtum.create.content.contraptions.behaviour.MovementContext;
 import com.zurrtum.create.content.contraptions.mounted.MountedContraption;
@@ -40,6 +41,68 @@ import java.util.List;
 import java.util.function.BiConsumer;
 
 public final class DrillPhysicsTests {
+    @GameTest(maxTicks = 280)
+    public void trackedBoreheadReturnsMinedZinc(GameTestHelper helper) {
+        final int chunk = 423;
+        PhysicsTestChunk.run(helper, chunk, fixture -> {
+            var origin = new BlockPos(chunk * 16 + 3, 70, 17);
+            fixture.clearOnCleanup(origin, origin.offset(8, 8, 12));
+            var rig = ExcavatorTests.place(helper.getLevel(), origin);
+            fixture.onCleanup(rig::close);
+            helper.runAfterDelay(20, () -> {
+                rig.checkDrive(0);
+                int ore = remainingZinc(rig);
+                double start = rig.z();
+                rig.start();
+                helper.runAfterDelay(20, () -> mineZinc(helper, rig, ore, start, 140));
+            });
+        });
+    }
+
+    private static void mineZinc(GameTestHelper helper, ExcavatorTests.Rig rig, int ore, double start, int remaining) {
+        rig.checkDrive(-32);
+        if (!rig.insideWall() && remaining > 0) {
+            helper.runAfterDelay(5, () -> mineZinc(helper, rig, ore, start, remaining - 5));
+            return;
+        }
+        double turn = rig.z();
+        if (!rig.insideWall() || !(start - turn > 0.9)) {
+            throw helper.assertionException("Tracked borehead failed to enter the wall: z=" + start + " -> " + turn);
+        }
+        checkZincCargo(helper, rig, ore);
+        rig.reverse();
+        helper.runAfterDelay(45, () -> {
+            rig.checkDrive(32);
+            rig.checkHull();
+            if (!(rig.z() - turn > 1)) throw helper.assertionException("Loaded excavator failed to back out: z=" + rig.z());
+            checkZincCargo(helper, rig, ore);
+            helper.succeed();
+        });
+    }
+
+    private static int remainingZinc(ExcavatorTests.Rig rig) {
+        int ore = 0;
+        for (var pos : BlockPos.betweenClosed(rig.origin(), rig.origin().offset(8, 8, 12))) {
+            if (rig.level().getBlockState(pos).is(AllBlocks.ZINC_ORE)) ore++;
+        }
+        return ore;
+    }
+
+    private static void checkZincCargo(GameTestHelper helper, ExcavatorTests.Rig rig, int initialOre) {
+        rig.checkCut();
+        // Count the actual sweep, including any additional ore cut as the head backs out.
+        int mined = initialOre - remainingZinc(rig);
+        var vault = rig.bearing().getContraptionEntity().getContraption().getStorage().getAllItems();
+        int cargo = 0;
+        for (int slot = 0; slot < vault.getContainerSize(); slot++) {
+            var stack = vault.getItem(slot);
+            if (stack.is(AllItems.RAW_ZINC)) cargo += stack.getCount();
+        }
+        if (mined < 1 || cargo != mined) {
+            throw helper.assertionException("Borehead removed " + mined + " zinc ore but carried " + cargo + " raw zinc");
+        }
+    }
+
     @GameTest(maxTicks = 180)
     public void mountedCuttersBreakTerrain(GameTestHelper helper) {
         PhysicsTestChunk.run(helper, 5, fixture -> mountedCuttersBreakTerrain(helper, fixture));
