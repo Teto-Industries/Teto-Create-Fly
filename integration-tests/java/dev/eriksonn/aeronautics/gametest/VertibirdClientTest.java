@@ -2,6 +2,7 @@ package dev.eriksonn.aeronautics.gametest;
 
 import dev.eriksonn.aeronautics.content.blocks.propeller.bearing.contraption.PropellerBearingContraptionEntity;
 import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -46,6 +47,7 @@ public final class VertibirdClientTest implements FabricClientGameTest {
                 context.waitTicks(60);
                 server.runOnServer(s -> rig.checkDrive());
                 var before = context.computeOnClient(mc -> hubs.stream().map(hub -> blade(mc.level, hub)).toList());
+                context.runOnClient(mc -> checkHull(mc.level));
                 var first = context.takeScreenshot("vb01-flight");
                 context.waitTicks(8);
                 var second = context.takeScreenshot("vb01-turned");
@@ -67,6 +69,28 @@ public final class VertibirdClientTest implements FabricClientGameTest {
                 server.runOnServer(s -> rig.close());
             }
         }
+    }
+
+    private static void checkHull(ClientLevel level) {
+        // Several sections receive light and machinery changes every few frames.
+        // Visible rotors alone do not prove that the fuselage ever finished building.
+        int ready = 0;
+        for (ClientSubLevel body : SubLevelContainer.getContainer(level).getAllSubLevels()) {
+            for (var holder : body.getPlot().getLoadedChunks()) {
+                var chunk = holder.getChunk();
+                var pos = chunk.getPos();
+                var sections = chunk.getSections();
+                for (int i = 0; i < sections.length; i++) {
+                    if (sections[i].hasOnlyAir()) continue;
+                    int y = chunk.getSectionYFromSectionIndex(i);
+                    if (!body.getRenderData().isSectionCompiled(pos.x(), y, pos.z())) {
+                        throw new AssertionError("Uncompiled VB-01 hull section " + pos + " at " + y);
+                    }
+                    ready++;
+                }
+            }
+        }
+        System.out.println("TETO_GPU VB-01 readySections=" + ready);
     }
 
     private record Blade(UUID id, float angle) {}

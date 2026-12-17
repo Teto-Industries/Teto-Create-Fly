@@ -6362,10 +6362,10 @@ index 0000000..889d68e
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotMeshCompiler.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotMeshCompiler.java
 new file mode 100644
-index 0000000..3193020
+index 0000000..274efdf
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotMeshCompiler.java
-@@ -0,0 +1,354 @@
+@@ -0,0 +1,384 @@
 +package dev.ryanhcode.sable.sublevel.render;
 +
 +import com.mojang.blaze3d.vertex.BufferBuilder;
@@ -6390,6 +6390,7 @@ index 0000000..3193020
 +import net.minecraft.world.level.block.RenderShape;
 +import net.minecraft.world.level.block.state.BlockState;
 +import net.minecraft.world.level.chunk.LevelChunkSection;
++import net.minecraft.world.level.chunk.PalettedContainer;
 +import net.minecraft.world.phys.Vec3;
 +
 +import java.nio.ByteBuffer;
@@ -6431,14 +6432,23 @@ index 0000000..3193020
 +        }
 +    }
 +
-+    private PlotMeshCompiler(Capture capture) { this.capture = capture; }
++    private PlotMeshCompiler(Capture capture) {
++        this.capture = capture;
++        mailbox.schedule(capture.payload, true);
++    }
 +
-+    /** One time slice, or at most one layer upload. No waiting on a future. */
++    /** A budgeted capture or upload slice. Never wait for a worker. */
 +    public boolean advance(long deadline, Vec3 sortEye) {
 +        if (capture != null) {
++            if (!capture.indexed) {
++                var indexed = mailbox.take();
++                if (indexed == null) return false;
++                if (indexed.failure != null) throw new IllegalStateException("Plot indexing failed", indexed.failure);
++                capture.indexed = true;
++            }
 +            if (capture.emit(deadline)) {
 +                capture.payload.eye = sortEye;
-+                mailbox.schedule(capture.payload);
++                mailbox.schedule(capture.payload, false);
 +                capture = null;
 +            }
 +            return false;
@@ -6446,9 +6456,12 @@ index 0000000..3193020
 +        if (result == null) result = mailbox.take();
 +        if (result == null) return false;
 +        if (result.failure != null) throw new IllegalStateException("Plot mesh worker failed", result.failure);
-+        if (!result.data.isEmpty()) {
++        int remaining = 1 << 20;
++        while (!result.data.isEmpty()) {
 +            var next = result.data.entrySet().iterator().next();
++            remaining -= next.getValue().pages.getFirst().remaining();
 +            if (candidate.upload(next.getKey(), next.getValue(), result.eye)) result.data.remove(next.getKey());
++            if (remaining <= 0 || System.nanoTime() >= deadline) break;
 +        }
 +        return result.data.isEmpty();
 +    }
@@ -6478,10 +6491,11 @@ index 0000000..3193020
 +        private boolean running, closed;
 +        private Payload ready;
 +
-+        synchronized void schedule(Payload payload) {
++        synchronized void schedule(Payload payload, boolean index) {
 +            workers.execute(() -> {
 +                try {
-+                    payload.compile();
++                    if (index) payload.index();
++                    else payload.compile();
 +                } catch (Throwable failure) {
 +                    payload.failure = failure;
 +                } finally {
@@ -6517,7 +6531,22 @@ index 0000000..3193020
 +        Vec3 eye;
 +        Throwable failure;
 +
-+        Payload(BlockPos offset) { this.offset = offset; }
++        final PalettedContainer<BlockState> states;
++        final short[] occupied = new short[4096];
++        int size;
++
++        Payload(BlockPos offset, PalettedContainer<BlockState> states) {
++            this.offset = offset;
++            this.states = states;
++        }
++
++        // Scan only the private palette. Air must not consume the render-thread
++        // model budget: a 25-block nacelle can receive new light every few frames.
++        void index() {
++            for (int i = 0; i < occupied.length; i++) {
++                if (!states.get(i & 15, i >> 8, (i >> 4) & 15).isAir()) occupied[size++] = (short) i;
++            }
++        }
 +
 +        void compile() {
 +            data.forEach((layer, geometry) -> geometry.compile(offset, layer.translucent(), eye));
@@ -6587,11 +6616,12 @@ index 0000000..3193020
 +        final Payload payload;
 +        final java.util.function.IntConsumer emitCell;
 +        int cursor;
++        boolean indexed;
 +
 +        Capture(ClientSubLevel body, long node, LevelChunkSection section, PlotSectionMesh.Layout layout) {
 +            var states = section.getStates().copy();
 +            var origin = SectionPos.of(node).origin();
-+            payload = new Payload(origin.subtract(body.getPlot().getCenterBlock()));
++            payload = new Payload(origin.subtract(body.getPlot().getCenterBlock()), states);
 +            var client = Minecraft.getInstance();
 +            var level = body.getLevel();
 +            var models = client.getModelManager().getBlockStateModelSet();
@@ -6607,7 +6637,6 @@ index 0000000..3193020
 +            emitCell = i -> {
 +                int x = i & 15, z = (i >> 4) & 15, y = i >> 8;
 +                var state = states.get(x, y, z);
-+                if (state.isAir()) return;
 +                pos.setWithOffset(origin, x, y, z);
 +                var fluid = state.getFluidState();
 +                if (!fluid.isEmpty()) {
@@ -6627,10 +6656,11 @@ index 0000000..3193020
 +
 +        boolean emit(long deadline) {
 +            try (var slice = output) {
-+                int limit = Math.min(4096, cursor + 1024);
-+                do {
-+                    emitCell.accept(cursor++);
-+                } while (cursor < limit && ((cursor & 15) != 0 || System.nanoTime() < deadline));
++                int limit = Math.min(payload.size, cursor + 256);
++                while (cursor < limit) {
++                    emitCell.accept(payload.occupied[cursor++]);
++                    if ((cursor & 15) == 0 && System.nanoTime() >= deadline) break;
++                }
 +                slice.builders.forEach((layer, builder) -> {
 +                    try (var data = builder.build()) {
 +                        if (data == null) return;
@@ -6639,7 +6669,7 @@ index 0000000..3193020
 +                        payload.data.computeIfAbsent(layer, key -> new Geometry(format)).append(data.vertexBuffer());
 +                    }
 +                });
-+                return cursor == 4096;
++                return cursor == payload.size;
 +            }
 +        }
 +    }
