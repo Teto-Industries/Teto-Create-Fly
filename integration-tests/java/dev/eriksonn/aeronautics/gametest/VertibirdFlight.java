@@ -1,6 +1,7 @@
 package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.AllItems;
+import com.zurrtum.create.content.contraptions.bearing.MechanicalBearingBlockEntity;
 import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
 import dev.eriksonn.aeronautics.content.blocks.propeller.bearing.gyroscopic_propeller_bearing.GyroscopicPropellerBearingBlockEntity;
 import dev.ryanhcode.sable.Sable;
@@ -9,6 +10,7 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.simulated_team.simulated.content.blocks.physics_assembler.PhysicsAssemblerBlock;
 import dev.simulated_team.simulated.content.blocks.physics_assembler.PhysicsAssemblerBlockEntity;
 import dev.simulated_team.simulated.content.blocks.portable_engine.PortableEngineBlockEntity;
+import dev.simulated_team.simulated.content.blocks.redstone.linked_typewriter.LinkedTypewriterBlockEntity;
 import dev.simulated_team.simulated.content.blocks.redstone.redstone_accumulator.RedstoneAccumulatorBlockEntity;
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlockEntity;
 import dev.simulated_team.simulated.content.entities.diagram.DiagramEntity;
@@ -17,10 +19,16 @@ import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHand
 import dev.simulated_team.simulated.index.SimBlocks;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.world.Container;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.properties.AttachFace;
@@ -30,9 +38,11 @@ import net.minecraft.world.phys.Vec3;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
-/** A cold start of the community schematic. Only the server flight case releases the staff lock. */
+/** A cold start of the community schematic. Only server flight tests release the staff lock. */
 final class VertibirdFlight implements AutoCloseable {
     private static final BlockPos ASSEMBLER = new BlockPos(10, 7, 9);
     private final ServerLevel level;
@@ -65,6 +75,135 @@ final class VertibirdFlight implements AutoCloseable {
         });
     }
 
+    static void mission(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 160, fixture -> {
+            var level = helper.getLevel();
+            // Refresh the fixture's 300-tick ticket so it covers the landing deadline.
+            helper.runAfterDelay(240, () -> level.getChunkSource().addTicketWithRadius(TicketType.PORTAL, new ChunkPos(160, 1), 2));
+            var origin = new BlockPos(2560, 80, 14);
+            var from = origin.offset(-9, -1, -7);
+            var to = origin.offset(23, -1, 25);
+            fixture.clearOnCleanup(from, to);
+            for (var pos : BlockPos.betweenClosed(from, to)) {
+                level.setBlockAndUpdate(pos.immutable(), Blocks.STONE.defaultBlockState());
+            }
+            var rig = new VertibirdFlight(level, origin);
+            fixture.onCleanup(rig::close);
+            var inventory = new HashMap<BlockPos, Block>();
+            try {
+                rig.assemble(inventory);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            helper.runAfterDelay(15, () -> {
+                rig.start();
+                helper.runAfterDelay(12, rig::fuel);
+                helper.runAfterDelay(60, () -> rig.fly(helper, inventory));
+            });
+        });
+    }
+
+    // Drive the same server-side key events as a pilot; not a client key mapping or seat test.
+    private void fly(GameTestHelper helper, Map<BlockPos, Block> inventory) {
+        var keys = (LinkedTypewriterBlockEntity) level.getBlockEntity(plot.offset(13, 2, 9));
+        if (keys.getTypewriterEntries().getSize() != 10) throw helper.assertionException("VB-01 bindings lost on assembly");
+        checkCargo(plot);
+        double start = altitude();
+        PhysicsStaffServerHandler.get(level).removeLock(body);
+        helper.runAfterDelay(15, () -> {
+            var before = nose();
+            keys.pressKey('W');
+            keys.pressKey('A');
+            helper.runAfterDelay(20, () -> {
+                double climb = altitude() - start;
+                var after = nose();
+                int pitch = level.getSignal(plot.offset(3, 5, 8), Direction.SOUTH);
+                int yaw = level.getSignal(plot.offset(3, 4, 10), Direction.NORTH);
+                System.out.println("TETO_VB01 climb=" + climb + " W/A=" + pitch + "/" + yaw
+                        + " nose=" + before + " -> " + after + " velocity=" + body.latestLinearVelocity);
+                if (!(climb > 1 && pitch == 15 && yaw == 15 && Math.abs(after.y - before.y) > 1e-5
+                        && Math.abs(after.z - before.z) > 1e-5)) {
+                    throw helper.assertionException("VB-01 climb, pitch or yaw missing; see TETO_VB01");
+                }
+                keys.releaseKey('W');
+                keys.releaseKey('A');
+                keys.pressKey('Q'); // increase transmission reduction; no forced pose or velocity
+                descend(helper, inventory, keys, start, climb, 0, 0);
+            });
+        });
+    }
+
+    private Vec3 nose() {
+        var center = Vec3.atCenterOf(plot.offset(9, 4, 9));
+        var pose = body.logicalPose();
+        return pose.transformPosition(center.add(1, 0, 0)).subtract(pose.transformPosition(center));
+    }
+
+    private void descend(GameTestHelper helper, Map<BlockPos, Block> inventory, LinkedTypewriterBlockEntity keys,
+                         double start, double peak, int elapsed, int settled) {
+        helper.runAfterDelay(5, () -> {
+            int signal = level.getSignal(plot.offset(8, 6, 9), Direction.EAST);
+            if (signal >= 12 && keys.getTypewriterEntries().getEntry('Q').isAlive()) keys.releaseKey('Q');
+            double height = body.logicalPose().transformPosition(Vec3.atCenterOf(plot.offset(9, 4, 9))).y - start;
+            double speed = body.latestLinearVelocity.length();
+            if (elapsed % 20 == 0) System.out.println("TETO_VB01 descent t=" + (elapsed + 5)
+                    + " throttle=" + signal + " height=" + height + " speed=" + speed + " nose=" + nose());
+            if (elapsed >= 380 || !Double.isFinite(speed) || !Double.isFinite(height)) {
+                throw helper.assertionException("VB-01 did not settle on pad");
+            }
+            int stable = Math.abs(height) < 0.4 && speed < 0.4 && Math.abs(nose().y) < 0.1 ? settled + 1 : 0;
+            if (stable < 3) {
+                descend(helper, inventory, keys, start, Math.max(height, peak), elapsed + 5, stable);
+                return;
+            }
+            if (signal < 12 || peak - height < 1 || level.getSignal(plot.offset(3, 4, 10), Direction.NORTH) != 0) {
+                throw helper.assertionException("VB-01 throttle, descent or yaw release failed");
+            }
+            System.out.println("TETO_VB01 landed peak=" + peak + " height=" + height + " speed=" + speed);
+            checkCargo(plot);
+            stopEngines();
+            // Return all three movable tail surfaces to the fuselage before unpacking.
+            for (var tail : List.of(plot.offset(2, 2, 9), plot.offset(1, 4, 8), plot.offset(1, 4, 10))) {
+                ((MechanicalBearingBlockEntity) level.getBlockEntity(tail)).disassemble();
+            }
+            disassemble();
+            helper.runAfterDelay(5, () -> {
+                checkRemoved(body);
+                for (var child : children) checkRemoved(child);
+                VertibirdTests.verifyGlue(level, origin);
+                checkCargo(origin);
+                for (var pos : BlockPos.betweenClosed(origin, origin.offset(14, 8, 18))) {
+                    var expected = inventory.getOrDefault(pos, Blocks.AIR);
+                    if (level.getBlockState(pos).getBlock() != expected) {
+                        throw helper.assertionException("VB-01 at " + pos.subtract(origin) + " expected " + expected
+                                + " got " + level.getBlockState(pos));
+                    }
+                }
+                System.out.println("TETO_VB01 restored blocks=" + inventory.size() + " cargo=8+10 glue=6 bodiesRemoved=3");
+                helper.succeed();
+            });
+        });
+    }
+
+    private void checkCargo(BlockPos base) {
+        for (int z : new int[]{8, 10}) {
+            var chest = (Container) level.getBlockEntity(base.offset(9, 2, z));
+            for (int i = 0; i < chest.getContainerSize(); i++) {
+                var stack = chest.getItem(i);
+                if (i == z ? !stack.is(Items.EMERALD) || stack.getCount() != z : !stack.isEmpty()) {
+                    throw new IllegalStateException("VB-01 cargo z=" + z + " slot=" + i + " got " + stack);
+                }
+            }
+        }
+    }
+
+    private void stopEngines() {
+        for (var engine : engines) {
+            engine.inventory.clearContent();
+            engine.setCurrentBurnTime(0);
+        }
+    }
+
     private void takeOff(GameTestHelper helper) {
         double start = altitude();
         PhysicsStaffServerHandler.get(level).removeLock(body);
@@ -76,10 +215,7 @@ final class VertibirdFlight implements AutoCloseable {
                     throw helper.assertionException("VB-01 altitude " + start + " -> " + mid + " -> " + end
                             + ", velocity=" + body.latestLinearVelocity);
                 }
-                for (var engine : engines) {
-                    engine.inventory.clearContent();
-                    engine.setCurrentBurnTime(0);
-                }
+                stopEngines();
                 disassemble();
                 VertibirdTests.verifyGlue(level, origin);
                 helper.runAfterDelay(5, () -> {
@@ -103,7 +239,7 @@ final class VertibirdFlight implements AutoCloseable {
     static VertibirdFlight place(ServerLevel level, BlockPos origin) {
         var rig = new VertibirdFlight(level, origin);
         try {
-            rig.assemble();
+            rig.assemble(null);
             return rig;
         } catch (IOException e) {
             rig.close();
@@ -114,7 +250,7 @@ final class VertibirdFlight implements AutoCloseable {
         }
     }
 
-    private void assemble() throws IOException {
+    private void assemble(Map<BlockPos, Block> inventory) throws IOException {
         var template = VertibirdTests.upload(level);
         MachineTemplate.place(level, origin, template, true, 269, 140);
         VertibirdTests.verifyImport(level, origin, template);
@@ -123,6 +259,15 @@ final class VertibirdFlight implements AutoCloseable {
         var mount = origin.offset(ASSEMBLER);
         level.setBlockAndUpdate(mount, SimBlocks.PHYSICS_ASSEMBLER.getDefaultState()
                 .setValue(PhysicsAssemblerBlock.FACE, AttachFace.FLOOR));
+        if (inventory != null) {
+            for (var pos : BlockPos.betweenClosed(origin, origin.offset(14, 8, 18))) {
+                if (!level.isEmptyBlock(pos)) inventory.put(pos.immutable(), level.getBlockState(pos).getBlock());
+            }
+            for (int z : new int[]{8, 10}) {
+                var chest = (Container) level.getBlockEntity(origin.offset(9, 2, z));
+                chest.setItem(z, new ItemStack(Items.EMERALD, z));
+            }
+        }
         // Use a temporary assembly jig. Leaving this extra bond on the plot would let
         // the mechanical tail bearings pick up the fuselage along with their elevators.
         var jig = SuperGlueEntity.span(origin.south(5), origin.offset(14, 7, 13));
