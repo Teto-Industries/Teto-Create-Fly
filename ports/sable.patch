@@ -4879,7 +4879,7 @@ index 0000000..c0670e8
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/nozzle/NozzleHoveringMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/nozzle/NozzleHoveringMixin.java
 new file mode 100644
-index 0000000..b30e2ee
+index 0000000..6e790c6
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/nozzle/NozzleHoveringMixin.java
 @@ -0,0 +1,85 @@
@@ -4952,7 +4952,7 @@ index 0000000..b30e2ee
 +            target = "Lnet/minecraft/world/level/Level;addParticle(Lnet/minecraft/core/particles/ParticleOptions;DDDDDD)V"))
 +    private boolean sable$openParticleSide(Level level, ParticleOptions particle, double x, double y, double z,
 +                                          double vx, double vy, double vz) {
-+        return sable$validDirections.contains(Direction.getApproximateNearest(
++        return sable$getValidDirections().contains(Direction.getApproximateNearest(
 +                x - worldPosition.getX() - 0.5, y - worldPosition.getY() - 0.5, z - worldPosition.getZ() - 0.5));
 +    }
 +
@@ -9344,7 +9344,7 @@ index 0000000..d35ca8e
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/nozzle/NozzleHoveringHelper.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/nozzle/NozzleHoveringHelper.java
 new file mode 100644
-index 0000000..53adbff
+index 0000000..fb9d1f6
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/nozzle/NozzleHoveringHelper.java
 @@ -0,0 +1,138 @@
@@ -9451,7 +9451,7 @@ index 0000000..53adbff
 +        var random = level.getRandom();
 +        Ray ray = rays[random.nextInt(rays.length)];
 +        BlockHitResult hit = ray.clip(level);
-+        if (hit.getType() == HitResult.Type.MISS || hit.getLocation().distanceToSqr(ray.start) <= 1) return;
++        if (hit.getType() == HitResult.Type.MISS) return;
 +
 +        Vector3d start = owner.logicalPose().transformPosition(JOMLConversion.toJOML(ray.start));
 +        Vector3d point = JOMLConversion.toJOML(hit.getLocation());
@@ -9462,11 +9462,11 @@ index 0000000..53adbff
 +            target.logicalPose().transformNormal(normal);
 +            target.logicalPose().transformPosition(point);
 +        }
++        if (point.distanceSquared(start) <= 1) return;
 +        Vector3d jitter = new Vector3d(random.nextDouble() * 2 - 1, random.nextDouble() * 2 - 1, random.nextDouble() * 2 - 1);
 +        point.add(projectOntoPlane(jitter, normal));
 +        Vector3d velocity = projectOntoPlane(new Vector3d(point).sub(start), normal).mul(strength).fma(0.25, normal);
 +        point.fma(0.1, normal);
-+        if (target != null) target.logicalPose().transformNormalInverse(velocity);
 +        level.addParticle(ParticleTypes.DUST_PLUME, point.x, point.y, point.z, velocity.x, velocity.y, velocity.z);
 +        var state = level.getBlockState(hit.getBlockPos());
 +        var fluid = level.getFluidState(hit.getBlockPos()).getType();
