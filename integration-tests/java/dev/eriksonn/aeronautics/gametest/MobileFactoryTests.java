@@ -321,6 +321,20 @@ public final class MobileFactoryTests {
             }
             pose.position().set(start);
             pose.orientation().identity();
+            // Scaling must not alter Create's native range between two links on this plot.
+            network.removeFromNetwork(level, transmitter);
+            pose.scale().set(2);
+            var local = new Link(rig.plot().above(range * 3 / 4), 11);
+            try {
+                network.addToNetwork(level, local);
+                if (receiver.received != 11) throw helper.assertionException("Same-grid receiver missed transmitter");
+                receiver.received = 0;
+                network.updateNetworkOf(level, probe);
+                if (receiver.received != 11) throw helper.assertionException("Same-grid probe missed transmitter");
+            } finally {
+                network.removeFromNetwork(level, local);
+                pose.scale().set(1);
+            }
             helper.succeed();
         });
     }

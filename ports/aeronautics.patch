@@ -6662,6 +6662,43 @@ index 51fa29e..dde515b 100644
 +        rotate.call(pose, 0f, y, 0f);
      }
  }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/redstone_link/RedstoneLinkNetworkHandlerMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/redstone_link/RedstoneLinkNetworkHandlerMixin.java
+deleted file mode 100644
+index d4c4bbc..0000000
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/redstone_link/RedstoneLinkNetworkHandlerMixin.java
++++ /dev/null
+@@ -1,31 +0,0 @@
+-package dev.simulated_team.simulated.mixin.redstone_link;
+-
+-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+-import com.llamalad7.mixinextras.sugar.Local;
+-import com.zurrtum.create.content.redstone.link.IRedstoneLinkable;
+-import com.zurrtum.create.content.redstone.link.RedstoneLinkNetworkHandler;
+-import com.zurrtum.create.infrastructure.config.AllConfigs;
+-import dev.ryanhcode.sable.Sable;
+-import net.minecraft.world.level.Level;
+-import net.minecraft.world.level.LevelAccessor;
+-import net.minecraft.world.phys.Vec3;
+-import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.injection.At;
+-
+-@Mixin(value = RedstoneLinkNetworkHandler.class, remap = false)
+-public abstract class RedstoneLinkNetworkHandlerMixin {
+-    @WrapOperation(method = "updateNetworkOf", at = @At(value = "INVOKE", target =
+-            "Lcom/zurrtum/create/content/redstone/link/RedstoneLinkNetworkHandler;withinRange(Lcom/zurrtum/create/content/redstone/link/IRedstoneLinkable;Lcom/zurrtum/create/content/redstone/link/IRedstoneLinkable;)Z"))
+-    private boolean simulated$physicalLinkRange(final IRedstoneLinkable from, final IRedstoneLinkable to,
+-                                                final Operation<Boolean> original,
+-                                                @Local(argsOnly = true) final LevelAccessor world) {
+-        if (from == to || !(world instanceof final Level level)) {
+-            return original.call(from, to);
+-        }
+-        final Vec3 fromPosition = Sable.HELPER.projectOutOfSubLevel(level, Vec3.atCenterOf(from.getLocation()));
+-        final Vec3 toPosition = Sable.HELPER.projectOutOfSubLevel(level, Vec3.atCenterOf(to.getLocation()));
+-        final double range = AllConfigs.server().logistics.linkRange.get();
+-        return fromPosition.distanceToSqr(toPosition) < range * range;
+-    }
+-}
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/KineticBlockEntityRendererMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/KineticBlockEntityRendererMixin.java
 deleted file mode 100644
 index 8aceee3..0000000
@@ -7514,7 +7551,7 @@ index 895af1a..c9a74fc 100644
  		"2": "simulated:block/analog_transmission/gear",
  		"3": "simulated:block/analog_transmission/block_off",
 diff --git a/simulated/src/main/resources/simulated.mixins.json b/simulated/src/main/resources/simulated.mixins.json
-index f39d27a..9f74d36 100644
+index f39d27a..e0ae773 100644
 --- a/simulated/src/main/resources/simulated.mixins.json
 +++ b/simulated/src/main/resources/simulated.mixins.json
 @@ -24,8 +24,10 @@
@@ -7546,7 +7583,7 @@ index f39d27a..9f74d36 100644
      "creative_tab_sections.CreativeModeTabMixin",
      "diving_boots.AirCurrentMixin",
      "extendo_grip.ExtendoGripItemMixin",
-@@ -82,6 +83,7 @@
+@@ -82,10 +83,10 @@
      "honey_glue.ArmorStandItemMixin",
      "linked_controller_binding.LinkedControllerItemMixin",
      "lodestone_compat.CompassItemMixin",
@@ -7554,6 +7591,10 @@ index f39d27a..9f74d36 100644
      "nav_table_compat.NixieTubeBlockMixin",
      "nav_table_compat.RedstoneLinkBlockMixin",
      "player.PlayerMixin",
+-    "redstone_link.RedstoneLinkNetworkHandlerMixin",
+     "sable_hooks.SableCommonEventsMixin",
+     "schematicannon_fix.SchematicPrinterMixin",
+     "spring_item_bounce.EntityMixin",
 diff --git a/testdata/mixin-testkit/data/mixin_testkit/function/render.mcfunction b/testdata/mixin-testkit/data/mixin_testkit/function/render.mcfunction
 index 21e710f..3e308c8 100644
 --- a/testdata/mixin-testkit/data/mixin_testkit/function/render.mcfunction
