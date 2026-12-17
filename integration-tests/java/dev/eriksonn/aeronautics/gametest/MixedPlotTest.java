@@ -5,7 +5,9 @@ import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.client.content.kinetics.belt.BeltRenderer.BeltRenderState;
 import com.zurrtum.create.client.content.kinetics.deployer.DeployerRenderer.DeployerRenderState;
 import com.zurrtum.create.client.content.kinetics.simpleRelays.BracketedKineticBlockEntityRenderer.BracketedKineticRenderState;
+import com.zurrtum.create.client.flywheel.backend.engine.embed.EmbeddedEnvironment;
 import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
+import dev.ryanhcode.sable.SableClientConfig;
 import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.BeltBlock;
 import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
@@ -116,6 +118,7 @@ final class MixedPlotTest implements PlotBlockEntities.Observer {
         context.waitTicks(3);
         verify(context, left, right, false);
         if (context.computeOnClient(c -> VisualizationManagerImpl.get(c.level) != null)) {
+            checkDistance(context, left);
             // Move only the camera: a player teleport would let the server untrack both bodies.
             context.runOnClient(c -> {
                 var camera = new ArmorStand(c.level, eye.x, eye.y + 384, eye.z);
@@ -154,6 +157,40 @@ final class MixedPlotTest implements PlotBlockEntities.Observer {
         remove(context, server, right);
         checkScenes(context, 0, 0);
         System.out.println("VISUAL mixed plots OK");
+    }
+
+    private static void checkDistance(ClientGameTestContext context, Ship ship) {
+        var previous = context.computeOnClient(c -> SableClientConfig.SUB_LEVEL_RENDER_DISTANCE.get());
+        var distance = context.computeOnClient(c -> {
+            var body = body(c.level, ship);
+            var box = body.getPlot().getBoundingBox();
+            var center = new Vec3((box.minX() + box.maxX() + 1) * .5, (box.minY() + box.maxY() + 1) * .5,
+                    (box.minZ() + box.maxZ() + 1) * .5);
+            return body.renderPose().transformPosition(center).distanceTo(c.gameRenderer.mainCamera().position());
+        });
+        var belt = context.computeOnClient(c -> VisualizationManagerImpl.getOrThrow(c.level).blockEntities()
+                .getStorage().visualAtPos(CONTROLLER.at(ship.plot()).asLong()));
+        try {
+            for (boolean inside : new boolean[]{true, false, true}) {
+                context.runOnClient(c -> SableClientConfig.SUB_LEVEL_RENDER_DISTANCE.set(distance + (inside ? .5 : -.5)));
+                context.waitTicks(3);
+                var probe = context.computeOnClient(c -> sampling = new MixedPlotTest(ship.plot(), true, false));
+                context.waitFor(c -> sampling == null);
+                context.runOnClient(c -> {
+                    var manager = VisualizationManagerImpl.getOrThrow(c.level);
+                    if (belt == null || belt != manager.blockEntities().getStorage().visualAtPos(CONTROLLER.at(ship.plot()).asLong())
+                            || probe.belts != (inside ? 1 : 0)) throw new AssertionError("Belt ownership or cargo at cutoff: " + inside);
+                    var engine = manager.getEngineImpl();
+                    var scene = body(c.level, ship).getLightingSceneId();
+                    var env = engine.drawManager().instancers().values().stream().map(i -> i.environment)
+                            .filter(e -> e instanceof EmbeddedEnvironment embedded && embedded.sceneId() == scene)
+                            .findFirst().orElseThrow();
+                    if (env.inRange() != inside) throw new AssertionError("Wrong Flywheel draw eligibility: " + inside);
+                });
+            }
+        } finally {
+            context.runOnClient(c -> SableClientConfig.SUB_LEVEL_RENDER_DISTANCE.set(previous));
+        }
     }
 
     private static void roof(ServerLevel level, boolean present) {

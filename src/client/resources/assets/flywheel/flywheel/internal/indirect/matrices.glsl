@@ -5,6 +5,7 @@ struct Matrices {
     vec4 normalC;
     float skyLightScale;
     uint lightingScene;
-    uvec2 padding;
+    uint outOfRange;
+    uint padding;
     mat4 lightingSceneMatrix;
 };

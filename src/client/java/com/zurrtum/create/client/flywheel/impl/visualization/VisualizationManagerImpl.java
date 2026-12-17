@@ -86,7 +86,8 @@ public class VisualizationManagerImpl implements VisualizationManager {
         var init = manager.lateInit();
         if (!(init.engine instanceof EngineImpl engine)) return Map.of();
         try {
-            var scenes = provider.capture(level, tick);
+            var scenes = provider.capture(level, camera.pos, tick);
+            engine.environmentStorage().setScenes(scenes);
             var sections = new HashMap<Long, LightStorage.Scene>();
             for (var scene : scenes) {
                 var lighting = new LightStorage.Scene(scene.id(), scene.generation(), scene.centerChunk().x(),
@@ -282,7 +283,7 @@ public class VisualizationManagerImpl implements VisualizationManager {
     }
 
     @Override
-    public VisualManager<BlockEntity> blockEntities() {
+    public VisualManagerImpl<BlockEntity, BlockEntityStorage> blockEntities() {
         return blockEntities;
     }
 

@@ -42,7 +42,17 @@ public class EmbeddedEnvironment implements VisualEmbedding, Environment {
 
     public int matrixIndex;
 
+    private boolean inRange = true;
     private boolean deleted;
+
+    public int sceneId() {
+        return sceneComposed;
+    }
+
+    @Override
+    public boolean inRange() {
+        return inRange;
+    }
 
     public EmbeddedEnvironment(EngineImpl engine, Vec3i renderOrigin, @Nullable EmbeddedEnvironment parent) {
         this.engine = engine;
@@ -150,7 +160,8 @@ public class EmbeddedEnvironment implements VisualEmbedding, Environment {
         ExtraMemoryOps.putMatrix3fPadded(ptr + 64, normalComposed);
         MemoryUtil.memPutFloat(ptr + 112, skyComposed);
         MemoryUtil.memPutInt(ptr + 116, sceneComposed);
-        MemoryUtil.memPutLong(ptr + 120, 0L);
+        inRange = engine.environmentStorage().inRange(sceneComposed);
+        MemoryUtil.memPutInt(ptr + 120, inRange ? 0 : 1);
         ExtraMemoryOps.putMatrix4f(ptr + 128, lightingComposed);
     }
 

@@ -3377,10 +3377,10 @@ index f9581ae..a96180f 100644
      }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/compat/flywheel/PlotScenes.java b/simulated/src/main/java/dev/simulated_team/simulated/compat/flywheel/PlotScenes.java
 new file mode 100644
-index 0000000..11b4a12
+index 0000000..e902d3b
 --- /dev/null
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/compat/flywheel/PlotScenes.java
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,94 @@
 +package dev.simulated_team.simulated.compat.flywheel;
 +
 +import com.zurrtum.create.client.flywheel.api.visualization.SceneProvider;
@@ -3388,12 +3388,14 @@ index 0000000..11b4a12
 +import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 +import dev.ryanhcode.sable.sublevel.render.PlotBlockEntities;
 +import dev.ryanhcode.sable.sublevel.render.PlotBlockEntities.Decision;
++import dev.ryanhcode.sable.sublevel.render.SubLevelBatchedTerrainRenderer;
 +import dev.simulated_team.simulated.compat.create.SableCreateRenderContext;
 +import net.minecraft.client.multiplayer.ClientLevel;
 +import net.minecraft.client.renderer.state.level.CameraRenderState;
 +import net.minecraft.core.BlockPos;
 +import net.minecraft.world.level.Level;
 +import net.minecraft.world.level.block.entity.BlockEntity;
++import net.minecraft.world.phys.Vec3;
 +import org.joml.Matrix4d;
 +
 +import java.util.ArrayList;
@@ -3438,7 +3440,7 @@ index 0000000..11b4a12
 +    }
 +
 +    @Override
-+    public List<Scene> capture(ClientLevel level, float partialTick) {
++    public List<Scene> capture(ClientLevel level, Vec3 eye, float partialTick) {
 +        var container = SubLevelContainer.getContainer(level);
 +        if (container == null || container.getAllSubLevels().isEmpty()) return List.of();
 +        var scenes = new ArrayList<Scene>();
@@ -3466,7 +3468,8 @@ index 0000000..11b4a12
 +                }
 +            }
 +            scenes.add(new Scene(container.getLightingSceneId(body), body.renderGeneration(), center, plot.getCenterChunk(),
-+                    body.getLatestSkyLightScale() / 15f, matrix, plot.getChunkMin(), plot.getChunkMax(),
++                    body.getLatestSkyLightScale() / 15f, SubLevelBatchedTerrainRenderer.visible(body, pose, eye, null),
++                    matrix, plot.getChunkMin(), plot.getChunkMax(),
 +                    List.copyOf(chunks), List.copyOf(members)));
 +        }
 +        return List.copyOf(scenes);

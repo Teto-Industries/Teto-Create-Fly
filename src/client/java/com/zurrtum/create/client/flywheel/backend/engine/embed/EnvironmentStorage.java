@@ -1,10 +1,27 @@
 package com.zurrtum.create.client.flywheel.backend.engine.embed;
 
+import com.zurrtum.create.client.flywheel.api.visualization.SceneProvider.Scene;
 import com.zurrtum.create.client.flywheel.backend.engine.CpuArena;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
 
+import java.util.List;
+
 public class EnvironmentStorage {
+    private final IntOpenHashSet outOfRange = new IntOpenHashSet();
+
+    public void setScenes(List<Scene> scenes) {
+        outOfRange.clear();
+        for (var scene : scenes) {
+            if (!scene.inRange()) outOfRange.add(scene.id());
+        }
+    }
+
+    boolean inRange(int scene) {
+        return !outOfRange.contains(scene);
+    }
+
     // std430 Matrices in internal/indirect/matrices.glsl, shared by draw and cull.
     public static final int MATRIX_SIZE_BYTES = 192;
 

@@ -64,6 +64,7 @@ bool projectSphere(vec3 c, float r, float znear, float P00, float P11, out vec4 
 
 bool _flw_isVisible(uint instanceIndex, uint modelIndex) {
     uint matrixIndex = _flw_models[modelIndex].matrixIndex;
+    if (matrixIndex != 0u && _flw_matrices[matrixIndex].outOfRange != 0u) return false;
     BoundingSphere sphere = _flw_models[modelIndex].boundingSphere;
 
     vec3 center;

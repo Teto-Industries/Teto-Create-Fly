@@ -227,6 +227,7 @@ public final class ShaftClientGameTest implements FabricClientGameTest {
             // Radius 1.1 stretches to 2.2, not sqrt(2.5) * 1.1. Plane x = 4.
             dispatch(buffers, bobbed, 0, 1, edgePose(6.1f));
             dispatch(buffers, bobbed, 0, 0, edgePose(6.3f));
+            dispatch(buffers, bobbed, 0, 0, edgePose(0), true);
         } finally {
             GL46.glBindSampler(0, previous);
             GL46.glDeleteSamplers(sampler);
@@ -243,11 +244,16 @@ public final class ShaftClientGameTest implements FabricClientGameTest {
     }
 
     private static void dispatch(int[] buffers, Matrix4f projection, float x, int expected, Matrix4f pose) {
+        dispatch(buffers, projection, x, expected, pose, false);
+    }
+
+    private static void dispatch(int[] buffers, Matrix4f projection, float x, int expected, Matrix4f pose, boolean hidden) {
         int index = pose == null ? 0 : 1;
         if (pose != null) {
             int stride = EnvironmentStorage.MATRIX_SIZE_BYTES / Float.BYTES;
             float[] matrices = new float[stride * 2];
             pose.get(matrices, stride);
+            matrices[stride + 120 / Float.BYTES] = Float.intBitsToFloat(hidden ? 1 : 0);
             GL46.glNamedBufferData(buffers[5], matrices, GL46.GL_STREAM_DRAW);
         }
         // frame.glsl: packed planes (only x <= 4 is restrictive), cull data, then matrices.

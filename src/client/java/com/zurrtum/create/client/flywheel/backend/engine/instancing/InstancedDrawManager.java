@@ -177,6 +177,7 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
             var material = drawCall.material();
             var groupKey = drawCall.groupKey;
             var environment = groupKey.environment();
+            if (!environment.inRange()) continue;
 
             var program = programs.get(groupKey.instanceType(), environment.contextShader(), material, OitMode.OFF);
             program.bind();
@@ -200,6 +201,7 @@ public class InstancedDrawManager extends DrawManager<InstancedInstancer<?>> {
             var material = drawCall.material();
             var groupKey = drawCall.groupKey;
             var environment = groupKey.environment();
+            if (!environment.inRange()) continue;
 
             var program = programs.get(groupKey.instanceType(), environment.contextShader(), material, mode);
             program.bind();
