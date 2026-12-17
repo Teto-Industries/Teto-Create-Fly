@@ -816,10 +816,10 @@ index 0000000..60f5138
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SubLevelTemplates.java b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SubLevelTemplates.java
 new file mode 100644
-index 0000000..0652ec1
+index 0000000..fe5ddec
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SubLevelTemplates.java
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,150 @@
 +package dev.ryanhcode.sable.compatibility.create.schematics;
 +
 +import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -828,15 +828,20 @@ index 0000000..0652ec1
 +import net.minecraft.core.BlockPos;
 +import net.minecraft.core.HolderGetter;
 +import net.minecraft.core.UUIDUtil;
++import net.minecraft.core.registries.Registries;
 +import net.minecraft.nbt.CompoundTag;
 +import net.minecraft.nbt.IntTag;
 +import net.minecraft.nbt.ListTag;
++import net.minecraft.resources.Identifier;
++import net.minecraft.resources.ResourceKey;
 +import net.minecraft.world.level.Level;
 +import net.minecraft.world.level.block.Block;
++import net.minecraft.world.level.block.state.StateHolder;
 +import net.minecraft.world.level.dimension.DimensionType;
 +import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 +
 +import java.util.ArrayList;
++import java.util.BitSet;
 +import java.util.HashSet;
 +import java.util.List;
 +import java.util.UUID;
@@ -862,7 +867,7 @@ index 0000000..0652ec1
 +                    || !orientation.isFinite() || Math.abs(orientation.lengthSquared() - 1) > 1e-4) {
 +                throw new IllegalArgumentException("Invalid sub-level pose");
 +            }
-+            validateContents(tag);
++            validateContents(blocks, tag);
 +            var template = new StructureTemplate();
 +            template.load(blocks, tag);
 +            templates.add(new SubLevelTemplate(uuid, position, orientation.normalize(), template));
@@ -878,7 +883,7 @@ index 0000000..0652ec1
 +
 +    // Vanilla tolerates missing coordinates and unknown palette indices by substituting zero
 +    // and air. Both are lossy for plot inventories and attachment points.
-+    private static void validateContents(CompoundTag tag) {
++    private static void validateContents(HolderGetter<Block> lookup, CompoundTag tag) {
 +        var size = coordinates(tag, "size");
 +        // Placement starts at the middle of the center chunk. The actual dimension's
 +        // remaining height and plot bounds are checked again at placement time.
@@ -889,7 +894,9 @@ index 0000000..0652ec1
 +        }
 +        var blocks = tag.getList("blocks").orElseThrow();
 +        if (blocks.isEmpty()) throw new IllegalArgumentException("Empty sub-level");
-+        int states = paletteSize(tag);
++        var palettes = palettes(tag);
++        int states = palettes.getFirst().size();
++        var referenced = new BitSet(states);
 +        var seen = new HashSet<BlockPos>();
 +        for (int i = 0; i < blocks.size(); i++) {
 +            var block = blocks.getCompound(i).orElseThrow();
@@ -903,6 +910,15 @@ index 0000000..0652ec1
 +            }
 +            if (!(block.get("state") instanceof IntTag state) || state.intValue() < 0 || state.intValue() >= states) {
 +                throw new IllegalArgumentException("Invalid sub-level palette index");
++            }
++            referenced.set(state.intValue());
++        }
++        // readBlockState substitutes air for missing and unknown ids. Check every possible
++        // palette selection before vanilla can discard that distinction.
++        for (var palette : palettes) {
++            for (int i = referenced.nextSetBit(0); i >= 0; i = referenced.nextSetBit(i + 1)) {
++                var id = palette.getCompound(i).orElseThrow().read(StateHolder.ID_TAG, Identifier.CODEC).orElseThrow();
++                lookup.getOrThrow(ResourceKey.create(Registries.BLOCK, id));
 +            }
 +        }
 +        if (!tag.contains("entities")) return;
@@ -928,21 +944,23 @@ index 0000000..0652ec1
 +        }
 +    }
 +
-+    private static int paletteSize(CompoundTag tag) {
-+        if (!tag.contains("palettes")) return stateCount(tag.getList("palette").orElseThrow());
-+        var palettes = tag.getList("palettes").orElseThrow();
-+        int count = stateCount(palettes.getList(0).orElseThrow());
-+        for (int i = 1; i < palettes.size(); i++) {
-+            if (stateCount(palettes.getList(i).orElseThrow()) != count) {
-+                throw new IllegalArgumentException("Inconsistent sub-level palette sizes");
++    private static List<ListTag> palettes(CompoundTag tag) {
++        var result = new ArrayList<ListTag>();
++        if (tag.contains("palettes")) {
++            for (var palette : tag.getList("palettes").orElseThrow()) {
++                if (!(palette instanceof ListTag states)) throw new IllegalArgumentException("Invalid palette");
++                result.add(states);
++            }
++        } else {
++            result.add(tag.getList("palette").orElseThrow());
++        }
++        int count = result.getFirst().size();
++        for (var palette : result) {
++            if (palette.size() != count || palette.compoundStream().count() != count) {
++                throw new IllegalArgumentException("Inconsistent sub-level palette");
 +            }
 +        }
-+        return count;
-+    }
-+
-+    private static int stateCount(ListTag palette) {
-+        if (palette.compoundStream().count() != palette.size()) throw new IllegalArgumentException("Invalid palette");
-+        return palette.size();
++        return result;
 +    }
 +
 +    private static BlockPos coordinates(CompoundTag tag, String key) {

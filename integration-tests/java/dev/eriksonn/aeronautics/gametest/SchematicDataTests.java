@@ -5,7 +5,9 @@ import dev.ryanhcode.sable.mixinterface.entity.entity_sublevel_collision.EntityM
 import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlockEntity;
 import dev.teto.restart.SchematicFile;
 import dev.teto.restart.SchematicRig;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.level.block.Mirror;
@@ -48,5 +50,32 @@ final class SchematicDataTests {
         return template.getListOrEmpty("entities").compoundStream()
                 .filter(tag -> tag.getCompound("nbt").orElseThrow().getStringOr("id", "").equals("minecraft:armor_stand"))
                 .map(tag -> tag.read("pos", Vec3.CODEC).orElseThrow()).toList();
+    }
+
+    static void invalidPalette(ServerLevel level, SchematicFile file, BlockPos target) {
+        var original = file.read();
+        var raw = original.copy();
+        var child = raw.getListOrEmpty("sub_levels").getCompound(0).orElseThrow();
+        var palette = child.getList("palette").orElseThrow();
+        var stone = palette.compoundStream().filter(state -> "minecraft:stone".equals(state.getStringOr("id", "")))
+                .findFirst().orElseThrow();
+        var valid = palette.copy();
+        try {
+            // Corrupt the cap, not an attachment: the rest of the child can still print.
+            stone.remove("id");
+            file.write(raw);
+            SchematicServerTests.reject(level, file.load(level, target, Rotation.NONE, Mirror.NONE), 0);
+
+            var alternatives = new ListTag();
+            alternatives.add(valid);
+            stone.putString("id", "teto:missing_cap");
+            alternatives.add(palette);
+            child.remove("palette");
+            child.put("palettes", alternatives);
+            file.write(raw);
+            SchematicServerTests.reject(level, file.load(level, target, Rotation.NONE, Mirror.NONE), 0);
+        } finally {
+            file.write(original);
+        }
     }
 }
