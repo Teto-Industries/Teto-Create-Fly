@@ -1217,12 +1217,15 @@ index 0000000..422d919
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/AbstractContraptionEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/AbstractContraptionEntityMixin.java
 new file mode 100644
-index 0000000..7213aa0
+index 0000000..dc87b2a
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/AbstractContraptionEntityMixin.java
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,225 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.contraptions;
 +
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 +import com.zurrtum.create.content.contraptions.AbstractContraptionEntity;
 +import com.zurrtum.create.content.contraptions.Contraption;
 +import dev.ryanhcode.sable.Sable;
@@ -1243,6 +1246,7 @@ index 0000000..7213aa0
 +import net.minecraft.server.level.ServerLevel;
 +import net.minecraft.world.entity.Entity;
 +import net.minecraft.world.entity.EntityType;
++import net.minecraft.world.entity.player.Player;
 +import net.minecraft.world.level.BlockGetter;
 +import net.minecraft.world.level.Level;
 +import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
@@ -1258,6 +1262,7 @@ index 0000000..7213aa0
 +import org.spongepowered.asm.mixin.injection.Inject;
 +import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 +
++import java.util.List;
 +import java.util.Map;
 +
 +@Mixin(AbstractContraptionEntity.class)
@@ -1278,6 +1283,35 @@ index 0000000..7213aa0
 +
 +    protected AbstractContraptionEntityMixin(EntityType<?> type, Level level) {
 +        super(type, level);
++    }
++
++    @ModifyExpressionValue(method = "moveCollidedEntitiesOnDisassembly", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/entity/Entity;position()Lnet/minecraft/world/phys/Vec3;"))
++    private Vec3 sable$inParentGrid(Vec3 position) {
++        var parent = Sable.HELPER.getContaining(this);
++        return parent == null ? position : parent.logicalPose().transformPositionInverse(position);
++    }
++
++    // Include Create's 1/16-block clearance in the local displacement, even on a pitched deck.
++    @WrapOperation(method = "moveCollidedEntitiesOnDisassembly", at = {
++            @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;setPos(DDD)V"),
++            @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;teleportTo(DDD)V")})
++    private void sable$placeInWorld(Entity entity, double x, double y, double z, Operation<Void> original) {
++        var parent = Sable.HELPER.getContaining(this);
++        if (parent == null) {
++            original.call(entity, x, y, z);
++            return;
++        }
++        Vec3 world = parent.logicalPose().transformPosition(new Vec3(x, y, z));
++        original.call(entity, world.x, world.y, world.z);
++    }
++
++    // Filter only Create's chunk-gathering loop; preserve Entity's normal serialization.
++    @ModifyExpressionValue(method = "saveWithoutId", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity;getPassengers()Ljava/util/List;"))
++    private List<Entity> sable$gatherNonPlayers(List<Entity> passengers) {
++        if (passengers.isEmpty()) return passengers;
++        return passengers.stream().filter(entity -> !(entity instanceof Player)).toList();
 +    }
 +
 +    @Inject(method = "setBlock", at = @At("HEAD"))
@@ -1412,6 +1446,119 @@ index 0000000..7213aa0
 +        return true;
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderMixin.java
+new file mode 100644
+index 0000000..913afbf
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderMixin.java
+@@ -0,0 +1,107 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.contraptions;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.llamalad7.mixinextras.sugar.Local;
++import com.llamalad7.mixinextras.sugar.Share;
++import com.llamalad7.mixinextras.sugar.ref.LocalRef;
++import com.zurrtum.create.content.contraptions.AbstractContraptionEntity;
++import com.zurrtum.create.content.contraptions.ContraptionCollider;
++import com.zurrtum.create.foundation.collision.Matrix3d;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.companion.math.BoundingBox3d;
++import dev.ryanhcode.sable.sublevel.SubLevel;
++import net.minecraft.world.phys.AABB;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Pseudo;
++import org.spongepowered.asm.mixin.injection.At;
++
++// Create Fly splits the same collision pass between server and client. The latter is
++// absent from the dedicated jar, and must not appear in any class or method descriptor.
++@Pseudo
++@Mixin(value = ContraptionCollider.class, targets = "com.zurrtum.create.client.content.contraptions.ContraptionColliderClient")
++public abstract class ContraptionColliderMixin {
++    @ModifyExpressionValue(method = "collideEntities", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity;getBoundingBox()Lnet/minecraft/world/phys/AABB;"))
++    private static AABB sable$worldBounds(AABB bounds, @Local(argsOnly = true) AbstractContraptionEntity entity,
++                                          @Share("parent") LocalRef<SubLevel> parent) {
++        var plot = Sable.HELPER.getContaining(entity);
++        parent.set(plot);
++        return plot == null || bounds == null ? bounds : new BoundingBox3d(bounds).transform(plot.logicalPose()).toMojang();
++    }
++
++    // The tall extension is along plot Y, not world Y. Expand before taking a world AABB.
++    @WrapOperation(method = "collideEntities", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/phys/AABB;expandTowards(DDD)Lnet/minecraft/world/phys/AABB;"))
++    private static AABB sable$queryBounds(AABB inflated, double x, double y, double z, Operation<AABB> expand,
++                                          @Local(argsOnly = true) AbstractContraptionEntity entity,
++                                          @Share("parent") LocalRef<SubLevel> parent) {
++        if (parent.get() == null) return expand.call(inflated, x, y, z);
++        AABB query = expand.call(entity.getBoundingBox().inflate(2), x, y, z);
++        return new BoundingBox3d(query).transform(parent.get().logicalPose()).toMojang();
++    }
++
++    // Both samples use the current parent pose: parent motion is added once at the contact point.
++    @ModifyExpressionValue(method = "collideEntities", at = {
++            @At(value = "INVOKE", target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity;position()Lnet/minecraft/world/phys/Vec3;"),
++            @At(value = "INVOKE", target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity;getPrevPositionVec()Lnet/minecraft/world/phys/Vec3;")})
++    private static Vec3 sable$worldPosition(Vec3 position, @Share("parent") LocalRef<SubLevel> parent) {
++        return parent.get() == null ? position : parent.get().logicalPose().transformPosition(position);
++    }
++
++    @ModifyExpressionValue(method = "collideEntities", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity;getAnchorVec()Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$worldAnchor(Vec3 anchor, @Share("parent") LocalRef<SubLevel> parent) {
++        if (parent.get() == null) return anchor;
++        return parent.get().logicalPose().transformPosition(anchor.add(.5, .5, .5)).subtract(.5, .5, .5);
++    }
++
++    @ModifyExpressionValue(method = "collideEntities", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity$ContraptionRotationState;asMatrix()Lcom/zurrtum/create/foundation/collision/Matrix3d;"))
++    private static Matrix3d sable$composeRotation(Matrix3d rotation, @Share("parent") LocalRef<SubLevel> parent,
++                                                 @Share("composed") LocalRef<Matrix3d> composed) {
++        if (parent.get() == null) return rotation;
++        if (composed.get() != null) return composed.get();
++        // Create's row-major world-to-local becomes local-to-world in JOML's column order.
++        var m = (Matrix3dAccessor) rotation;
++        var world = new org.joml.Matrix3d().set(
++                m.sable$getM00(), m.sable$getM01(), m.sable$getM02(),
++                m.sable$getM10(), m.sable$getM11(), m.sable$getM12(),
++                m.sable$getM20(), m.sable$getM21(), m.sable$getM22()).rotateLocal(parent.get().logicalPose().orientation());
++        // Never mutate Create's cached matrix, which may be shared by multiple contraptions.
++        Matrix3d result = new Matrix3d();
++        var out = (Matrix3dAccessor) result;
++        out.sable$setM00(world.m00);
++        out.sable$setM01(world.m01);
++        out.sable$setM02(world.m02);
++        out.sable$setM10(world.m10);
++        out.sable$setM11(world.m11);
++        out.sable$setM12(world.m12);
++        out.sable$setM20(world.m20);
++        out.sable$setM21(world.m21);
++        out.sable$setM22(world.m22);
++        composed.set(result);
++        return result;
++    }
++
++    @WrapOperation(method = "collideEntities", require = 2, at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity;toLocalVector(Lnet/minecraft/world/phys/Vec3;F)Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$localPoint(AbstractContraptionEntity entity, Vec3 point, float tick, Operation<Vec3> original,
++                                         @Share("parent") LocalRef<SubLevel> parent) {
++        if (parent.get() != null) point = parent.get().logicalPose().transformPositionInverse(point);
++        return original.call(entity, point, tick);
++    }
++
++    @WrapOperation(method = "collideEntities", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity;getContactPointMotion(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"))
++    private static Vec3 sable$contactMotion(AbstractContraptionEntity entity, Vec3 world, Operation<Vec3> original,
++                                            @Share("parent") LocalRef<SubLevel> parent) {
++        var plot = parent.get();
++        if (plot == null) return original.call(entity, world);
++        var pose = plot.logicalPose();
++        Vec3 local = pose.transformPositionInverse(world);
++        return pose.transformNormal(original.call(entity, local)).add(world.subtract(plot.lastPose().transformPosition(local)));
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionHandlerClientMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionHandlerClientMixin.java
 new file mode 100644
 index 0000000..42ed0ec
@@ -1470,6 +1617,40 @@ index 0000000..42ed0ec
 +        }
 +        return original.call(entity, point, tick);
 +    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/Matrix3dAccessor.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/Matrix3dAccessor.java
+new file mode 100644
+index 0000000..996e35b
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/Matrix3dAccessor.java
+@@ -0,0 +1,28 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.contraptions;
++
++import com.zurrtum.create.foundation.collision.Matrix3d;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.gen.Accessor;
++
++@Mixin(Matrix3d.class)
++public interface Matrix3dAccessor {
++    @Accessor("m00") double sable$getM00();
++    @Accessor("m01") double sable$getM01();
++    @Accessor("m02") double sable$getM02();
++    @Accessor("m10") double sable$getM10();
++    @Accessor("m11") double sable$getM11();
++    @Accessor("m12") double sable$getM12();
++    @Accessor("m20") double sable$getM20();
++    @Accessor("m21") double sable$getM21();
++    @Accessor("m22") double sable$getM22();
++
++    @Accessor("m00") void sable$setM00(double value);
++    @Accessor("m01") void sable$setM01(double value);
++    @Accessor("m02") void sable$setM02(double value);
++    @Accessor("m10") void sable$setM10(double value);
++    @Accessor("m11") void sable$setM11(double value);
++    @Accessor("m12") void sable$setM12(double value);
++    @Accessor("m20") void sable$setM20(double value);
++    @Accessor("m21") void sable$setM21(double value);
++    @Accessor("m22") void sable$setM22(double value);
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/deployer/DeployerBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/deployer/DeployerBlockEntityMixin.java
 new file mode 100644
@@ -10401,7 +10582,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..987f16d 100644
+index 039132e..3ae15b6 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -10474,10 +10655,12 @@ index 039132e..987f16d 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +119,50 @@
+@@ -96,10 +119,52 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
++    "compatibility.create.contraptions.Matrix3dAccessor",
++    "compatibility.create.contraptions.ContraptionColliderMixin",
 +    "compatibility.create.super_glue.LevelAccessor",
 +    "compatibility.create.super_glue.SuperGlueEntityMixin",
 +    "compatibility.create.fluid_tank_heating.BoilerDataMixin",
@@ -10525,7 +10708,7 @@ index 039132e..987f16d 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +252,7 @@
+@@ -189,6 +254,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -10533,7 +10716,7 @@ index 039132e..987f16d 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +267,7 @@
+@@ -203,6 +269,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -10541,7 +10724,7 @@ index 039132e..987f16d 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +277,8 @@
+@@ -212,6 +279,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",

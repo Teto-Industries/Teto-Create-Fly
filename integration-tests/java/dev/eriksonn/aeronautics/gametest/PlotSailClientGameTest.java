@@ -1,9 +1,12 @@
 package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.client.content.contraptions.ContraptionHandlerClient;
 import com.zurrtum.create.client.content.contraptions.render.ContraptionEntityRenderer.AbstractContraptionState;
 import com.zurrtum.create.content.contraptions.ControlledContraptionEntity;
+import com.zurrtum.create.content.contraptions.StructureTransform;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
@@ -102,6 +105,27 @@ public final class PlotSailClientGameTest implements FabricClientGameTest {
             });
             context.waitFor(mc -> Math.abs(Math.cos(Math.toRadians(rotor.getAngle(1)))) > 0.97, 400);
             checkRed(context.takeScreenshot("plot-sail-tip"), true);
+
+            // The local player runs a separate collision pass in Create Fly. Exercise that
+            // pass on the solid hub, then the client half of a quarter-turn disassembly.
+            context.runOnClient(mc -> {
+                var pose = Sable.HELPER.getContaining(rotor).logicalPose();
+                rotor.prevAngle = 0;
+                rotor.setAngle(0);
+                var stand = pose.transformPosition(Vec3.atCenterOf(plotHub).add(.15, .51, 0));
+                mc.player.setPos(stand);
+                mc.player.setDeltaMovement(0, -.05, 0);
+                ContraptionHandlerClient.tick(mc.level);
+                if (!rotor.collidingEntities.containsKey(mc.player)) {
+                    throw new AssertionError("Player fell through the plot rotor at " + stand);
+                }
+                var relative = pose.transformPositionInverse(mc.player.position()).subtract(Vec3.atCenterOf(plotHub));
+                var expected = pose.transformPosition(Vec3.atCenterOf(plotHub).add(relative.z, relative.y + 1.0 / 16, -relative.x));
+                rotor.moveCollidedEntitiesOnDisassembly(new StructureTransform(plotHub, 0, 90, 0));
+                if (mc.player.position().distanceTo(expected) > 1e-4) {
+                    throw new AssertionError("Client deck disassembly: " + mc.player.position() + " != " + expected);
+                }
+            });
         }
     }
 

@@ -1,6 +1,8 @@
 package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.content.contraptions.CollisionTestDriver;
+import com.zurrtum.create.content.contraptions.actors.seat.SeatEntity;
 import com.zurrtum.create.content.contraptions.ControlledContraptionEntity;
 import com.zurrtum.create.content.contraptions.IControlContraption.RotationMode;
 import com.zurrtum.create.foundation.blockEntity.behaviour.scrollValue.ServerScrollValueBehaviour;
@@ -8,13 +10,19 @@ import com.zurrtum.create.content.contraptions.bearing.MechanicalBearingBlockEnt
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.sublevel.KinematicContraption;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
+import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 
@@ -91,6 +99,111 @@ public final class ContraptionPhysicsTests {
                 });
             });
         });
+    }
+
+    @GameTest(maxTicks = 120)
+    public void movingDeckCarriesCargoAndSavesSeatedPlayer(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 193, fixture -> {
+            var level = helper.getLevel();
+            var base = new BlockPos(193 * 16 + 8, 95, 24);
+            var hub = base.above();
+            fixture.clearOnCleanup(base.west(2).north(2), hub.east(2).south(2));
+            level.setBlockAndUpdate(base, AllBlocks.MECHANICAL_BEARING.defaultBlockState()
+                    .setValue(BlockStateProperties.FACING, Direction.UP));
+            level.setBlockAndUpdate(hub, Blocks.SLIME_BLOCK.defaultBlockState());
+            level.setBlockAndUpdate(hub.west(), AllBlocks.SEAT.red().defaultBlockState());
+            level.setBlockAndUpdate(hub.east(), Blocks.STONE.defaultBlockState());
+
+            var worldBearing = (MechanicalBearingBlockEntity) level.getBlockEntity(base);
+            var worldRotor = assembleDeck(helper, fixture, worldBearing);
+            var worldCargo = collideCargo(helper, fixture, worldRotor, null);
+            worldCargo.discard();
+            worldRotor.collidingEntities.clear();
+            worldBearing.disassemble();
+
+            var body = fixture.track(SubLevelAssemblyHelper.assembleBlocks(level, base,
+                    List.of(base, hub, hub.west(), hub.east()), new BoundingBox3i(base.west(), hub.east())));
+            var pivot = body.getPlot().getCenterBlock();
+            var bearing = (MechanicalBearingBlockEntity) level.getBlockEntity(pivot);
+            var rotor = assembleDeck(helper, fixture, bearing);
+            var pose = body.logicalPose();
+            collideCargo(helper, fixture, rotor, body).discard();
+            rotor.collidingEntities.clear();
+            pose.orientation().rotationY(Math.PI / 2);
+            var cargo = collideCargo(helper, fixture, rotor, body);
+
+            var pilot = helper.makeMockServerPlayerInLevel();
+            fixture.onCleanup(() -> {
+                var seat = pilot.getVehicle();
+                pilot.stopRiding();
+                if (seat instanceof SeatEntity) seat.discard();
+                level.getServer().getPlayerList().remove(pilot);
+            });
+            pilot.setPos(pose.transformPosition(Vec3.atCenterOf(pivot.above().west())));
+            rotor.addSittingPassenger(pilot, 0);
+            rotor.positionRider(pilot);
+            Vec3 seated = pilot.position();
+            rotor.saveWithoutId(TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess()));
+            if (pilot.getVehicle() != rotor || !pilot.position().equals(seated)
+                    || seated.distanceTo(pose.transformPosition(Vec3.atCenterOf(pivot.above().west()))) > 2) {
+                throw helper.assertionException("Saving moved seated player: " + seated + " -> " + pilot.position());
+            }
+
+            // Move the deck onto a slope before snapping the child to a quarter turn.
+            var local = pose.transformPositionInverse(cargo.position());
+            pose.orientation().rotateX(0.35);
+            cargo.setPos(pose.transformPosition(local));
+            var center = Vec3.atCenterOf(pivot.above());
+            var offset = local.subtract(center);
+            var expected = pose.transformPosition(center.add(offset.z, offset.y + 1.0 / 16, -offset.x));
+            rotor.setAngle(90);
+            // Restoring deck blocks updates mass and reads the authoritative pose back from Rapier.
+            dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem.get(level).getPipeline()
+                    .teleport(body, pose.position(), pose.orientation());
+            bearing.disassemble();
+            if (!(pilot.getVehicle() instanceof SeatEntity) || cargo.position().distanceTo(expected) > 0.001) {
+                throw helper.assertionException("Deck disassembly: seat=" + pilot.getVehicle()
+                        + ", cargo=" + cargo.position() + ", expected=" + expected);
+            }
+            helper.succeed();
+        });
+    }
+
+    private static ControlledContraptionEntity assembleDeck(GameTestHelper helper, PhysicsTestChunk fixture,
+                                                            MechanicalBearingBlockEntity bearing) {
+        bearing.assemble();
+        var rotor = bearing.getMovedContraption();
+        if (rotor == null) throw helper.assertionException("Deck assembly: " + bearing.getLastAssemblyException());
+        fixture.onCleanup(() -> {
+            if (!rotor.isRemoved()) rotor.discard();
+        });
+        if (rotor.getContraption().getSeats().size() != 1 || rotor.getContraption().getBlocks().size() != 3) {
+            throw helper.assertionException("Incomplete bearing deck");
+        }
+        return rotor;
+    }
+
+    private static ItemEntity collideCargo(GameTestHelper helper, PhysicsTestChunk fixture,
+                                            ControlledContraptionEntity rotor, ServerSubLevel body) {
+        var level = helper.getLevel();
+        Vec3 start = rotor.getAnchorVec().add(1.5, 1.01, .5);
+        if (body != null) {
+            body.updateLastPose();
+            body.logicalPose().position().add(.25, 0, 0);
+            body.updateBoundingBox();
+            start = body.logicalPose().transformPosition(start);
+        }
+        var cargo = new ItemEntity(level, start.x, start.y, start.z, new ItemStack(Items.DIAMOND));
+        fixture.onCleanup(cargo::discard);
+        cargo.setDeltaMovement(0, -.05, 0);
+        level.addFreshEntity(cargo);
+        CollisionTestDriver.collide(rotor);
+        var shift = cargo.position().subtract(start);
+        if (!rotor.collidingEntities.containsKey(cargo) || Math.abs(shift.x - (body == null ? 0 : .25)) > 1e-4
+                || Math.abs(shift.z) > 1e-4) {
+            throw helper.assertionException("Deck contact at " + start + ": displacement=" + shift);
+        }
+        return cargo;
     }
 
     private static void checkLiveEdit(GameTestHelper helper, ControlledContraptionEntity rotor,
