@@ -68,6 +68,21 @@ public final class TetoGameTests {
     private static final BlockState SHAFT = AllBlocks.SHAFT.defaultBlockState()
             .setValue(BlockStateProperties.AXIS, Direction.Axis.X);
 
+    @GameTest(maxTicks = 200)
+    public void schematicSwivelsRoundTrip(GameTestHelper helper) {
+        SchematicServerTests.roundTrip(helper);
+    }
+
+    @GameTest(maxTicks = 200)
+    public void schematicFailuresRollBack(GameTestHelper helper) {
+        SchematicServerTests.rejection(helper);
+    }
+
+    @GameTest
+    public void ordinaryMirroredSchematic(GameTestHelper helper) {
+        SchematicServerTests.ordinary(helper);
+    }
+
     @GameTest
     public void glueCropStaysInItsSourceGrid(GameTestHelper helper) {
         var level = helper.getLevel();

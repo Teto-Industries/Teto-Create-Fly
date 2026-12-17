@@ -37,6 +37,8 @@ public final class RestartProbe implements ModInitializer {
     private static final BlockPos SWIVEL = SOURCE.east(5);
     private static final BlockPos MOVING = new BlockPos(2, 300, 2);
     private static final BlockPos ANCHORED = new BlockPos(2, 300, 13);
+    private static final SchematicRig SCHEMATIC = new SchematicRig(new BlockPos(2, 270, 2));
+    private static final Path SCHEMATIC_IDS = Path.of("schematic-ids.txt");
     private static final Path RECORD = Path.of("assembly.txt");
     private int ticks;
     private int readyTicks;
@@ -67,6 +69,11 @@ public final class RestartProbe implements ModInitializer {
             }
             try {
                 if (++readyTicks == 20 && phase.equals("assemble")) assemble(level);
+                if (readyTicks == 40 && phase.equals("assemble")) {
+                    try (var file = SCHEMATIC.export(level)) {
+                        SCHEMATIC.printCopies(level, file);
+                    }
+                }
                 if (readyTicks != 100) return;
                 // The lamp stays on the swivel across restart. Only its projection disappears.
                 int light = level.getBrightness(LightLayer.BLOCK, SWIVEL.above(2));
@@ -80,6 +87,7 @@ public final class RestartProbe implements ModInitializer {
                     case "verify" -> {
                         checkCargo(level, GOAL);
                         HangingBelt.verify(level);
+                        SCHEMATIC.verify(level);
                         for (var base : new BlockPos[]{SWIVEL, MOVING}) {
                             if (bearing(level, base).isAssembled() || !level.getBlockState(base.above()).is(swivelBlock(base))) {
                                 throw new AssertionError("Swivel did not stay disassembled at " + base);
@@ -137,6 +145,7 @@ public final class RestartProbe implements ModInitializer {
         bearing(level, movingBase).assembleNextTick = true;
 
         belt = HangingBelt.assemble(level);
+        SCHEMATIC.assemble(level);
 
         // The inverse of SWIVEL: only the base is a body. The stationary plate has no UUID.
         var state = SimBlocks.SWIVEL_BEARING.getDefaultState().setValue(BlockStateProperties.FACING, Direction.UP);
@@ -155,6 +164,7 @@ public final class RestartProbe implements ModInitializer {
         checkCargo(level, plot);
         checkLanding();
         var parent = Sable.HELPER.getContaining(level, movingBase);
+        Files.write(SCHEMATIC_IDS, SCHEMATIC.check(level).stream().map(UUID::toString).toList());
         Files.writeString(RECORD, String.join("\n", body.getUniqueId().toString(), Long.toString(plot.asLong()),
                 checkSwivel(level, SWIVEL, SWIVEL), parent.getUniqueId().toString(), Long.toString(movingBase.asLong()),
                 checkSwivel(level, movingBase, MOVING), Long.toString(anchoredBase.asLong()),
@@ -165,7 +175,9 @@ public final class RestartProbe implements ModInitializer {
         var record = Files.readAllLines(RECORD);
         var container = SubLevelContainer.getContainer(level);
         body = (ServerSubLevel) container.getSubLevel(UUID.fromString(record.getFirst()));
-        if (body == null || container.getAllSubLevels().size() != 6) {
+        var ids = Files.readAllLines(SCHEMATIC_IDS).stream().map(UUID::fromString).toList();
+        if (!SCHEMATIC.check(level).equals(ids)) throw new AssertionError("Schematic link identities changed");
+        if (body == null || container.getAllSubLevels().size() != 6 + ids.size()) {
             throw new AssertionError("Missing or duplicated sub-level " + record.getFirst());
         }
         movingBase = BlockPos.of(Long.parseLong(record.get(4)));
@@ -181,6 +193,7 @@ public final class RestartProbe implements ModInitializer {
         if (!belt.check(level).equals(record.get(8))) {
             throw new AssertionError("Sticker target UUID or saved anchors changed across restart");
         }
+        SCHEMATIC.disassemble(level);
         belt.disassemble(level);
         bearing(level, anchoredBase).disassemble();
         if (!level.isEmptyBlock(ANCHORED)) throw new AssertionError("Terrain plate did not detach");
