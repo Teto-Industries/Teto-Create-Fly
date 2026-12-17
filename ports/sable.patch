@@ -361,6 +361,64 @@ index cda29cc..a7c3e9e 100644
      @Override
      public void acceptTargets(final Set<String> myTargets, final Set<String> otherTargets) {
      }
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/block_decal_render/LevelRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/block_decal_render/LevelRendererMixin.java
+index a59d6d4..22f00b3 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/block_decal_render/LevelRendererMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/block_decal_render/LevelRendererMixin.java
+@@ -16,13 +16,10 @@ import net.minecraft.client.renderer.state.level.BlockBreakingRenderState;
+ import net.minecraft.client.renderer.state.level.LevelRenderState;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.world.phys.Vec3;
+-import org.joml.Matrix4f;
+ import org.joml.Quaternionf;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.Unique;
+ import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.Inject;
+-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+ import java.util.List;
+
+@@ -32,27 +29,23 @@ import java.util.List;
+ @Mixin(LevelRenderer.class)
+ public abstract class LevelRendererMixin {
+
+-    @Inject(method = "submitBlockDestroyAnimation", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/PoseStack;translate(DDD)V", shift = At.Shift.AFTER))
+-    private void sable$transformBlockDamage(final PoseStack poseStack, final SubmitNodeCollector submitNodeCollector, final LevelRenderState levelRenderState, final CallbackInfo ci, @Local final BlockBreakingRenderState renderState, @Local final BlockPos pos) {
+-        final Vec3 plotPos = Vec3.atLowerCornerOf(pos);
++    @WrapOperation(method = "submitBlockDestroyAnimation", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/PoseStack;translate(DDD)V"))
++    private void sable$transformBlockDamage(PoseStack stack, double x, double y, double z, Operation<Void> original,
++                                             @Local(argsOnly = true) LevelRenderState state, @Local BlockPos pos) {
+         final ClientSubLevel subLevel = sable$getSubLevel(pos);
+         if (subLevel == null) {
++            original.call(stack, x, y, z);
+             return;
+         }
+
+-        final Pose3dc renderPose = subLevel.renderPose();
+-        final Vec3 cameraPos = levelRenderState.cameraRenderState.pos;
+-        final Vec3 projectedPos = renderPose.transformPosition(plotPos);
+-
+-        // 原版这次 translate 以 plot 坐标（量级 ~2e7）为基准。抵消它，改用子关卡的世界坐标，
+-        // 再应用子关卡的朝向，使破坏裂纹贴到子关卡方块上（与子关卡方块自身的渲染变换等价）。
+-        poseStack.translate(
+-                -(plotPos.x - cameraPos.x),
+-                -(plotPos.y - cameraPos.y),
+-                -(plotPos.z - cameraPos.z)
+-        );
+-        poseStack.translate(projectedPos.x - cameraPos.x, projectedPos.y - cameraPos.y, projectedPos.z - cameraPos.z);
+-        poseStack.mulPose(new Matrix4f().rotate(new Quaternionf(renderPose.orientation())));
++        // Project before narrowing to floats: plot addresses can be millions of blocks from the camera.
++        final Pose3dc pose = subLevel.renderPose();
++        final Vec3 eye = state.cameraRenderState.pos;
++        final Vec3 origin = pose.transformPosition(Vec3.atLowerCornerOf(pos));
++        original.call(stack, origin.x - eye.x, origin.y - eye.y, origin.z - eye.z);
++        stack.rotate(new Quaternionf(pose.orientation()));
++        final var scale = pose.scale();
++        stack.scale((float) scale.x(), (float) scale.y(), (float) scale.z());
+     }
+
+     /**
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/block_decal_render/ServerLevelMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/block_decal_render/ServerLevelMixin.java
 index e30d9b1..c0d319e 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/block_decal_render/ServerLevelMixin.java

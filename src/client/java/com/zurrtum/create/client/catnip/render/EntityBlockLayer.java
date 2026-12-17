@@ -2,9 +2,12 @@ package com.zurrtum.create.client.catnip.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.PoseStack.Pose;
+import com.mojang.blaze3d.vertex.SheetedDecalTextureGenerator;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.renderer.OrderedSubmitNodeCollector;
+import net.minecraft.client.renderer.feature.ModelFeatureRenderer.CrumblingOverlay;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.resources.model.ModelBakery;
 import org.jetbrains.annotations.UnknownNullability;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
@@ -94,12 +97,20 @@ public class EntityBlockLayer extends AbstractEntityBlockLayer {
         return pose.pose();
     }
 
+    public static final ScopedValue<CrumblingOverlay> DAMAGE = ScopedValue.newInstance();
+
+    private void submitPart(RenderType type, PoseStack matrices, OrderedSubmitNodeCollector queue) {
+        queue.submitCustomGeometry(matrices, type, this);
+        if (DAMAGE.isBound()) {
+            // Project in animated part space, not the unrotated block's camera pose.
+            queue.submitCustomGeometry(matrices, ModelBakery.DESTROY_TYPES.get(DAMAGE.get().progress()),
+                (part, buffer) -> render(part, new SheetedDecalTextureGenerator(buffer, part, 1)));
+        }
+    }
+
     @Override
     public void submit(PoseStack matrices, OrderedSubmitNodeCollector queue) {
-        matrices.pushPose();
-        SuperByteBuffer.mul(matrices.last(), pose);
-        queue.submitCustomGeometry(matrices, type, this);
-        matrices.popPose();
+        submit(type, matrices, queue);
     }
 
     @Override
@@ -108,7 +119,7 @@ public class EntityBlockLayer extends AbstractEntityBlockLayer {
         Pose entry = matrices.last();
         SuperByteBuffer.mul(entry, transform);
         SuperByteBuffer.mul(entry, pose);
-        queue.submitCustomGeometry(matrices, type, this);
+        submitPart(type, matrices, queue);
         matrices.popPose();
     }
 
@@ -116,7 +127,7 @@ public class EntityBlockLayer extends AbstractEntityBlockLayer {
     public void submit(RenderType type, PoseStack matrices, OrderedSubmitNodeCollector queue) {
         matrices.pushPose();
         SuperByteBuffer.mul(matrices.last(), pose);
-        queue.submitCustomGeometry(matrices, type, this);
+        submitPart(type, matrices, queue);
         matrices.popPose();
     }
 

@@ -383,6 +383,7 @@ public final class MixedPlotTest implements PlotBlockEntities.Observer {
                     ? state.breakProgress == null || state.breakProgress.progress() != 6 : state.breakProgress != null)) {
                 throw new AssertionError("Expected full shaft BER, breaking=" + breaking);
             }
+            if (breaking) ShaftDamageGeometry.check(kinetic, pose);
         }
         if (shaft.east(4).equals(state.blockPos)) {
             deployers++;
