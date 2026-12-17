@@ -10867,7 +10867,7 @@ index bbb0332..5729336 100644
 
      /**
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/plot/PlotChunkHolder.java b/src/main/java/dev/ryanhcode/sable/sublevel/plot/PlotChunkHolder.java
-index cba73af..bb4b8b7 100644
+index cba73af..3c6e756 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/plot/PlotChunkHolder.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/plot/PlotChunkHolder.java
 @@ -2,13 +2,14 @@ package dev.ryanhcode.sable.sublevel.plot;
@@ -10951,7 +10951,17 @@ index cba73af..bb4b8b7 100644
      }
 
      /**
-@@ -157,20 +175,6 @@ public class PlotChunkHolder extends ChunkHolder {
+@@ -150,27 +168,15 @@ public class PlotChunkHolder extends ChunkHolder {
+
+     @Override
+     public boolean isReadyForSaving() {
+-        return false;
++        // Flush can visit plot holders even though wasAccessibleSinceLastSave() is false.
++        // No terrain futures are scheduled here. getLatestChunk() is null; Sable saves the plot separately.
++        return true;
+     }
+
+     public LevelChunk getChunk() {
          return this.chunk;
      }
 

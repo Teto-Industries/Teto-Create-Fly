@@ -58,6 +58,8 @@ final class ConvoyServer {
             boolean all = true;
             for (var ship : ships) all &= ship.ready(level);
             if (!all) return;
+            // A live flush must complete with moving plots, not just after disassembly at shutdown.
+            if (!server.saveEverything(true, true, false)) throw new AssertionError("Convoy flush failed");
             ready = true;
             Files.createFile(SYNC.resolve("airborne"));
         }
