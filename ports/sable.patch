@@ -12158,10 +12158,10 @@ index 0000000..cab55f3
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java
 new file mode 100644
-index 0000000..d06a51c
+index 0000000..4ae2dc7
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotSectionMesh.java
-@@ -0,0 +1,286 @@
+@@ -0,0 +1,289 @@
 +package dev.ryanhcode.sable.sublevel.render;
 +
 +import com.mojang.blaze3d.systems.RenderSystem;
@@ -12220,7 +12220,10 @@ index 0000000..d06a51c
 +        for (int attempt = 0; attempt < 8; attempt++) {
 +            retirement.flush();
 +            if (!retirement.inFlight()) return;
-+            try (var fence = RenderSystem.getDevice().createCommandEncoder().createFence()) {
++            var encoder = RenderSystem.getDevice().createCommandEncoder();
++            try (var fence = encoder.createFence()) {
++                // No next frame on shutdown. RenderPearl cannot wait on the current submit.
++                encoder.submit();
 +                while (!fence.awaitCompletion(100_000_000L)) RenderSystem.executePendingTasks();
 +            }
 +            RenderSystem.executePendingTasks();

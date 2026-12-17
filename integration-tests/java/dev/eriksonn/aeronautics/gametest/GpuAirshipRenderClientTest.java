@@ -670,6 +670,9 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             if (PlotSectionMesh.deferredBytes() == 0 || PlotSectionMesh.liveBufferCount() != expected) {
                 throw new AssertionError("F3+A failed to defer retirement until fence completion");
             }
+            // Quit with plots in flight: no frame boundary between teardown and the final wait.
+            PlotSectionMesh.drain();
+            if (PlotSectionMesh.deferredBytes() != 0) throw new AssertionError("Shutdown retained plot buffers");
         });
         context.waitFor(client -> settled(client, ship) && data(client, ship).publication(node).serial() > builds
                 && PlotSectionMesh.liveBufferCount() == expected);
