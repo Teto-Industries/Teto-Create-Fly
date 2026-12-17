@@ -1,5 +1,6 @@
 package dev.eriksonn.aeronautics.gametest;
 
+import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.AllItems;
 import com.zurrtum.create.content.contraptions.bearing.MechanicalBearingBlockEntity;
 import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
@@ -332,6 +333,11 @@ final class VertibirdFlight implements AutoCloseable {
             var plate = swivel.getPlatePos();
             if (plate == null || !(Sable.HELPER.getContaining(level, plate) instanceof ServerSubLevel child)) {
                 throw new IllegalStateException("VB-01 lost swivel on side " + side);
+            }
+            var drive = plate.offset(0, -1, side);
+            if (level.getBestNeighborSignal(drive) != 12
+                    || !level.getBlockState(drive.offset(1, 3, 0)).is(AllBlocks.ANDESITE_ENCASED_LARGE_COGWHEEL)) {
+                throw new IllegalStateException("VB-01 lost throttle or large drive gear on side " + side);
             }
             var bearing = (GyroscopicPropellerBearingBlockEntity) level.getBlockEntity(plate.offset(0, 3, 2 * side));
             var rotor = bearing.getMovedContraption();

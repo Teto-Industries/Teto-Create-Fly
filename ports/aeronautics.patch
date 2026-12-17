@@ -4302,6 +4302,48 @@ index eb8120b..39bc753 100644
 
          ms.popPose();
      }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/AbstractLinkedReceiverBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/AbstractLinkedReceiverBlockEntity.java
+index 9fa3239..f12f297 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/AbstractLinkedReceiverBlockEntity.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/AbstractLinkedReceiverBlockEntity.java
+@@ -36,6 +36,7 @@ public abstract class AbstractLinkedReceiverBlockEntity extends SmartBlockEntity
+     public int receivedSignal;
+     public double rawSignalValue;
+     protected boolean receivedSignalChanged;
++    private boolean restoringOutput;
+
+     public AbstractLinkedReceiverBlockEntity(final BlockEntityType<?> type, final BlockPos pos, final BlockState state) {
+         super(type, pos, state);
+@@ -52,6 +53,7 @@ public abstract class AbstractLinkedReceiverBlockEntity extends SmartBlockEntity
+     }
+
+     public void setSignal(final int power, final double rawValue) {
++        if (this.restoringOutput) return;
+         if (this.receivedSignal != power || rawValue != this.rawSignalValue)
+             this.receivedSignalChanged = true;
+         this.receivedSignal = power;
+@@ -66,6 +68,13 @@ public abstract class AbstractLinkedReceiverBlockEntity extends SmartBlockEntity
+             return;
+         }
+
++        // Link behaviours register on their first tick. A receiver can precede its transmitter
++        // on another plot; the partial network must not publish a spurious zero to a live drive.
++        if (this.restoringOutput) {
++            this.restoringOutput = false;
++            return;
++        }
++
+         final int networkStatus = Create.REDSTONE_LINK_NETWORK_HANDLER.globalPowerVersion.get();
+         if (networkStatus != this.lastCheckedStatus) {
+             this.lastCheckedStatus = networkStatus;
+@@ -142,6 +151,7 @@ public abstract class AbstractLinkedReceiverBlockEntity extends SmartBlockEntity
+     protected void read(final CompoundTag compound, final HolderLookup.Provider registries, final boolean clientPacket) {
+         super.read(compound, registries, clientPacket);
+         this.receivedSignal = compound.getIntOr("Receive", 0);
++        this.restoringOutput = !clientPacket && this.receivedSignal > 0;
+         this.rawSignalValue = compound.getDoubleOr("ReceivedValue", 0);
+         this.receivedSignalChanged = compound.getBooleanOr("ReceivedChanged", false);
+     }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlock.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlock.java
 index 55ca9f4..61365e3 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/linked_typewriter/LinkedTypewriterBlock.java
