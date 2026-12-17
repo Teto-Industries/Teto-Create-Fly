@@ -400,7 +400,7 @@ index d94a701..98f7c53 100644
      ]
    },
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/AeronauticsClient.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/AeronauticsClient.java
-index 1244658..e7f98f1 100644
+index 1244658..c49a3dc 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/AeronauticsClient.java
 +++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/AeronauticsClient.java
 @@ -1,5 +1,8 @@
@@ -412,7 +412,43 @@ index 1244658..e7f98f1 100644
  import com.zurrtum.create.client.AllBlockEntityBehaviours;
  import com.zurrtum.create.client.content.kinetics.base.SingleAxisRotatingVisual;
  import com.zurrtum.create.client.flywheel.lib.visualization.SimpleBlockEntityVisualizer;
-@@ -82,6 +85,8 @@ public class AeronauticsClient {
+@@ -24,14 +27,12 @@ import dev.simulated_team.simulated.compat.create.LegacyCustomKineticTooltipBeha
+ import dev.simulated_team.simulated.compat.create.LegacyItemTooltips;
+ import dev.simulated_team.simulated.compat.create.LegacyScrollValueClientBehaviour;
+ import dev.simulated_team.simulated.compat.create.LegacyTooltipBehaviour;
+-import dev.simulated_team.simulated.compat.create.SableSubLevelRendererCompat;
+
+ public class AeronauticsClient {
+     public static void init() {
+         AeroRenderTypes.init();
+         registerBlockEntityBehaviours();
+         registerVisuals();
+-        registerSableImmediateRenderers();
+
+         AeroBlocks.DYED_ENVELOPE_BLOCKS.forEach(block ->
+                 ItemDescription.useKey(block, "block.aeronautics.white_envelope"));
+@@ -48,20 +49,6 @@ public class AeronauticsClient {
+         AeroClickInteractions.init();
+     }
+
+-    private static void registerSableImmediateRenderers() {
+-        SableSubLevelRendererCompat.registerLegacyRenderers(
+-                Aeronautics.LOGGER,
+-                AeroBlockEntityTypes.HOT_AIR_BURNER.get(),
+-                AeroBlockEntityTypes.STEAM_VENT.get(),
+-                AeroBlockEntityTypes.PROPELLER_BEARING.get(),
+-                AeroBlockEntityTypes.GYROSCOPIC_PROPELLER_BEARING.get(),
+-                AeroBlockEntityTypes.SMART_PROPELLER.get(),
+-                AeroBlockEntityTypes.ANDESITE_PROPELLER.get(),
+-                AeroBlockEntityTypes.WOODEN_PROPELLER.get(),
+-                AeroBlockEntityTypes.MOUNTED_POTATO_CANNON.get()
+-        );
+-    }
+-
+     private static void registerBlockEntityBehaviours() {
+         AllBlockEntityBehaviours.add(AeroBlockEntityTypes.STEAM_VENT.get(), LegacyTooltipBehaviour::new, LegacyScrollValueClientBehaviour::new);
+         AllBlockEntityBehaviours.add(AeroBlockEntityTypes.HOT_AIR_BURNER.get(), LegacyTooltipBehaviour::new, LegacyScrollValueClientBehaviour::new);
+@@ -82,6 +69,8 @@ public class AeronauticsClient {
      }
 
      private static void registerVisuals() {
@@ -1257,6 +1293,19 @@ index 0000000..2220e53
 +                shift(quad.packedUV1(), index), shift(quad.packedUV2(), index), shift(quad.packedUV3(), index), material);
 +    }
 +}
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/mounted_potato_cannon/MountedPotatoCannonRenderer.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/mounted_potato_cannon/MountedPotatoCannonRenderer.java
+index 29ff9e6..f700a28 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/mounted_potato_cannon/MountedPotatoCannonRenderer.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/mounted_potato_cannon/MountedPotatoCannonRenderer.java
+@@ -41,7 +41,7 @@ public class MountedPotatoCannonRenderer extends SafeBlockEntityRenderer<Mounted
+
+ 	private void renderComponents(final MountedPotatoCannonBlockEntity be, final float partialTicks, final PoseStack ms, final SubmitNodeCollector buffer, final int light, final int overlay) {
+
+-		final boolean drawParts = isRenderingInSubLevel() || !VisualizationManager.supportsVisualization(be.getLevel());
++		final boolean drawParts = !VisualizationManager.supportsVisualization(be.getLevel());
+ 		if (drawParts) {
+ 			KineticBlockEntityRenderer.renderRotatingKineticBlock(be, this.getRenderedBlockState(be), ms, buffer, light);
+ 		}
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java
 index d8669e6..9570512 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/contraption/PropellerBearingContraptionEntity.java
@@ -1329,6 +1378,19 @@ index 0000000..02a2993
 +        entity.applyLocalTransforms(stack, partialTick);
 +    }
 +}
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/gyroscopic_propeller_bearing/GyroscopicPropellerBearingRenderer.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/gyroscopic_propeller_bearing/GyroscopicPropellerBearingRenderer.java
+index 9ada5dd..d8a2b7b 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/gyroscopic_propeller_bearing/GyroscopicPropellerBearingRenderer.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/gyroscopic_propeller_bearing/GyroscopicPropellerBearingRenderer.java
+@@ -29,7 +29,7 @@ public class GyroscopicPropellerBearingRenderer extends KineticBlockEntityRender
+
+     @Override
+     protected void renderSafe(final GyroscopicPropellerBearingBlockEntity be, final float partialTicks, final PoseStack ms, final SubmitNodeCollector buffer, final int light, final int overlay) {
+-        if (VisualizationManager.supportsVisualization(be.getLevel()) && !isRenderingInSubLevel()) return;
++        if (VisualizationManager.supportsVisualization(be.getLevel())) return;
+
+         super.renderSafe(be, partialTicks, ms, buffer, light, overlay);
+
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingBlockEntity.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingBlockEntity.java
 index 033a501..7741707 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingBlockEntity.java
@@ -1346,6 +1408,32 @@ index 033a501..7741707 100644
          }
 
          if (this.movedContraption == null && !this.isVirtual()) {
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingRenderer.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingRenderer.java
+index b27953d..4f8c7e7 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingRenderer.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/bearing/propeller_bearing/PropellerBearingRenderer.java
+@@ -29,7 +29,7 @@ public class PropellerBearingRenderer extends KineticBlockEntityRenderer<Propell
+     protected void renderSafe(PropellerBearingBlockEntity be, float partialTicks, PoseStack ms, SubmitNodeCollector buffer,
+ 							  int light, int overlay) {
+
+-        if (VisualizationManager.supportsVisualization(be.getLevel()) && !isRenderingInSubLevel()) return;
++        if (VisualizationManager.supportsVisualization(be.getLevel())) return;
+
+         super.renderSafe(be, partialTicks, ms, buffer, light, overlay);
+
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/small/SimplePropellerRenderer.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/small/SimplePropellerRenderer.java
+index 905ae04..18a10fa 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/small/SimplePropellerRenderer.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/propeller/small/SimplePropellerRenderer.java
+@@ -26,7 +26,7 @@ public abstract class SimplePropellerRenderer<T extends BasePropellerBlockEntity
+
+     @Override
+     public void renderSafe(final T be, final float partialTicks, final PoseStack ms, final SubmitNodeCollector buffer, final int light, final int overlay) {
+-        if (VisualizationManager.supportsVisualization(be.getLevel()) && !isRenderingInSubLevel()) {
++        if (VisualizationManager.supportsVisualization(be.getLevel())) {
+             return;
+         }
+
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/particle/HotAirEmberParticle.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/particle/HotAirEmberParticle.java
 index 03c21eb..d74a675 100644
 --- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/particle/HotAirEmberParticle.java
@@ -2126,7 +2214,7 @@ index d80390c..558ab2a 100644
      compileOnly "com.google.code.findbugs:jsr305:3.0.2"
      compileOnly "org.jspecify:jspecify:1.0.0"
 diff --git a/offroad/src/main/java/dev/ryanhcode/offroad/OffroadClient.java b/offroad/src/main/java/dev/ryanhcode/offroad/OffroadClient.java
-index 99c1273..347d605 100644
+index 99c1273..7a0d5e2 100644
 --- a/offroad/src/main/java/dev/ryanhcode/offroad/OffroadClient.java
 +++ b/offroad/src/main/java/dev/ryanhcode/offroad/OffroadClient.java
 @@ -1,5 +1,8 @@
@@ -2138,8 +2226,11 @@ index 99c1273..347d605 100644
  import com.zurrtum.create.client.AllBlockEntityBehaviours;
  import com.zurrtum.create.client.flywheel.lib.visualization.SimpleBlockEntityVisualizer;
  import com.zurrtum.create.client.foundation.blockEntity.behaviour.audio.KineticAudioBehaviour;
-@@ -16,29 +19,31 @@ import dev.simulated_team.simulated.compat.create.LegacyScrollValueClientBehavio
- import dev.simulated_team.simulated.compat.create.SableSubLevelRendererCompat;
+@@ -13,32 +16,23 @@ import dev.ryanhcode.offroad.index.OffroadPartialModels;
+ import dev.simulated_team.simulated.compat.create.LegacyCustomKineticTooltipBehaviour;
+ import dev.simulated_team.simulated.compat.create.LegacyItemTooltips;
+ import dev.simulated_team.simulated.compat.create.LegacyScrollValueClientBehaviour;
+-import dev.simulated_team.simulated.compat.create.SableSubLevelRendererCompat;
 
  public class OffroadClient {
 -	public static void init() {
@@ -2159,7 +2250,6 @@ index 99c1273..347d605 100644
 +                .factory(ControlledContraptionVisual::new).neverSkipVanillaRender().apply();
 +        SimpleBlockEntityVisualizer.builder(OffroadBlockEntityTypes.BOREHEAD_BEARING.get())
 +                .factory(BoreheadBearingVisual::new).apply();
-+        registerSableImmediateRenderers();
 
 -		LegacyItemTooltips.register(Offroad.getRegistrate());
 +        LegacyItemTooltips.register(Offroad.getRegistrate());
@@ -2171,9 +2261,7 @@ index 99c1273..347d605 100644
 
 -		OffroadPartialModels.init();
 -	}
-+        OffroadPartialModels.init();
-+    }
-
+-
 -	private static void registerSableImmediateRenderers() {
 -		SableSubLevelRendererCompat.registerLegacyRenderers(
 -				Offroad.LOGGER,
@@ -2182,15 +2270,22 @@ index 99c1273..347d605 100644
 -				OffroadBlockEntityTypes.WHEEL_MOUNT.get()
 -		);
 -	}
-+    private static void registerSableImmediateRenderers() {
-+        SableSubLevelRendererCompat.registerLegacyRenderers(
-+                Offroad.LOGGER,
-+                OffroadBlockEntityTypes.BOREHEAD_BEARING.get(),
-+                OffroadBlockEntityTypes.ROCKCUTTING_WHEEL_BLOCK_ENTITY.get(),
-+                OffroadBlockEntityTypes.WHEEL_MOUNT.get()
-+        );
++        OffroadPartialModels.init();
 +    }
  }
+diff --git a/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/borehead_bearing/BoreheadBearingRenderer.java b/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/borehead_bearing/BoreheadBearingRenderer.java
+index 2824315..9137eb0 100644
+--- a/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/borehead_bearing/BoreheadBearingRenderer.java
++++ b/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/borehead_bearing/BoreheadBearingRenderer.java
+@@ -26,7 +26,7 @@ public class BoreheadBearingRenderer extends KineticBlockEntityRenderer<Borehead
+     @Override
+     protected void renderSafe(final BoreheadBearingBlockEntity be, final float partialTicks, final PoseStack ms, final SubmitNodeCollector buffer,
+                               final int light, final int overlay) {
+-        if (VisualizationManager.supportsVisualization(be.getLevel()) && !isRenderingInSubLevel()) {
++        if (VisualizationManager.supportsVisualization(be.getLevel())) {
+             return;
+         }
+
 diff --git a/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountBlockEntity.java b/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountBlockEntity.java
 index 2841916..7a8aa69 100644
 --- a/offroad/src/main/java/dev/ryanhcode/offroad/content/blocks/wheel_mount/WheelMountBlockEntity.java
@@ -2495,18 +2590,327 @@ index 3c8d2e0..7e88dd2 100644
                              new EntityLoaderData(20, 40, 1, 1, 0, false, true, false)))
                      .register();
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java b/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
-index a5ca634..fa84b0a 100644
+index a5ca634..fda80fe 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
-@@ -345,6 +345,7 @@ public class SimulatedClient {
+@@ -1,7 +1,5 @@
+ package dev.simulated_team.simulated;
+
+-import com.mojang.blaze3d.vertex.PoseStack;
+-import com.zurrtum.create.AllBlockEntityTypes;
+ import com.zurrtum.create.client.AllBlockEntityBehaviours;
+ import com.zurrtum.create.client.content.redstone.link.LinkBehaviour;
+ import com.zurrtum.create.client.content.kinetics.transmission.SplitShaftVisual;
+@@ -15,19 +13,12 @@ import dev.simulated_team.simulated.compat.create.LegacyItemTooltips;
+ import dev.simulated_team.simulated.compat.create.LegacyKineticTooltipBehaviour;
+ import dev.simulated_team.simulated.compat.create.LegacyScrollValueClientBehaviour;
+ import dev.simulated_team.simulated.compat.create.LegacyTooltipBehaviour;
+-import dev.simulated_team.simulated.compat.create.SableCreateBlockEntityRenderer;
+-import dev.simulated_team.simulated.compat.create.SableCreateKineticRenderer;
+-import dev.simulated_team.simulated.compat.create.SmartBlockEntityRenderer;
++import dev.simulated_team.simulated.compat.flywheel.PlotScenes;
+ import dev.simulated_team.simulated.content.blocks.analog_transmission.AnalogTransmissionVisual;
+-import dev.simulated_team.simulated.content.blocks.directional_gearshift.DirectionalGearshiftRenderer;
+-import dev.simulated_team.simulated.content.blocks.gimbal_sensor.GimbalSensorRenderer;
+ import dev.simulated_team.simulated.content.blocks.gimbal_sensor.GimbalSensorVisual;
+ import dev.simulated_team.simulated.content.blocks.nav_table.NavTableVisual;
+-import dev.simulated_team.simulated.content.blocks.physics_assembler.PhysicsAssemblerRenderer;
+ import dev.simulated_team.simulated.content.blocks.portable_engine.PortableEngineRotationDirectionClientBehaviour;
+-import dev.simulated_team.simulated.content.blocks.spring.SpringRenderer;
+ import dev.simulated_team.simulated.content.blocks.redstone.modulating_receiver.ModulatingLinkVisual;
+-import dev.simulated_team.simulated.content.blocks.redstone.redstone_inductor.RedstoneInductorRenderer;
+ import dev.simulated_team.simulated.content.blocks.redstone.redstone_inductor.RedstoneInductorVisual;
+ import dev.simulated_team.simulated.content.blocks.steering_wheel.SteeringWheelRenderer;
+ import dev.simulated_team.simulated.content.blocks.steering_wheel.SteeringWheelVisual;
+@@ -47,15 +38,6 @@ import dev.simulated_team.simulated.index.SimResourceManagers;
+ import dev.simulated_team.simulated.index.ponder.SimPonderPlugin;
+ import com.zurrtum.create.client.catnip.render.SuperByteBufferCache;
+ import com.zurrtum.create.client.ponder.foundation.PonderIndex;
+-import net.minecraft.client.Minecraft;
+-import net.minecraft.client.renderer.SubmitNodeCollector;
+-import net.minecraft.core.registries.BuiltInRegistries;
+-import net.minecraft.resources.Identifier;
+-import net.minecraft.world.level.block.entity.BlockEntity;
+-import net.minecraft.world.level.block.entity.BlockEntityType;
+-
+-import java.lang.reflect.Method;
+-import java.lang.reflect.Proxy;
+
+ public class SimulatedClient {
+
+@@ -70,7 +52,7 @@ public class SimulatedClient {
+         LegacyKineticTooltipBehaviour.installBridge();
+         registerBlockEntityBehaviours();
+         registerVisuals();
+-        registerSableImmediateRenderers();
++        PlotScenes.register();
+
+         ItemDescription.useKey(SimBlocks.IRON_HANDLE.get(), "block.simulated.handle");
+         ItemDescription.useKey(SimBlocks.COPPER_HANDLE.get(), "block.simulated.handle");
+@@ -90,261 +72,8 @@ public class SimulatedClient {
+         SuperByteBufferCache.getInstance().registerCompartment(SteeringWheelRenderer.STEERING_WHEEL);
      }
 
+-    /**
+-     * The 1.21.10 port builds Simulated against Sable's published API artifact,
+-     * while the Sodium fallback hook is supplied by the sibling Sable project.
+-     * Register reflectively so the two jars remain independently buildable and
+-     * older Sable versions simply retain their previous rendering behavior.
+-     */
+-    private static void registerSableImmediateRenderers() {
+-        try {
+-            final Class<?> registry = Class.forName("dev.ryanhcode.sable.api.client.SubLevelBlockEntityRenderRegistry");
+-            final Class<?> rendererType = Class.forName("dev.ryanhcode.sable.api.client.SubLevelBlockEntityRenderRegistry$Renderer");
+-            final Method register = registry.getMethod("register", BlockEntityType.class, rendererType);
+-
+-            registerSableImmediateRenderer(
+-                    register,
+-                    rendererType,
+-                    AllBlockEntityTypes.BRACKETED_KINETIC,
+-                    SableCreateKineticRenderer::renderBracketedKinetic
+-            );
+-            registerSableImmediateRenderer(
+-                    register,
+-                    rendererType,
+-                    AllBlockEntityTypes.BACKTANK,
+-                    SableCreateKineticRenderer::renderBacktank
+-            );
+-            registerCreateImmediateRenderers(
+-                    register,
+-                    rendererType,
+-                    AllBlockEntityTypes.GEARBOX,
+-                    AllBlockEntityTypes.CLUTCH,
+-                    AllBlockEntityTypes.GEARSHIFT,
+-                    AllBlockEntityTypes.ENCASED_SHAFT,
+-                    AllBlockEntityTypes.ADJUSTABLE_CHAIN_GEARSHIFT,
+-                    AllBlockEntityTypes.CHAIN_CONVEYOR,
+-                    AllBlockEntityTypes.BELT,
+-                    AllBlockEntityTypes.MOTOR,
+-                    AllBlockEntityTypes.WATER_WHEEL,
+-                    AllBlockEntityTypes.LARGE_WATER_WHEEL,
+-                    AllBlockEntityTypes.ENCASED_FAN,
+-                    AllBlockEntityTypes.TURNTABLE,
+-                    AllBlockEntityTypes.HAND_CRANK,
+-                    AllBlockEntityTypes.CUCKOO_CLOCK,
+-                    AllBlockEntityTypes.MILLSTONE,
+-                    AllBlockEntityTypes.CRUSHING_WHEEL,
+-                    AllBlockEntityTypes.MECHANICAL_PRESS,
+-                    AllBlockEntityTypes.MECHANICAL_MIXER,
+-                    AllBlockEntityTypes.HEATER,
+-                    AllBlockEntityTypes.DEPOT,
+-                    AllBlockEntityTypes.WEIGHTED_EJECTOR,
+-                    AllBlockEntityTypes.SPEEDOMETER,
+-                    AllBlockEntityTypes.STRESSOMETER,
+-                    AllBlockEntityTypes.FLUID_PIPE,
+-                    AllBlockEntityTypes.ENCASED_FLUID_PIPE,
+-                    AllBlockEntityTypes.MECHANICAL_PUMP,
+-                    AllBlockEntityTypes.SMART_FLUID_PIPE,
+-                    AllBlockEntityTypes.FLUID_VALVE,
+-                    AllBlockEntityTypes.VALVE_HANDLE,
+-                    AllBlockEntityTypes.HOSE_PULLEY,
+-                    AllBlockEntityTypes.ITEM_DRAIN,
+-                    AllBlockEntityTypes.SPOUT,
+-                    AllBlockEntityTypes.PORTABLE_FLUID_INTERFACE,
+-                    AllBlockEntityTypes.STEAM_ENGINE,
+-                    AllBlockEntityTypes.MECHANICAL_PISTON,
+-                    AllBlockEntityTypes.GANTRY_PINION,
+-                    AllBlockEntityTypes.GANTRY_SHAFT,
+-                    AllBlockEntityTypes.WINDMILL_BEARING,
+-                    AllBlockEntityTypes.MECHANICAL_BEARING,
+-                    AllBlockEntityTypes.CLOCKWORK_BEARING,
+-                    AllBlockEntityTypes.ROPE_PULLEY,
+-                    AllBlockEntityTypes.ELEVATOR_PULLEY,
+-                    AllBlockEntityTypes.STICKER,
+-                    AllBlockEntityTypes.DRILL,
+-                    AllBlockEntityTypes.SAW,
+-                    AllBlockEntityTypes.DEPLOYER,
+-                    AllBlockEntityTypes.PORTABLE_STORAGE_INTERFACE,
+-                    AllBlockEntityTypes.HARVESTER,
+-                    AllBlockEntityTypes.MECHANICAL_ROLLER,
+-                    AllBlockEntityTypes.MECHANICAL_CRAFTER,
+-                    AllBlockEntityTypes.SEQUENCED_GEARSHIFT,
+-                    AllBlockEntityTypes.FLYWHEEL,
+-                    AllBlockEntityTypes.MECHANICAL_ARM,
+-                    AllBlockEntityTypes.TRACK_STATION,
+-                    AllBlockEntityTypes.TRACK_SIGNAL,
+-                    AllBlockEntityTypes.TRACK_OBSERVER,
+-                    AllBlockEntityTypes.CONTRAPTION_CONTROLS,
+-                    AllBlockEntityTypes.PACKAGER,
+-                    AllBlockEntityTypes.REPACKAGER,
+-                    AllBlockEntityTypes.PACKAGE_FROGPORT,
+-                    AllBlockEntityTypes.PACKAGE_POSTBOX,
+-                    AllBlockEntityTypes.PACKAGER_LINK,
+-                    AllBlockEntityTypes.DISPLAY_LINK,
+-                    AllBlockEntityTypes.FLAP_DISPLAY,
+-                    AllBlockEntityTypes.NIXIE_TUBE,
+-                    AllBlockEntityTypes.ANALOG_LEVER,
+-                    AllBlockEntityTypes.REDSTONE_LINK,
+-                    AllBlockEntityTypes.PECULIAR_BELL,
+-                    AllBlockEntityTypes.HAUNTED_BELL,
+-                    AllBlockEntityTypes.TOOLBOX,
+-                    AllBlockEntityTypes.TRACK
+-            );
+-            // Brewin' And Chewin' Fly renders both the coaster and its contents
+-            // through its block-entity renderer, so neither is part of Sable's
+-            // normal sublevel block-model pass.
+-            registerOptionalRenderStateRenderer(
+-                    register,
+-                    rendererType,
+-                    Identifier.fromNamespaceAndPath("brewinandchewin", "coaster")
+-            );
+-            registerSableImmediateRenderer(register, rendererType, SimBlockEntityTypes.PHYSICS_ASSEMBLER.get(),
+-                    (be, partialTick, poseStack, collector, light, overlay) ->
+-                            PhysicsAssemblerRenderer.renderInSubLevel(
+-                                    (dev.simulated_team.simulated.content.blocks.physics_assembler.PhysicsAssemblerBlockEntity) be,
+-                                    partialTick, poseStack, collector, light, overlay));
+-            registerSableImmediateRenderer(register, rendererType, SimBlockEntityTypes.SPRING.get(),
+-                    (be, partialTick, poseStack, collector, light, overlay) ->
+-                            SpringRenderer.renderInSubLevel(
+-                                    (dev.simulated_team.simulated.content.blocks.spring.SpringBlockEntity) be,
+-                                    partialTick, poseStack, collector, light, overlay));
+-            registerSableImmediateRenderer(register, rendererType, SimBlockEntityTypes.GIMBAL_SENSOR.get(),
+-                    (be, partialTick, poseStack, collector, light, overlay) ->
+-                            GimbalSensorRenderer.renderInSubLevel(
+-                                    (dev.simulated_team.simulated.content.blocks.gimbal_sensor.GimbalSensorBlockEntity) be,
+-                                    partialTick, poseStack, collector, light, overlay));
+-
+-            // Explicit compatibility list: do not opt unrelated block entities
+-            // into the immediate renderer automatically.
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.NAVIGATION_TABLE.get());
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.LASER_POINTER.get());
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.OPTICAL_SENSOR.get());
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.ALTITUDE_SENSOR.get());
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.VELOCITY_SENSOR.get());
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.NAMEPLATE.get());
+-            registerSableImmediateRenderer(register, rendererType, SimBlockEntityTypes.PORTABLE_ENGINE.get(),
+-                    (be, partialTick, poseStack, collector, light, overlay) -> {
+-                        if (be.getBlockState().is(SimBlocks.RED_PORTABLE_ENGINE.get())) {
+-                            renderRegisteredLegacyRenderer(be, partialTick, poseStack, collector, light, overlay);
+-                        }
+-                    });
+-            registerSableImmediateRenderer(register, rendererType, SimBlockEntityTypes.AUGER_SHAFT.get(),
+-                    (be, partialTick, poseStack, collector, light, overlay) -> {
+-                        if (be.getBlockState().is(SimBlocks.AUGER_COG.get())) {
+-                            renderRegisteredLegacyRenderer(be, partialTick, poseStack, collector, light, overlay);
+-                        }
+-                    });
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.TORSION_SPRING.get());
+-            registerSableImmediateRenderer(register, rendererType, SimBlockEntityTypes.DIRECTIONAL_GEARSHIFT.get(),
+-                    (be, partialTick, poseStack, collector, light, overlay) ->
+-                            DirectionalGearshiftRenderer.renderInSubLevel(
+-                                    (dev.simulated_team.simulated.content.blocks.directional_gearshift.DirectionalGearshiftBlockEntity) be,
+-                                    partialTick, poseStack, collector, light, overlay));
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.ROPE_WINCH.get());
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.ROPE_CONNECTOR.get());
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.SWIVEL_BEARING.get());
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.DOCKING_CONNECTOR.get());
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.MERGING_GLUE.get());
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.SIMPLE_BE.get());
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.STEERING_WHEEL.get());
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.THROTTLE_LEVER.get());
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.LINKED_TYPEWRITER.get());
+-            registerSableImmediateRenderer(register, rendererType, SimBlockEntityTypes.MODULATING_LINKED_RECEIVER.get(),
+-                    SableCreateBlockEntityRenderer::render);
+-            registerLegacySubLevelRenderer(register, rendererType, SimBlockEntityTypes.REDSTONE_ACCUMULATOR.get());
+-            registerSableImmediateRenderer(register, rendererType, SimBlockEntityTypes.REDSTONE_INDUCTOR.get(),
+-                    (be, partialTick, poseStack, collector, light, overlay) ->
+-                            RedstoneInductorRenderer.renderInSubLevel(
+-                                    (dev.simulated_team.simulated.content.blocks.redstone.redstone_inductor.RedstoneInductorBlockEntity) be,
+-                                    partialTick, poseStack, collector, light, overlay));
+-        } catch (final ReflectiveOperationException e) {
+-            Simulated.LOGGER.debug("Sable immediate block-entity renderer hook is unavailable", e);
+-        }
+-    }
+-
+-    private static void registerOptionalRenderStateRenderer(
+-            final Method register,
+-            final Class<?> rendererType,
+-            final Identifier blockEntityTypeId
+-    ) throws ReflectiveOperationException {
+-        final BlockEntityType<?> blockEntityType = BuiltInRegistries.BLOCK_ENTITY_TYPE
+-                .getOptional(blockEntityTypeId)
+-                .orElse(null);
+-        if (blockEntityType != null) {
+-            registerSableImmediateRenderer(
+-                    register,
+-                    rendererType,
+-                    blockEntityType,
+-                    SableCreateBlockEntityRenderer::render
+-            );
+-        }
+-    }
+-
+-    private static void registerLegacySubLevelRenderer(final Method register, final Class<?> rendererType,
+-                                                       final BlockEntityType<?> blockEntityType)
+-            throws ReflectiveOperationException {
+-        registerSableImmediateRenderer(register, rendererType, blockEntityType,
+-                SimulatedClient::renderRegisteredLegacyRenderer);
+-    }
+-
+-    private static void registerCreateImmediateRenderers(
+-            final Method register,
+-            final Class<?> rendererType,
+-            final BlockEntityType<?>... blockEntityTypes
+-    ) throws ReflectiveOperationException {
+-        for (final BlockEntityType<?> blockEntityType : blockEntityTypes) {
+-            registerSableImmediateRenderer(
+-                    register,
+-                    rendererType,
+-                    blockEntityType,
+-                    SableCreateBlockEntityRenderer::render
+-            );
+-        }
+-    }
+-
+-    private static void registerSableImmediateRenderer(final Method register, final Class<?> rendererType,
+-                                                       final BlockEntityType<?> blockEntityType,
+-                                                       final SableImmediateRenderer renderer)
+-            throws ReflectiveOperationException {
+-        final Object proxy = Proxy.newProxyInstance(
+-                SimulatedClient.class.getClassLoader(),
+-                new Class<?>[]{rendererType},
+-                (ignoredProxy, method, args) -> {
+-                    if ("render".equals(method.getName()) && args != null && args.length == 6) {
+-                        renderer.render(
+-                                (BlockEntity) args[0],
+-                                (float) args[1],
+-                                (PoseStack) args[2],
+-                                (SubmitNodeCollector) args[3],
+-                                (int) args[4],
+-                                (int) args[5]
+-                        );
+-                    }
+-                    return null;
+-                }
+-        );
+-        register.invoke(null, blockEntityType, proxy);
+-    }
+-
+-    @SuppressWarnings({"rawtypes", "unchecked"})
+-    private static void renderRegisteredLegacyRenderer(final BlockEntity blockEntity, final float partialTick,
+-                                                       final PoseStack poseStack, final SubmitNodeCollector collector,
+-                                                       final int light, final int overlay) {
+-        final Object registeredRenderer = Minecraft.getInstance()
+-                .getBlockEntityRenderDispatcher()
+-                .getRenderer(blockEntity);
+-        if (registeredRenderer instanceof final SmartBlockEntityRenderer<?> renderer) {
+-            ((SmartBlockEntityRenderer) renderer).renderExplicitlyInSubLevel(
+-                    blockEntity, partialTick, poseStack, collector, light, overlay);
+-        }
+-    }
+-
+-    @FunctionalInterface
+-    private interface SableImmediateRenderer {
+-        void render(BlockEntity blockEntity, float partialTick, PoseStack poseStack,
+-                    SubmitNodeCollector collector, int light, int overlay);
+-    }
+-
      private static void registerBlockEntityBehaviours() {
 +        AllBlockEntityBehaviours.add(SimBlockEntityTypes.DIRECTIONAL_LINKED_RECEIVER.get(), LinkBehaviour::new);
          AllBlockEntityBehaviours.add(SimBlockEntityTypes.MODULATING_LINKED_RECEIVER.get(), LinkBehaviour::new);
          AllBlockEntityBehaviours.add(SimBlockEntityTypes.SIMPLE_BE.get(), LegacyKineticTooltipBehaviour::new, KineticAudioBehaviour::new);
          AllBlockEntityBehaviours.add(SimBlockEntityTypes.TORSION_SPRING.get(), LegacyKineticTooltipBehaviour::new, KineticAudioBehaviour::new, LegacyScrollValueClientBehaviour::new);
-@@ -376,7 +377,7 @@ public class SimulatedClient {
+@@ -376,7 +105,7 @@ public class SimulatedClient {
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.SWIVEL_BEARING.get()).factory(SwivelBearingVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.STEERING_WHEEL.get()).factory(SteeringWheelVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.THROTTLE_LEVER.get()).factory(ThrottleLeverVisual::new).apply();
@@ -2515,31 +2919,333 @@ index a5ca634..fa84b0a 100644
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.MODULATING_LINKED_RECEIVER.get()).factory(ModulatingLinkVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.REDSTONE_INDUCTOR.get()).factory(RedstoneInductorVisual::new).apply();
          SimpleBlockEntityVisualizer.builder(SimBlockEntityTypes.DIRECTIONAL_GEARSHIFT.get()).factory(SplitShaftVisual::new).apply();
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableCreateBlockEntityRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableCreateBlockEntityRenderer.java
+deleted file mode 100644
+index 5fff2f2..0000000
+--- a/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableCreateBlockEntityRenderer.java
++++ /dev/null
+@@ -1,109 +0,0 @@
+-package dev.simulated_team.simulated.compat.create;
+-
+-import com.mojang.blaze3d.vertex.PoseStack;
+-import com.zurrtum.create.client.content.kinetics.fan.EncasedFanRenderer;
+-import com.zurrtum.create.client.content.processing.burner.BlazeBurnerRenderer;
+-import dev.ryanhcode.sable.Sable;
+-import dev.ryanhcode.sable.companion.math.Pose3dc;
+-import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+-import net.minecraft.client.Camera;
+-import net.minecraft.client.Minecraft;
+-import net.minecraft.client.renderer.SubmitNodeCollector;
+-import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
+-import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
+-import net.minecraft.client.renderer.state.level.CameraRenderState;
+-import net.minecraft.core.BlockPos;
+-import net.minecraft.world.level.block.entity.BlockEntity;
+-import net.minecraft.world.phys.Vec3;
+-import org.joml.Quaternionf;
+-
+-/**
+- * Replays a 1.21 render-state submission directly into Sable's Sodium
+- * sublevel buffer. This preserves renderer families that submit more than one
+- * piece, such as chain conveyors, belts, depots, blaze burners, and compatible
+- * third-party block entities.
+- *
+- * <p>26.3 port: the submission target used to be a {@code SubmitNodeCollector}, which
+- * required an intermediate collector that re-implemented (and in several cases
+- * silently discarded) Minecraft's own submission API. Minecraft 26.3 hands renderers a
+- * {@link SubmitNodeCollector} directly, so the adapter is gone and every piece a
+- * renderer submits now reaches Sable's pass untouched.</p>
+- */
+-public final class SableCreateBlockEntityRenderer {
+-    private SableCreateBlockEntityRenderer() {
+-    }
+-
+-    public static void render(
+-            final BlockEntity blockEntity,
+-            final float partialTick,
+-            final PoseStack poseStack,
+-            final SubmitNodeCollector collector,
+-            final int light,
+-            final int overlay
+-    ) {
+-        if (!(Sable.HELPER.getContaining(blockEntity)
+-                instanceof final ClientSubLevel subLevel)) {
+-            return;
+-        }
+-
+-        final Minecraft minecraft = Minecraft.getInstance();
+-        final BlockEntityRenderer renderer = minecraft
+-                .getBlockEntityRenderDispatcher()
+-                .getRenderer(blockEntity);
+-        if (renderer == null) {
+-            // Some Create block entities, including ordinary fluid pipes, only
+-            // have static block-model geometry and intentionally have no BER.
+-            return;
+-        }
+-
+-        final Camera camera = minecraft.gameRenderer.mainCamera();
+-        final Pose3dc renderPose = subLevel.renderPose(partialTick);
+-        final Vec3 localCameraPosition =
+-                renderPose.transformPositionInverse(camera.position());
+-        final CameraRenderState cameraState = createCameraState(
+-                camera,
+-                renderPose,
+-                localCameraPosition
+-        );
+-
+-        SableCreateRenderContext.run(() -> {
+-            final BlockEntityRenderState renderState =
+-                    (BlockEntityRenderState) renderer.createRenderState();
+-            renderer.extractRenderState(
+-                    blockEntity,
+-                    renderState,
+-                    partialTick,
+-                    localCameraPosition,
+-                    null
+-            );
+-
+-            // Sable samples light around the transformed physical block. Keep
+-            // that result instead of the plot-space light extracted by vanilla.
+-            renderState.lightCoords = light;
+-            // An empty burner has no dynamic blaze geometry. Create's renderer
+-            // leaves a freshly allocated state empty in that case.
+-            if (renderState
+-                    instanceof final BlazeBurnerRenderer.BlazeBurnerRenderState burnerState
+-                    && burnerState.data == null) {
+-                return;
+-            }
+-
+-            renderer.submit(renderState, poseStack, collector, cameraState);
+-        });
+-    }
+-
+-    private static CameraRenderState createCameraState(
+-            final Camera camera,
+-            final Pose3dc renderPose,
+-            final Vec3 localCameraPosition
+-    ) {
+-        final CameraRenderState state = new CameraRenderState();
+-        state.pos = localCameraPosition;
+-        state.blockPos = BlockPos.containing(localCameraPosition);
+-        state.initialized = camera.isInitialized();
+-        state.orientation = new Quaternionf(renderPose.orientation())
+-                .conjugate()
+-                .mul(camera.rotation());
+-        return state;
+-    }
+-}
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableCreateKineticRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableCreateKineticRenderer.java
+deleted file mode 100644
+index f803c0b..0000000
+--- a/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableCreateKineticRenderer.java
++++ /dev/null
+@@ -1,180 +0,0 @@
+-package dev.simulated_team.simulated.compat.create;
+-
+-import com.mojang.blaze3d.vertex.PoseStack;
+-import com.zurrtum.create.AllBlocks;
+-import com.zurrtum.create.client.AllPartialModels;
+-import com.zurrtum.create.catnip.math.AngleHelper;
+-import com.zurrtum.create.catnip.theme.Color;
+-import com.zurrtum.create.client.catnip.animation.AnimationTickHolder;
+-import com.zurrtum.create.client.catnip.render.CachedBuffers;
+-import com.zurrtum.create.client.catnip.render.SuperByteBuffer;
+-import com.zurrtum.create.client.content.equipment.armor.BacktankRenderer;
+-import com.zurrtum.create.client.content.kinetics.base.KineticBlockEntityRenderer;
+-import com.zurrtum.create.client.content.kinetics.simpleRelays.BracketedKineticBlockEntityRenderer;
+-import com.zurrtum.create.content.equipment.armor.BacktankBlock;
+-import com.zurrtum.create.content.equipment.armor.BacktankBlockEntity;
+-import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
+-import com.zurrtum.create.content.kinetics.simpleRelays.BracketedKineticBlockEntity;
+-import net.minecraft.client.renderer.SubmitNodeCollector;
+-import net.minecraft.client.renderer.rendertype.RenderType;
+-import net.minecraft.client.renderer.rendertype.RenderTypes;
+-import net.minecraft.core.Direction;
+-import net.minecraft.util.Mth;
+-import net.minecraft.world.level.block.entity.BlockEntity;
+-import net.minecraft.world.level.block.state.BlockState;
+-
+-/**
+- * Immediate renderers for Create kinetic blocks in Sable's Sodium sublevel
+- * pass. Flywheel instances are positioned in plot space and cannot be reused
+- * after Sable applies the moving sublevel transform.
+- */
+-public final class SableCreateKineticRenderer {
+-    private SableCreateKineticRenderer() {
+-    }
+-
+-    public static void renderBracketedKinetic(
+-            final BlockEntity blockEntity,
+-            final float partialTick,
+-            final PoseStack poseStack,
+-            final SubmitNodeCollector bufferSource,
+-            final int light,
+-            final int overlay
+-    ) {
+-        if (!(blockEntity instanceof final BracketedKineticBlockEntity kinetic)) {
+-            return;
+-        }
+-
+-        final BlockState state = kinetic.getBlockState();
+-        final Direction.Axis axis = KineticBlockEntityRenderer.getRotationAxisOf(kinetic);
+-        final Direction direction = Direction.fromAxisAndDirection(axis, Direction.AxisDirection.POSITIVE);
+-        final Color color = KineticBlockEntityRenderer.getColor(kinetic);
+-
+-        if (state.is(AllBlocks.LARGE_COGWHEEL)) {
+-            renderRotating(
+-                    kinetic,
+-                    CachedBuffers.partialFacingVertical(
+-                            AllPartialModels.SHAFTLESS_LARGE_COGWHEEL,
+-                            state,
+-                            direction
+-                    ),
+-                    KineticBlockEntityRenderer.getAngleForBe(
+-                            kinetic,
+-                            kinetic.getBlockPos(),
+-                            axis
+-                    ),
+-                    direction,
+-                    color,
+-                    poseStack,
+-                    bufferSource,
+-                    light
+-            );
+-            renderRotating(
+-                    kinetic,
+-                    CachedBuffers.partialFacingVertical(
+-                            AllPartialModels.COGWHEEL_SHAFT,
+-                            state,
+-                            direction
+-                    ),
+-                    KineticBlockEntityRenderer.getAngleForBe(
+-                            kinetic,
+-                            kinetic.getBlockPos(),
+-                            axis
+-                    ) + BracketedKineticBlockEntityRenderer.getShaftAngleOffset(
+-                            axis,
+-                            kinetic.getBlockPos()
+-                    ),
+-                    direction,
+-                    color,
+-                    poseStack,
+-                    bufferSource,
+-                    light
+-            );
+-            return;
+-        }
+-
+-        renderRotating(
+-                kinetic,
+-                CachedBuffers.block(KineticBlockEntityRenderer.KINETIC_BLOCK, state),
+-                KineticBlockEntityRenderer.getAngleForBe(
+-                        kinetic,
+-                        kinetic.getBlockPos(),
+-                        axis
+-                ),
+-                direction,
+-                color,
+-                poseStack,
+-                bufferSource,
+-                light
+-        );
+-    }
+-
+-    public static void renderBacktank(
+-            final BlockEntity blockEntity,
+-            final float partialTick,
+-            final PoseStack poseStack,
+-            final SubmitNodeCollector bufferSource,
+-            final int light,
+-            final int overlay
+-    ) {
+-        if (!(blockEntity instanceof final BacktankBlockEntity backtank)) {
+-            return;
+-        }
+-
+-        final BlockState state = backtank.getBlockState();
+-        final Direction.Axis axis = KineticBlockEntityRenderer.getRotationAxisOf(backtank);
+-        final Direction direction = Direction.fromAxisAndDirection(axis, Direction.AxisDirection.POSITIVE);
+-
+-        renderRotating(
+-                backtank,
+-                CachedBuffers.partial(BacktankRenderer.getShaftModel(state), state),
+-                KineticBlockEntityRenderer.getAngleForBe(
+-                        backtank,
+-                        backtank.getBlockPos(),
+-                        axis
+-                ),
+-                direction,
+-                KineticBlockEntityRenderer.getColor(backtank),
+-                poseStack,
+-                bufferSource,
+-                light
+-        );
+-
+-        final SuperByteBuffer cogs =
+-                CachedBuffers.partial(BacktankRenderer.getCogsModel(state), state);
+-        final float yRotation = Mth.DEG_TO_RAD * (
+-                180 + AngleHelper.horizontalAngle(
+-                        state.getValue(BacktankBlock.HORIZONTAL_FACING)
+-                )
+-        );
+-        final float cogRotation = AngleHelper.rad(
+-                backtank.getSpeed() / 4.0F
+-                        * AnimationTickHolder.getRenderTime(backtank.getLevel())
+-                        % 360
+-        );
+-
+-        cogs.center()
+-                .rotateY(yRotation)
+-                .uncenter();
+-        cogs.translate(0, 0.40625F, 0.6875F)
+-                .rotate(cogRotation, Direction.EAST)
+-                .translate(0, -0.40625F, -0.6875F);
+-        cogs.light(light)
+-                .submit(poseStack, bufferSource);
+-    }
+-
+-    private static void renderRotating(
+-            final KineticBlockEntity blockEntity,
+-            final SuperByteBuffer model,
+-            final float angle,
+-            final Direction direction,
+-            final Color color,
+-            final PoseStack poseStack,
+-            final SubmitNodeCollector collector,
+-            final int light
+-    ) {
+-        model.light(light)
+-                .rotateCentered(angle, direction)
+-                .color(color)
+-                .submit(poseStack, collector);
+-    }
+-}
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableCreateRenderContext.java b/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableCreateRenderContext.java
-index 0135a0f..871d745 100644
+index 0135a0f..24459b2 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableCreateRenderContext.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableCreateRenderContext.java
-@@ -1,7 +1,9 @@
+@@ -1,13 +1,8 @@
  package dev.simulated_team.simulated.compat.create;
 
+-/**
+- * Marks Create renderer extraction performed by Sable's immediate Sodium pass.
+- *
+- * <p>Create normally skips most block-entity renderers when Flywheel owns the
+- * corresponding visual. Flywheel's visual is positioned in plot space, though,
+- * while this pass applies the moving sublevel transform. The immediate fallback
+- * therefore has to behave as if visualization support were unavailable.</p>
+- */
 +import java.util.function.Supplier;
 +
- /**
-- * Marks Create renderer extraction performed by Sable's immediate Sodium pass.
-+ * Marks visibility and extraction for Create renderers on moving plots.
-  *
-  * <p>Create normally skips most block-entity renderers when Flywheel owns the
-  * corresponding visual. Flywheel's visual is positioned in plot space, though,
-@@ -20,10 +22,17 @@ public final class SableCreateRenderContext {
++/** Only FULL renderer calls should see visualization disabled; residuals need it enabled. */
+ public final class SableCreateRenderContext {
+     private static final ThreadLocal<Boolean> ACTIVE =
+             ThreadLocal.withInitial(() -> false);
+@@ -19,11 +14,11 @@ public final class SableCreateRenderContext {
+         return ACTIVE.get();
      }
 
-     public static void run(final Runnable action) {
-+        call(() -> {
-+            action.run();
-+            return null;
-+        });
-+    }
-+
+-    public static void run(final Runnable action) {
 +    public static <T> T call(final Supplier<T> action) {
          final boolean previous = ACTIVE.get();
          ACTIVE.set(true);
@@ -2549,48 +3255,264 @@ index 0135a0f..871d745 100644
          } finally {
              if (previous) {
                  ACTIVE.set(true);
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableSubLevelRendererCompat.java b/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableSubLevelRendererCompat.java
+deleted file mode 100644
+index 90ef0e8..0000000
+--- a/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SableSubLevelRendererCompat.java
++++ /dev/null
+@@ -1,75 +0,0 @@
+-package dev.simulated_team.simulated.compat.create;
+-
+-import com.mojang.blaze3d.vertex.PoseStack;
+-import net.minecraft.client.Minecraft;
+-import net.minecraft.client.renderer.SubmitNodeCollector;
+-import net.minecraft.world.level.block.entity.BlockEntity;
+-import net.minecraft.world.level.block.entity.BlockEntityType;
+-import org.slf4j.Logger;
+-
+-import java.lang.reflect.Method;
+-import java.lang.reflect.Proxy;
+-
+-/**
+- * Registers explicitly selected legacy block-entity renderers with Sable
+- * without creating a compile-time dependency on Sable's newer client API.
+- *
+- * <p>The callback hands the renderer a {@link SubmitNodeCollector}, the 26.3
+- * replacement for the 1.21 {@code SubmitNodeCollector}; legacy renderers that still
+- * draw through a {@code SubmitNodeCollector} are adapted through
+- * the 26.3 submit-node path directly so their geometry reaches the frame graph.</p>
+- */
+-public final class SableSubLevelRendererCompat {
+-    private SableSubLevelRendererCompat() {
+-    }
+-
+-    public static void registerLegacyRenderers(final Logger logger, final BlockEntityType<?>... blockEntityTypes) {
+-        try {
+-            final Class<?> registry = Class.forName("dev.ryanhcode.sable.api.client.SubLevelBlockEntityRenderRegistry");
+-            final Class<?> rendererType = Class.forName("dev.ryanhcode.sable.api.client.SubLevelBlockEntityRenderRegistry$Renderer");
+-            final Method register = registry.getMethod("register", BlockEntityType.class, rendererType);
+-
+-            for (final BlockEntityType<?> blockEntityType : blockEntityTypes) {
+-                registerLegacyRenderer(register, rendererType, blockEntityType);
+-            }
+-        } catch (final ReflectiveOperationException e) {
+-            logger.debug("Sable immediate block-entity renderer hook is unavailable", e);
+-        }
+-    }
+-
+-    private static void registerLegacyRenderer(final Method register, final Class<?> rendererType,
+-                                               final BlockEntityType<?> blockEntityType)
+-            throws ReflectiveOperationException {
+-        final Object proxy = Proxy.newProxyInstance(
+-                SableSubLevelRendererCompat.class.getClassLoader(),
+-                new Class<?>[]{rendererType},
+-                (ignoredProxy, method, args) -> {
+-                    if ("render".equals(method.getName()) && args != null && args.length == 6) {
+-                        renderRegisteredLegacyRenderer(
+-                                (BlockEntity) args[0],
+-                                (float) args[1],
+-                                (PoseStack) args[2],
+-                                (SubmitNodeCollector) args[3],
+-                                (int) args[4],
+-                                (int) args[5]
+-                        );
+-                    }
+-                    return null;
+-                }
+-        );
+-        register.invoke(null, blockEntityType, proxy);
+-    }
+-
+-    @SuppressWarnings({"rawtypes", "unchecked"})
+-    private static void renderRegisteredLegacyRenderer(final BlockEntity blockEntity, final float partialTick,
+-                                                       final PoseStack poseStack, final SubmitNodeCollector collector,
+-                                                       final int light, final int overlay) {
+-        final Object registeredRenderer = Minecraft.getInstance()
+-                .getBlockEntityRenderDispatcher()
+-                .getRenderer(blockEntity);
+-        if (registeredRenderer instanceof final SmartBlockEntityRenderer<?> renderer) {
+-            ((SmartBlockEntityRenderer) renderer).renderExplicitlyInSubLevel(
+-                    blockEntity, partialTick, poseStack, collector, light, overlay);
+-        }
+-    }
+-}
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SmartBlockEntityRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SmartBlockEntityRenderer.java
-index f9581ae..d994220 100644
+index f9581ae..a96180f 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SmartBlockEntityRenderer.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/compat/create/SmartBlockEntityRenderer.java
-@@ -1,6 +1,7 @@
- package dev.simulated_team.simulated.compat.create;
+@@ -15,7 +15,6 @@ public class SmartBlockEntityRenderer<T extends net.minecraft.world.level.block.
+         implements BlockEntityRenderer<T, SmartBlockEntityRenderer.RenderState<T>> {
+     private final com.zurrtum.create.client.foundation.blockEntity.renderer.SmartBlockEntityRenderer<com.zurrtum.create.foundation.blockEntity.SmartBlockEntity,
+             com.zurrtum.create.client.foundation.blockEntity.renderer.SmartBlockEntityRenderer.SmartRenderState> createRenderer;
+-    private boolean renderingInSubLevel;
 
- import com.mojang.blaze3d.vertex.PoseStack;
-+import dev.ryanhcode.sable.Sable;
- import net.minecraft.client.renderer.SubmitNodeCollector;
- import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
- import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
-@@ -34,6 +35,7 @@ public class SmartBlockEntityRenderer<T extends net.minecraft.world.level.block.
-             createRenderer.extractRenderState(smartBlockEntity, state.createState, partialTicks, cameraPos, crumblingOverlay);
-         }
-         state.blockEntity = blockEntity;
-+        state.inSubLevel = Sable.HELPER.getContaining(blockEntity) != null;
-         state.partialTicks = partialTicks;
+     public SmartBlockEntityRenderer(final BlockEntityRendererProvider.Context context) {
+         createRenderer = new com.zurrtum.create.client.foundation.blockEntity.renderer.SmartBlockEntityRenderer<>(context);
+@@ -57,25 +56,6 @@ public class SmartBlockEntityRenderer<T extends net.minecraft.world.level.block.
+                               final SubmitNodeCollector bufferSource, final int light, final int overlay) {
      }
 
-@@ -46,7 +48,13 @@ public class SmartBlockEntityRenderer<T extends net.minecraft.world.level.block.
+-    /**
+-     * Runs only when an individual block-entity type has opted into Sable's
+-     * immediate moving-sublevel renderer.
+-     */
+-    public final void renderExplicitlyInSubLevel(final T blockEntity, final float partialTicks, final PoseStack poseStack,
+-                                                 final SubmitNodeCollector bufferSource, final int light, final int overlay) {
+-        final boolean previous = renderingInSubLevel;
+-        renderingInSubLevel = true;
+-        try {
+-            renderSafe(blockEntity, partialTicks, poseStack, bufferSource, light, overlay);
+-        } finally {
+-            renderingInSubLevel = previous;
+-        }
+-    }
+-
+-    protected final boolean isRenderingInSubLevel() {
+-        return renderingInSubLevel;
+-    }
+-
+     public boolean shouldRenderOffScreen(final T blockEntity) {
+         return shouldRenderOffScreen();
+     }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/compat/flywheel/PlotScenes.java b/simulated/src/main/java/dev/simulated_team/simulated/compat/flywheel/PlotScenes.java
+new file mode 100644
+index 0000000..11b4a12
+--- /dev/null
++++ b/simulated/src/main/java/dev/simulated_team/simulated/compat/flywheel/PlotScenes.java
+@@ -0,0 +1,91 @@
++package dev.simulated_team.simulated.compat.flywheel;
++
++import com.zurrtum.create.client.flywheel.api.visualization.SceneProvider;
++import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
++import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
++import dev.ryanhcode.sable.sublevel.render.PlotBlockEntities;
++import dev.ryanhcode.sable.sublevel.render.PlotBlockEntities.Decision;
++import dev.simulated_team.simulated.compat.create.SableCreateRenderContext;
++import net.minecraft.client.multiplayer.ClientLevel;
++import net.minecraft.client.renderer.state.level.CameraRenderState;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import org.joml.Matrix4d;
++
++import java.util.ArrayList;
++import java.util.List;
++import java.util.function.Supplier;
++
++/** No level or frame state lives on the adapter; ownership belongs to the level's manager. */
++public final class PlotScenes implements SceneProvider, PlotBlockEntities.Adapter {
++    private PlotScenes() {}
++
++    public static void register() {
++        var adapter = new PlotScenes();
++        VisualizationManagerImpl.registerSceneProvider(adapter);
++        PlotBlockEntities.registerAdapter(adapter);
++    }
++
++    @Override
++    public boolean contains(Level level, BlockPos pos) {
++        var container = SubLevelContainer.getContainer(level);
++        return container != null && container.inBounds(pos);
++    }
++
++    @Override
++    public boolean fallbackActive() {
++        return SableCreateRenderContext.isActive();
++    }
++
++    @Override
++    public <T> T fullRenderer(Supplier<T> action) {
++        return SableCreateRenderContext.call(action);
++    }
++
++    @Override
++    public PlotBlockEntities.Ownership prepare(ClientLevel level, CameraRenderState camera, float partialTick) {
++        var owners = VisualizationManagerImpl.prepareScenes(level, camera, partialTick);
++        if (owners.isEmpty()) return PlotBlockEntities.Ownership.NONE;
++        return entity -> {
++            var skip = owners.get(entity);
++            if (skip == null) return Decision.FULL;
++            return skip ? Decision.SUPPRESS : Decision.RESIDUAL;
++        };
++    }
++
++    @Override
++    public List<Scene> capture(ClientLevel level, float partialTick) {
++        var container = SubLevelContainer.getContainer(level);
++        if (container == null || container.getAllSubLevels().isEmpty()) return List.of();
++        var scenes = new ArrayList<Scene>();
++        for (var body : container.getAllSubLevels()) {
++            if (body.isRemoved()) continue;
++            var plot = body.getPlot();
++            // Publish even for plots containing just a contraption and no BE visuals.
++            var pose = body.captureRenderPose(partialTick);
++            var center = plot.getCenterBlock();
++            var pivot = pose.rotationPoint();
++            var matrix = new Matrix4d().translation(pose.position()).rotate(pose.orientation()).scale(pose.scale())
++                    .translate(center.getX() - pivot.x(), center.getY() - pivot.y(), center.getZ() - pivot.z());
++            var chunks = new ArrayList<Long>();
++            var members = new ArrayList<BlockEntity>();
++            for (var holder : plot.getLoadedChunks()) {
++                var chunk = holder.getChunk();
++                if (container.getChunkHolder(chunk.getPos()) != holder) continue;
++                chunks.add(chunk.getPos().pack());
++                // The live chunk map is authoritative, not the visible BER candidate index or a queue add.
++                for (var entry : chunk.getBlockEntities().entrySet()) {
++                    var entity = entry.getValue();
++                    if (entity.isRemoved() || entity.getLevel() != level || !entry.getKey().equals(entity.getBlockPos())) continue;
++                    var breaking = level.destructionProgress().get(entry.getKey().asLong());
++                    if (breaking == null || breaking.isEmpty()) members.add(entity);
++                }
++            }
++            scenes.add(new Scene(container.getLightingSceneId(body), body.renderGeneration(), center, plot.getCenterChunk(),
++                    body.getLatestSkyLightScale() / 15f, matrix, plot.getChunkMin(), plot.getChunkMax(),
++                    List.copyOf(chunks), List.copyOf(members)));
++        }
++        return List.copyOf(scenes);
++    }
++}
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/compat/flywheel/SubLevelEmbedding.java b/simulated/src/main/java/dev/simulated_team/simulated/compat/flywheel/SubLevelEmbedding.java
+deleted file mode 100644
+index 17a4536..0000000
+--- a/simulated/src/main/java/dev/simulated_team/simulated/compat/flywheel/SubLevelEmbedding.java
++++ /dev/null
+@@ -1,10 +0,0 @@
+-package dev.simulated_team.simulated.compat.flywheel;
+-
+-import java.util.Collections;
+-
+-/** Fabric-side placeholder for the unavailable Flywheel embedding record. */
+-public final class SubLevelEmbedding {
+-    public Iterable<?> blockEntities() {
+-        return Collections.emptyList();
+-    }
+-}
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/analog_transmission/AnalogTransmissionRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/analog_transmission/AnalogTransmissionRenderer.java
+index ad6bf05..72a6a0b 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/analog_transmission/AnalogTransmissionRenderer.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/analog_transmission/AnalogTransmissionRenderer.java
+@@ -23,7 +23,7 @@ public class AnalogTransmissionRenderer extends KineticBlockEntityRenderer<Analo
+
+     @Override
+     protected void renderSafe(final AnalogTransmissionBlockEntity be, final float partialTicks, final PoseStack ms, final SubmitNodeCollector buffer, final int light, final int overlay) {
+-        if (VisualizationManager.supportsVisualization(be.getLevel()) && !isRenderingInSubLevel()) {
++        if (VisualizationManager.supportsVisualization(be.getLevel())) {
              return;
          }
 
--        renderSafe(state.blockEntity, state.partialTicks, poseStack, queue, state.lightCoords, OverlayTexture.NO_OVERLAY);
-+        // Sable submits plot block entities through the normal dispatcher. Flywheel's terrain
-+        // visuals cannot replace the animated parts under the plot transform.
-+        if (state.inSubLevel) {
-+            renderExplicitlyInSubLevel(state.blockEntity, state.partialTicks, poseStack, queue, state.lightCoords, OverlayTexture.NO_OVERLAY);
-+        } else {
-+            renderSafe(state.blockEntity, state.partialTicks, poseStack, queue, state.lightCoords, OverlayTexture.NO_OVERLAY);
-+        }
-     }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/auger_shaft/AugerShaftRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/auger_shaft/AugerShaftRenderer.java
+index 13574d6..a234015 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/auger_shaft/AugerShaftRenderer.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/auger_shaft/AugerShaftRenderer.java
+@@ -27,7 +27,7 @@ public class AugerShaftRenderer extends KineticBlockEntityRenderer<AugerShaftBlo
+                               final int light, final int overlay) {
+         final BlockState state = this.getRenderedBlockState(be);
 
-     protected boolean shouldSkipLegacyRender(final T blockEntity) {
-@@ -90,5 +98,6 @@ public class SmartBlockEntityRenderer<T extends net.minecraft.world.level.block.
-                 new com.zurrtum.create.client.foundation.blockEntity.renderer.SmartBlockEntityRenderer.SmartRenderState();
-         private T blockEntity;
-         private float partialTicks;
-+        private boolean inSubLevel;
-     }
- }
+-        if (isRenderingInSubLevel() || !VisualizationManager.supportsVisualization(be.getLevel())) {
++        if (!VisualizationManager.supportsVisualization(be.getLevel())) {
+             final RenderType type = RenderTypes.solidMovingBlock();
+             renderRotatingBuffer(be, this.getRotatedModel(be, state), ms, buffer, light);
+         }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java
 index 58ae01e..2b7f643 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/docking_connector/DockingConnectorBlock.java
@@ -3047,19 +3969,6 @@ index 3c515a4..0b3cfaa 100644
      }
 
      @Override
-diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/gimbal_sensor/GimbalSensorRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/gimbal_sensor/GimbalSensorRenderer.java
-index 23851b8..5aad270 100644
---- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/gimbal_sensor/GimbalSensorRenderer.java
-+++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/gimbal_sensor/GimbalSensorRenderer.java
-@@ -29,7 +29,7 @@ public class GimbalSensorRenderer extends SafeBlockEntityRenderer<GimbalSensorBl
-     protected void renderSafe(final GimbalSensorBlockEntity be, final float partialTicks, final PoseStack ms, final SubmitNodeCollector buffer, final int light, final int overlay) {
-         FilteringRenderer.renderOnBlockEntity(be, partialTicks, ms, buffer, light, overlay);
-
--        if (VisualizationManager.supportsVisualization(be.getLevel())) {
-+        if (VisualizationManager.supportsVisualization(be.getLevel()) && !isRenderingInSubLevel()) {
-             return;
-         }
-
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/merging_glue/MergingGlueBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/merging_glue/MergingGlueBlockEntity.java
 index 47cf4e7..93d622c 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/merging_glue/MergingGlueBlockEntity.java
@@ -3146,7 +4055,7 @@ index e38ec4e..cfb5e87 100644
          }
 
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java
-index eb8120b..5b67cea 100644
+index eb8120b..39bc753 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/nav_table/NavTableRenderer.java
 @@ -14,10 +14,10 @@ import com.zurrtum.create.client.catnip.render.CachedBuffers;
@@ -3162,6 +4071,15 @@ index eb8120b..5b67cea 100644
  import net.minecraft.world.item.ItemDisplayContext;
  import net.minecraft.world.item.ItemStack;
  import net.minecraft.world.level.block.state.BlockState;
+@@ -43,7 +43,7 @@ public class NavTableRenderer extends SmartBlockEntityRenderer<NavTableBlockEnti
+
+         // Render Redstone Indicators
+         final float arrowAngle = (float) (navBE.getClientTargetAngle(partialTicks) - Math.PI / 2);
+-        if (isRenderingInSubLevel() || !VisualizationManager.supportsVisualization(navBE.getLevel())) {
++        if (!VisualizationManager.supportsVisualization(navBE.getLevel())) {
+             ms.pushPose();
+             ms.translate(0, -0.5, 0);
+             final Vector3f logicalDirectionF = new Vector3f();
 @@ -76,11 +76,12 @@ public class NavTableRenderer extends SmartBlockEntityRenderer<NavTableBlockEnti
              ms.popPose();
          }
@@ -3723,6 +4641,19 @@ index 3778615..b71a986 100644
      @Override
      protected void read(final CompoundTag compound, final HolderLookup.Provider registries, final boolean clientPacket) {
          this.distanceToClosest = compound.getDoubleOr("DistanceToClosest", 0);
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/modulating_receiver/ModulatingLinkedReceiverRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/modulating_receiver/ModulatingLinkedReceiverRenderer.java
+index b20e1bb..3b06cec 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/modulating_receiver/ModulatingLinkedReceiverRenderer.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/modulating_receiver/ModulatingLinkedReceiverRenderer.java
+@@ -31,7 +31,7 @@ public class ModulatingLinkedReceiverRenderer extends SmartBlockEntityRenderer<M
+     protected void renderSafe(final ModulatingLinkedReceiverBlockEntity be, final float partialTicks, final PoseStack ms, final SubmitNodeCollector bufferSource, final int light, final int overlay) {
+         super.renderSafe(be, partialTicks, ms, bufferSource, light, overlay);
+
+-        if (VisualizationManager.supportsVisualization(be.getLevel()) && !isRenderingInSubLevel()) {
++        if (VisualizationManager.supportsVisualization(be.getLevel())) {
+             return;
+         }
+
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
 index 5f83112..9c68078 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
@@ -3833,6 +4764,19 @@ index 238facb..300f972 100644
          effectiveAngle = rawAngle;
          if (HoldInteractionManager.unblockedShift()) {
              effectiveAngle = Mth.clamp(Math.round(effectiveAngle / 45) * 45, -blockEntity.angleInput.getValue(), blockEntity.angleInput.getValue());
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelRenderer.java
+index d88e304..7cb5e1f 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelRenderer.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelRenderer.java
+@@ -48,7 +48,7 @@ public class SteeringWheelRenderer extends KineticBlockEntityRenderer<SteeringWh
+     @Override
+     protected void renderSafe(final SteeringWheelBlockEntity be, final float partialTicks, final PoseStack ms, final SubmitNodeCollector buffer,
+                               final int light, final int overlay) {
+-        if (VisualizationManager.supportsVisualization(be.getLevel()) && !isRenderingInSubLevel()) {
++        if (VisualizationManager.supportsVisualization(be.getLevel())) {
+             return;
+         }
+
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java
 index d885651..870bcfc 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java
@@ -3918,6 +4862,19 @@ index d885651..870bcfc 100644
                  SimBlocks.SWIVEL_BEARING_LINK_BLOCK.get().withBlockEntityDo(this.level, platePos, SwivelBearingPlateBlockEntity::beforeAssembly);
                  this.getLevel().setBlock(platePos, Blocks.AIR.defaultBlockState(), 2);
              }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingRenderer.java
+index fb43a29..07c3f99 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingRenderer.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingRenderer.java
+@@ -23,7 +23,7 @@ public class SwivelBearingRenderer extends KineticBlockEntityRenderer<SwivelBear
+
+     @Override
+     protected void renderSafe(final SwivelBearingBlockEntity be, final float partialTicks, final PoseStack ms, final SubmitNodeCollector buffer, final int light, final int overlay) {
+-        if (VisualizationManager.supportsVisualization(be.getLevel()) && !isRenderingInSubLevel()) {
++        if (VisualizationManager.supportsVisualization(be.getLevel())) {
+             return;
+         }
+
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/link_block/SwivelBearingPlateBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/link_block/SwivelBearingPlateBlockEntity.java
 index b4171cd..5579e9b 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/link_block/SwivelBearingPlateBlockEntity.java
@@ -3931,6 +4888,32 @@ index b4171cd..5579e9b 100644
              this.getLevel().destroyBlock(this.parent, false);
          }
      }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/throttle_lever/ThrottleLeverRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/throttle_lever/ThrottleLeverRenderer.java
+index 3db5248..f9bae21 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/throttle_lever/ThrottleLeverRenderer.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/throttle_lever/ThrottleLeverRenderer.java
+@@ -66,7 +66,7 @@ public class ThrottleLeverRenderer extends SafeBlockEntityRenderer<ThrottleLever
+             angle = -angle;
+         }
+
+-        if (isRenderingInSubLevel() || !VisualizationManager.supportsVisualization(be.getLevel())) {
++        if (!VisualizationManager.supportsVisualization(be.getLevel())) {
+
+             final SuperByteBuffer handle = CachedBuffers.partial(SimPartialModels.THROTTLE_LEVER_HANDLE, leverState);
+             final SuperByteBuffer button = CachedBuffers.partial(SimPartialModels.THROTTLE_LEVER_BUTTON, leverState);
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/torsion_spring/TorsionSpringRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/torsion_spring/TorsionSpringRenderer.java
+index 90bc78e..b3ce883 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/torsion_spring/TorsionSpringRenderer.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/torsion_spring/TorsionSpringRenderer.java
+@@ -24,7 +24,7 @@ public class TorsionSpringRenderer extends KineticBlockEntityRenderer<TorsionSpr
+
+     @Override
+     protected void renderSafe(final TorsionSpringBlockEntity be, final float partialTicks, final PoseStack ms, final SubmitNodeCollector buffer, final int light, final int overlay) {
+-        if (VisualizationManager.supportsVisualization(be.getLevel()) && !isRenderingInSubLevel()) {
++        if (VisualizationManager.supportsVisualization(be.getLevel())) {
+             return;
+         }
+
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/end_sea/EndSeaRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/end_sea/EndSeaRenderer.java
 index 1242778..d71c4ca 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/end_sea/EndSeaRenderer.java
@@ -5564,57 +6547,32 @@ index 51fa29e..dde515b 100644
      }
  }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/KineticBlockEntityRendererMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/KineticBlockEntityRendererMixin.java
-index 8aceee3..de8267a 100644
+deleted file mode 100644
+index 8aceee3..0000000
 --- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/KineticBlockEntityRendererMixin.java
-+++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/KineticBlockEntityRendererMixin.java
-@@ -1,39 +1,50 @@
- package dev.simulated_team.simulated.mixin.sable_render;
-
- import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++++ /dev/null
+@@ -1,39 +0,0 @@
+-package dev.simulated_team.simulated.mixin.sable_render;
+-
+-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 -import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 -import com.llamalad7.mixinextras.sugar.Local;
 -import com.zurrtum.create.client.content.kinetics.base.KineticBlockEntityRenderer;
 -import com.zurrtum.create.client.flywheel.api.visualization.VisualizationManager;
-+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
-+import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
- import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
- import dev.ryanhcode.sable.Sable;
+-import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
+-import dev.ryanhcode.sable.Sable;
 -import net.minecraft.world.level.LevelAccessor;
-+import dev.ryanhcode.sable.sublevel.ClientSubLevel;
-+import dev.simulated_team.simulated.compat.create.PlotKinetics;
-+import dev.simulated_team.simulated.compat.create.SableCreateRenderContext;
-+import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
-+import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
-+import net.minecraft.client.renderer.feature.ModelFeatureRenderer.CrumblingOverlay;
-+import net.minecraft.world.level.block.entity.BlockEntity;
- import org.spongepowered.asm.mixin.Mixin;
- import org.spongepowered.asm.mixin.injection.At;
-+import org.spongepowered.asm.mixin.injection.Inject;
-+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-
+-import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.injection.At;
+-
 -/**
 - * Flywheel visualizes block entities from the parent client level at their
 - * plot-space positions. Sable renders sublevels with a separate transform, so
 - * those visuals cannot replace Create's block-entity renderer there.
 - */
 -@Mixin(KineticBlockEntityRenderer.class)
-+// Bracketed shafts, cogs and gearboxes don't inherit KineticBlockEntityRenderer.
-+@Mixin(BlockEntityRenderDispatcher.class)
- public class KineticBlockEntityRendererMixin {
-+    @Inject(method = "tryExtractRenderState", cancellable = true, at = @At(value = "INVOKE",
-+            target = "Lnet/minecraft/client/renderer/blockentity/BlockEntityRenderer;createRenderState()Lnet/minecraft/client/renderer/blockentity/state/BlockEntityRenderState;"))
-+    private void simulated$instance(BlockEntity entity, float partialTick, CrumblingOverlay cracks, boolean offScreen,
-+                                    CallbackInfoReturnable<BlockEntityRenderState> cir) {
-+        if (cracks != null || !(entity instanceof KineticBlockEntity kinetic) || !PlotKinetics.supports(kinetic)) return;
-+        if (!(Sable.HELPER.getContaining(entity) instanceof ClientSubLevel body)) return;
-+        var manager = VisualizationManagerImpl.get(entity.getLevel());
-+        if (manager instanceof PlotKinetics.Owner owner) {
-+            owner.simulated$kinetics().include(body, kinetic);
-+            cir.setReturnValue(null);
-+        }
-+    }
-+
-
+-public class KineticBlockEntityRendererMixin {
+-
 -    @WrapOperation(
 -            method = "extractRenderState",
 -            at = @At(
@@ -5629,400 +6587,59 @@ index 8aceee3..de8267a 100644
 -    ) {
 -        if (Sable.HELPER.getContaining(blockEntity) != null) {
 -            return false;
-+    // Visibility runs before createRenderState. In particular Flywheel normally
-+    // rejects every belt segment except the controller at that point.
-+    @WrapMethod(method = "tryExtractRenderState")
-+    private BlockEntityRenderState simulated$extract(BlockEntity entity, float partialTick, CrumblingOverlay cracks,
-+                                                     boolean offScreen, Operation<BlockEntityRenderState> original) {
-+        if (entity instanceof KineticBlockEntity kinetic && entity.hasLevel()
-+                && Sable.HELPER.getContaining(entity) instanceof ClientSubLevel
-+                && (cracks != null || !PlotKinetics.supports(kinetic)
-+                    || VisualizationManagerImpl.get(entity.getLevel()) == null)) {
-+            return SableCreateRenderContext.call(() -> original.call(entity, partialTick, cracks, offScreen));
-         }
+-        }
 -        return original.call(level);
-+        return original.call(entity, partialTick, cracks, offScreen);
-     }
- }
-diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/PlotKinetics.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/PlotKinetics.java
-new file mode 100644
-index 0000000..79282df
---- /dev/null
-+++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/PlotKinetics.java
-@@ -0,0 +1,307 @@
-+// Keep the runtime helper outside the reserved mixin package.
-+package dev.simulated_team.simulated.compat.create;
-+
-+import com.zurrtum.create.client.content.kinetics.base.RotatingInstance;
-+import com.zurrtum.create.client.content.kinetics.gearbox.GearboxVisual;
-+import com.zurrtum.create.client.content.kinetics.simpleRelays.BracketedKineticBlockEntityVisual;
-+import com.zurrtum.create.client.flywheel.api.visual.BlockEntityVisual;
-+import com.zurrtum.create.client.flywheel.api.visual.Effect;
-+import com.zurrtum.create.client.flywheel.api.visual.EffectVisual;
-+import com.zurrtum.create.client.flywheel.api.visual.LightUpdatedVisual;
-+import com.zurrtum.create.client.flywheel.api.visual.ShaderLightVisual;
-+import com.zurrtum.create.client.flywheel.api.visual.TickableVisual;
-+import com.zurrtum.create.client.flywheel.api.visual.DynamicVisual;
-+import com.zurrtum.create.client.flywheel.api.visualization.VisualEmbedding;
-+import com.zurrtum.create.client.flywheel.api.visualization.VisualizationContext;
-+import com.zurrtum.create.client.flywheel.impl.visualization.VisualManagerImpl;
-+import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
-+import com.zurrtum.create.client.flywheel.lib.visual.SimpleDynamicVisual;
-+import com.zurrtum.create.client.flywheel.lib.visual.SimpleTickableVisual;
-+import com.zurrtum.create.content.kinetics.base.KineticBlockEntity;
-+import com.zurrtum.create.content.kinetics.gearbox.GearboxBlockEntity;
-+import com.zurrtum.create.content.kinetics.simpleRelays.BracketedKineticBlockEntity;
-+import dev.ryanhcode.sable.sublevel.ClientSubLevel;
-+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-+import net.minecraft.core.BlockPos;
-+import net.minecraft.core.SectionPos;
-+import net.minecraft.util.LightCoordsUtil;
-+import net.minecraft.world.level.Level;
-+import net.minecraft.world.level.block.state.BlockState;
-+import org.joml.Matrix3f;
-+import org.joml.Matrix4f;
-+import org.joml.Quaternionf;
-+import org.joml.Vector3d;
-+
-+import java.util.IdentityHashMap;
-+import java.util.Map;
-+import java.util.Objects;
-+
-+/** A manager owns the effects; Flywheel owns and recreates their visuals on origin changes. */
-+public final class PlotKinetics {
-+    public interface Owner {
-+        PlotKinetics simulated$kinetics();
-+    }
-+
-+    private final Map<ClientSubLevel, Plot> plots = new IdentityHashMap<>();
-+
-+    public static boolean supports(KineticBlockEntity entity) {
-+        return entity instanceof BracketedKineticBlockEntity || entity instanceof GearboxBlockEntity;
-+    }
-+
-+    public void include(ClientSubLevel body, KineticBlockEntity entity) {
-+        Plot plot = plots.computeIfAbsent(body, Plot::new);
-+        plot.samples.computeIfAbsent(entity, ignored -> new Sample()).visible = true;
-+        plot.visible = true;
-+    }
-+
-+    public boolean prepare(VisualizationManagerImpl manager, float partialTick) {
-+        if (plots.isEmpty()) return false;
-+        boolean changed = false;
-+        boolean createsInstances = false;
-+        var iterator = plots.values().iterator();
-+        while (iterator.hasNext()) {
-+            Plot plot = iterator.next();
-+            if (!plot.visible) {
-+                manager.effects().queueRemove(plot);
-+                changed = true;
-+                iterator.remove();
-+                continue;
-+            }
-+            createsInstances |= plot.capture(partialTick);
-+            if (!plot.queued) {
-+                manager.effects().queueAdd(plot);
-+                plot.queued = true;
-+                changed = true;
-+            }
-+        }
-+        // Origin changes recreate existing visuals but skip normal transaction processing.
-+        if (changed && manager.getEngineImpl() != null && manager.effects() instanceof VisualManagerImpl<?, ?> effects) {
-+            effects.processQueue(manager.getEngineImpl().createVisualizationContext(), partialTick);
-+        }
-+        return createsInstances;
-+    }
-+
-+    public boolean hasPlots() {
-+        return !plots.isEmpty();
-+    }
-+
-+    public int instanceCount() {
-+        return plots.values().stream().mapToInt(plot -> plot.instances).sum();
-+    }
-+
-+    public void clear() {
-+        plots.clear();
-+    }
-+
-+    private static final class Sample {
-+        final BlockPos.MutableBlockPos world = new BlockPos.MutableBlockPos();
-+        BlockState state;
-+        boolean visible;
-+        int light = -1;
-+    }
-+
-+    private static final class Plot implements Effect {
-+        final ClientSubLevel body;
-+        final BlockPos origin;
-+        final Map<KineticBlockEntity, Sample> samples = new IdentityHashMap<>();
-+        final Vector3d center = new Vector3d();
-+        final BlockPos.MutableBlockPos world = new BlockPos.MutableBlockPos();
-+        boolean visible;
-+        volatile boolean lightDirty;
-+        final Vector3d position = new Vector3d();
-+        final Matrix4f transform = new Matrix4f();
-+        final BlockPos.MutableBlockPos min = new BlockPos.MutableBlockPos();
-+        final BlockPos.MutableBlockPos max = new BlockPos.MutableBlockPos();
-+        boolean queued;
-+        volatile int instances;
-+
-+        Plot(ClientSubLevel body) {
-+            this.body = body;
-+            origin = body.getPlot().getCenterBlock();
-+        }
-+
-+        @Override
-+        public Level level() {
-+            return body.getLevel();
-+        }
-+
-+        // Read Sable's mutable interpolated pose and parent lighting on the client thread.
-+        boolean capture(float partialTick) {
-+            var pose = body.renderPose(partialTick);
-+            var pivot = pose.rotationPoint();
-+            var scale = pose.scale();
-+            position.set(pose.position());
-+            transform.rotation(new Quaternionf(pose.orientation()))
-+                    .scale((float) scale.x(), (float) scale.y(), (float) scale.z())
-+                    .translate((float) (origin.getX() - pivot.x()), (float) (origin.getY() - pivot.y()),
-+                            (float) (origin.getZ() - pivot.z()));
-+            visible = false;
-+            boolean createsInstances = false;
-+            boolean relight = lightDirty;
-+            lightDirty = false;
-+            min.set(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE);
-+            max.set(Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE);
-+            var iterator = samples.entrySet().iterator();
-+            while (iterator.hasNext()) {
-+                var entry = iterator.next();
-+                var sample = entry.getValue();
-+                if (!sample.visible) {
-+                    iterator.remove();
-+                    continue;
-+                }
-+                sample.visible = false;
-+                var entity = entry.getKey();
-+                if (sample.state != entity.getBlockState()) {
-+                    sample.state = entity.getBlockState();
-+                    createsInstances = true;
-+                }
-+                var pos = entity.getBlockPos();
-+                pose.transformPosition(center.set(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5));
-+                world.set(center.x, center.y, center.z);
-+                if (relight || sample.light == -1 || !sample.world.equals(world)) {
-+                    sample.world.set(world);
-+                    sample.light = LightCoordsUtil.getLightCoords(level(), world);
-+                }
-+                // Include the rotating geometry and one block for smooth light sampling.
-+                min.set(Math.min(min.getX(), (world.getX() - 2) >> 4), Math.min(min.getY(), (world.getY() - 2) >> 4),
-+                        Math.min(min.getZ(), (world.getZ() - 2) >> 4));
-+                max.set(Math.max(max.getX(), (world.getX() + 2) >> 4), Math.max(max.getY(), (world.getY() + 2) >> 4),
-+                        Math.max(max.getZ(), (world.getZ() + 2) >> 4));
-+            }
-+            return createsInstances;
-+        }
-+
-+        @Override
-+        public EffectVisual<?> visualize(VisualizationContext context, float partialTick) {
-+            return new Machinery(this, context, partialTick);
-+        }
-+    }
-+
-+    private static final class Machinery implements EffectVisual<Plot>, SimpleDynamicVisual,
-+            SimpleTickableVisual, ShaderLightVisual, LightUpdatedVisual {
-+        SectionCollector collector;
-+        long minSection, maxSection;
-+        final Plot plot;
-+        final VisualizationContext context;
-+        final VisualEmbedding embedding;
-+        final Map<KineticBlockEntity, Part> parts = new IdentityHashMap<>();
-+        final Matrix4f matrix = new Matrix4f();
-+        final Matrix3f normal = new Matrix3f();
-+
-+        Machinery(Plot plot, VisualizationContext context, float partialTick) {
-+            this.plot = plot;
-+            this.context = context;
-+            embedding = context.createEmbedding(plot.origin);
-+            try {
-+                update(partialTick);
-+            } catch (RuntimeException | Error failure) {
-+                delete();
-+                throw failure;
-+            }
-+        }
-+
-+        @Override
-+        public void updateLight(float partialTick) {
-+            // Light callbacks can run alongside beginFrame. Only capture reads the world.
-+            plot.lightDirty = true;
-+        }
-+
-+        @Override
-+        public void tick(TickableVisual.Context context) {
-+            for (Part part : parts.values()) {
-+                if (part.visual instanceof SimpleTickableVisual child) child.tick(context);
-+            }
-+        }
-+
-+        @Override
-+        public void setSectionCollector(SectionCollector collector) {
-+            this.collector = collector;
-+            trackSections();
-+        }
-+
-+        private void trackSections() {
-+            var min = plot.min;
-+            var max = plot.max;
-+            minSection = min.asLong();
-+            maxSection = max.asLong();
-+            var sections = new LongOpenHashSet();
-+            for (int x = min.getX(); x <= max.getX(); x++) {
-+                for (int y = min.getY(); y <= max.getY(); y++) {
-+                    for (int z = min.getZ(); z <= max.getZ(); z++) {
-+                        sections.add(SectionPos.asLong(x, y, z));
-+                    }
-+                }
-+            }
-+            collector.sections(sections);
-+        }
-+
-+        @Override
-+        public void beginFrame(DynamicVisual.Context ctx) {
-+            if (minSection != plot.min.asLong() || maxSection != plot.max.asLong()) trackSections();
-+            update(ctx.partialTick());
-+        }
-+
-+        @Override
-+        public void update(float partialTick) {
-+            var origin = context.renderOrigin();
-+            matrix.translation((float) (plot.position.x - origin.getX()), (float) (plot.position.y - origin.getY()),
-+                    (float) (plot.position.z - origin.getZ())).mul(plot.transform);
-+            embedding.transforms(matrix, matrix.normal(normal));
-+            var iterator = parts.entrySet().iterator();
-+            while (iterator.hasNext()) {
-+                var entry = iterator.next();
-+                var entity = entry.getKey();
-+                var sample = plot.samples.get(entity);
-+                if (sample == null || sample.state != entry.getValue().state) {
-+                    entry.getValue().visual.delete();
-+                    iterator.remove();
-+                }
-+            }
-+            plot.samples.forEach((entity, sample) -> {
-+                Part part = parts.get(entity);
-+                if (part == null) {
-+                    part = new Part(embedding, entity, partialTick);
-+                    parts.put(entity, part);
-+                }
-+                part.update(entity, sample.light, partialTick);
-+            });
-+            plot.instances = parts.size();
-+        }
-+
-+        @Override
-+        public void delete() {
-+            parts.values().forEach(part -> part.visual.delete());
-+            parts.clear();
-+            embedding.delete();
-+            plot.instances = 0;
-+        }
-+    }
-+
-+    private static final class Part {
-+        final BlockEntityVisual<?> visual;
-+        final BlockState state;
-+        BlockPos source;
-+        float speed;
-+        int light = -1;
-+
-+        Part(VisualEmbedding embedding, KineticBlockEntity entity, float partialTick) {
-+            state = entity.getBlockState();
-+            visual = entity instanceof GearboxBlockEntity gearbox ? new GearboxVisual(embedding, gearbox, partialTick)
-+                    : BracketedKineticBlockEntityVisual.create(embedding, (BracketedKineticBlockEntity) entity, partialTick);
-+            speed = entity.getSpeed();
-+            source = entity.source;
-+        }
-+
-+        void update(KineticBlockEntity entity, int brightness, float partialTick) {
-+            if (speed != entity.getSpeed() || !Objects.equals(source, entity.source)) {
-+                speed = entity.getSpeed();
-+                source = entity.source;
-+                visual.update(partialTick);
-+            }
-+            if (light != brightness) {
-+                light = brightness;
-+                visual.collectCrumblingInstances(instance -> ((RotatingInstance) instance).light(light).setChanged());
-+            }
-+        }
-+    }
-+}
+-    }
+-}
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/VisualizationManagerImplMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/VisualizationManagerImplMixin.java
-index 45adfc1..d3547e2 100644
+deleted file mode 100644
+index 45adfc1..0000000
 --- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/VisualizationManagerImplMixin.java
-+++ b/simulated/src/main/java/dev/simulated_team/simulated/mixin/sable_render/VisualizationManagerImplMixin.java
-@@ -1,7 +1,16 @@
- package dev.simulated_team.simulated.mixin.sable_render;
-
- import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
-+import com.zurrtum.create.client.flywheel.api.backend.RenderContext;
-+import dev.simulated_team.simulated.compat.create.PlotKinetics;
- import dev.simulated_team.simulated.compat.create.SableCreateRenderContext;
-+import com.zurrtum.create.client.flywheel.impl.task.Flag;
-+import com.zurrtum.create.client.flywheel.impl.task.TaskExecutorImpl;
-+import org.spongepowered.asm.mixin.Final;
-+import org.spongepowered.asm.mixin.Shadow;
-+import org.spongepowered.asm.mixin.Unique;
-+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-+import net.minecraft.core.Vec3i;
- import net.minecraft.world.level.LevelAccessor;
- import org.spongepowered.asm.mixin.Mixin;
- import org.spongepowered.asm.mixin.injection.At;
-@@ -9,7 +18,43 @@ import org.spongepowered.asm.mixin.injection.Inject;
- import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-
- @Mixin(value = VisualizationManagerImpl.class, remap = false)
++++ /dev/null
+@@ -1,28 +0,0 @@
+-package dev.simulated_team.simulated.mixin.sable_render;
+-
+-import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
+-import dev.simulated_team.simulated.compat.create.SableCreateRenderContext;
+-import net.minecraft.world.level.LevelAccessor;
+-import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.Inject;
+-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+-
+-@Mixin(value = VisualizationManagerImpl.class, remap = false)
 -public class VisualizationManagerImplMixin {
-+public class VisualizationManagerImplMixin implements PlotKinetics.Owner {
-+    @Shadow @Final private TaskExecutorImpl taskExecutor;
-+    @Shadow @Final private Flag frameFlag;
-+    @Unique private boolean simulated$createsInstances;
-+    @Unique private Vec3i simulated$origin;
-+    @Unique private final PlotKinetics simulated$plots = new PlotKinetics();
-+
-+    @Override
-+    public PlotKinetics simulated$kinetics() {
-+        return simulated$plots;
-+    }
-+
-+    @Inject(method = "beginFrame", at = @At(value = "INVOKE",
-+            target = "Lcom/zurrtum/create/client/flywheel/api/task/Plan;execute(Lcom/zurrtum/create/client/flywheel/api/task/TaskExecutor;Ljava/lang/Object;)V"))
-+    private void simulated$preparePlots(RenderContext context, CallbackInfo ci) {
-+        var manager = (VisualizationManagerImpl) (Object) this;
-+        simulated$origin = manager.renderOrigin();
-+        simulated$createsInstances = simulated$plots.prepare(manager, context.partialTick());
-+    }
-+
-+    // DrawManager.flush drains the instancer creation queue. The regular render
-+    // barrier is after that drain, too late for embeddings created this frame.
-+    @Inject(method = "beginFrame", at = @At(value = "INVOKE",
-+            target = "Lcom/zurrtum/create/client/flywheel/api/backend/Engine;flush(Lcom/zurrtum/create/client/flywheel/backend/engine/CrumblingBlockManager;Lcom/zurrtum/create/client/flywheel/api/backend/RenderContext;)V"))
-+    private void simulated$finishPlots(RenderContext context, CallbackInfo ci) {
-+        // The frame plan chooses its recreation branch synchronously before dispatching workers.
-+        if (simulated$createsInstances || (simulated$plots.hasPlots()
-+                && !simulated$origin.equals(((VisualizationManagerImpl) (Object) this).renderOrigin()))) {
-+            taskExecutor.syncUntil(frameFlag::isRaised);
-+        }
-+    }
-+
-+    @Inject(method = "delete", at = @At("RETURN"))
-+    private void simulated$forgetPlots(CallbackInfo ci) {
-+        simulated$plots.clear();
-+    }
-+
-
-     @Inject(
-             method = "supportsVisualization",
+-
+-    @Inject(
+-            method = "supportsVisualization",
+-            at = @At("HEAD"),
+-            cancellable = true,
+-            remap = false
+-    )
+-    private static void simulated$useImmediateSubLevelRenderer(
+-            final LevelAccessor level,
+-            final CallbackInfoReturnable<Boolean> cir
+-    ) {
+-        if (SableCreateRenderContext.isActive()) {
+-            cir.setReturnValue(false);
+-        }
+-    }
+-}
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin_interface/diagram/VisualManagerExtension.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin_interface/diagram/VisualManagerExtension.java
+deleted file mode 100644
+index aabc619..0000000
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin_interface/diagram/VisualManagerExtension.java
++++ /dev/null
+@@ -1,9 +0,0 @@
+-package dev.simulated_team.simulated.mixin_interface.diagram;
+-
+-import dev.simulated_team.simulated.compat.flywheel.SubLevelEmbedding;
+-import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+-
+-public interface VisualManagerExtension {
+-
+-    SubLevelEmbedding sable$getBEEmbeddingInfo(ClientSubLevel subLevel);
+-}
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/multiloader/inventory/ContainerSlot.java b/simulated/src/main/java/dev/simulated_team/simulated/multiloader/inventory/ContainerSlot.java
 index 10421e3..590f7f3 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/multiloader/inventory/ContainerSlot.java
@@ -6781,7 +7398,7 @@ index 895af1a..c9a74fc 100644
  		"2": "simulated:block/analog_transmission/gear",
  		"3": "simulated:block/analog_transmission/block_off",
 diff --git a/simulated/src/main/resources/simulated.mixins.json b/simulated/src/main/resources/simulated.mixins.json
-index f39d27a..74d9f4a 100644
+index f39d27a..9f74d36 100644
 --- a/simulated/src/main/resources/simulated.mixins.json
 +++ b/simulated/src/main/resources/simulated.mixins.json
 @@ -24,8 +24,10 @@
@@ -6795,7 +7412,17 @@ index f39d27a..74d9f4a 100644
      "new_ponder.PonderSceneRegistryMixin",
      "new_ponder.PonderTooltipHandlerAccessor",
      "new_ponder.PonderTooltipHandlerMixin",
-@@ -67,6 +69,7 @@
+@@ -43,9 +45,7 @@
+     "rope.BaseRopeMixin",
+     "rope.ClientSubLevelContainerMixin",
+     "rope.LevelExtractorMixin",
+-    "sable_render.KineticBlockEntityRendererMixin",
+     "sable_render.PlacementClientMixin",
+-    "sable_render.VisualizationManagerImplMixin",
+     "search_alias.SessionSearchTreesMixin",
+     "silence_jei.ItemStackListFactoryMixin",
+     "sounds.SoundEngineMixin",
+@@ -67,6 +67,7 @@
      "create_assembly.ElevatorPulleyBlockEntityMixin",
      "create_assembly.LinearActuatorBlockEntityMixin",
      "create_assembly.MechanicalBearingBlockEntityMixin",
@@ -6803,7 +7430,7 @@ index f39d27a..74d9f4a 100644
      "creative_tab_sections.CreativeModeTabMixin",
      "diving_boots.AirCurrentMixin",
      "extendo_grip.ExtendoGripItemMixin",
-@@ -82,6 +85,7 @@
+@@ -82,6 +83,7 @@
      "honey_glue.ArmorStandItemMixin",
      "linked_controller_binding.LinkedControllerItemMixin",
      "lodestone_compat.CompassItemMixin",
