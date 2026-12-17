@@ -235,27 +235,23 @@ public class ContraptionVisual<E extends AbstractContraptionEntity> extends Abst
     }
 
     private void setEmbeddingMatrices(float partialTick) {
-        var origin = renderOrigin();
-        double x;
-        double y;
-        double z;
-        if (entity.isPrevPosInvalid()) {
-            // When the visual is created the entity's old position is often zero
-            x = entity.getX() - origin.getX();
-            y = entity.getY() - origin.getY();
-            z = entity.getZ() - origin.getZ();
-
-        } else {
-            x = Mth.lerp(partialTick, entity.xo, entity.getX()) - origin.getX();
-            y = Mth.lerp(partialTick, entity.yo, entity.getY()) - origin.getY();
-            z = Mth.lerp(partialTick, entity.zo, entity.getZ()) - origin.getZ();
-        }
-
+        // Keep the animation local so placement and shader lighting can use different origins.
         contraptionMatrix.setIdentity();
-        contraptionMatrix.translate(x, y, z);
         transform(contraptionMatrix, partialTick);
+        double x = entity.getX(), y = entity.getY(), z = entity.getZ();
+        if (!entity.isPrevPosInvalid()) {
+            x = Mth.lerp(partialTick, entity.xo, x);
+            y = Mth.lerp(partialTick, entity.yo, y);
+            z = Mth.lerp(partialTick, entity.zo, z);
+        }
+        placeEmbedding(contraptionMatrix.last(), x, y, z, partialTick);
+    }
 
-        embedding.transforms(contraptionMatrix.last().pose(), contraptionMatrix.last().normal());
+    private void placeEmbedding(PoseStack.Pose local, double x, double y, double z, float partialTick) {
+        var origin = renderOrigin();
+        local.pose().translateLocal((float) (x - origin.getX()), (float) (y - origin.getY()), (float) (z - origin.getZ()));
+        embedding.transforms(local.pose(), local.normal());
+        embedding.setLighting(0, 1, local.pose());
     }
 
     public void transform(PoseStack contraptionMatrix, float partialTick) {

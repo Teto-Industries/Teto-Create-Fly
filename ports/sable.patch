@@ -499,59 +499,56 @@ index 0000000..e3e07e4
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ContraptionVisualMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ContraptionVisualMixin.java
 new file mode 100644
-index 0000000..e9e2f51
+index 0000000..3784c09
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ContraptionVisualMixin.java
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,48 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create;
 +
-+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 +import com.mojang.blaze3d.vertex.PoseStack;
 +import com.zurrtum.create.client.content.contraptions.render.ContraptionVisual;
++import com.zurrtum.create.client.flywheel.api.visualization.VisualEmbedding;
 +import com.zurrtum.create.client.flywheel.api.visualization.VisualizationContext;
 +import com.zurrtum.create.client.flywheel.lib.visual.AbstractEntityVisual;
 +import com.zurrtum.create.content.contraptions.AbstractContraptionEntity;
 +import dev.ryanhcode.sable.Sable;
-+import dev.ryanhcode.sable.companion.math.BoundingBox3d;
-+import dev.ryanhcode.sable.companion.math.Pose3dc;
++import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 +import dev.ryanhcode.sable.mixinhelpers.compatibility.create.SubLevelOutlinePose;
-+import net.minecraft.world.phys.AABB;
 +import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Final;
 +import org.spongepowered.asm.mixin.Mixin;
-+import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.Shadow;
 +import org.spongepowered.asm.mixin.injection.At;
-+import org.spongepowered.asm.mixin.injection.Redirect;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 +
 +@Mixin(ContraptionVisual.class)
 +public abstract class ContraptionVisualMixin extends AbstractEntityVisual<AbstractContraptionEntity> {
-+    @Unique private Pose3dc sable$plotPose;
++    @Shadow @Final protected VisualEmbedding embedding;
 +
 +    protected ContraptionVisualMixin(VisualizationContext context, AbstractContraptionEntity entity, float partialTick) {
 +        super(context, entity, partialTick);
 +    }
 +
-+    // Flywheel bypasses EntityRenderDispatcher, which already projects the non-instanced path.
-+    @Redirect(method = "setEmbeddingMatrices", at = @At(value = "INVOKE",
-+            target = "Lcom/mojang/blaze3d/vertex/PoseStack;translate(DDD)V"))
-+    private void sable$projectEmbedding(PoseStack stack, double x, double y, double z, float partialTick) {
++    @Inject(method = "placeEmbedding", at = @At("HEAD"), cancellable = true)
++    private void sable$projectEmbedding(PoseStack.Pose local, double x, double y, double z, float partialTick, CallbackInfo ci) {
 +        var body = Sable.HELPER.getContainingClient(entity);
-+        if (body == null) {
-+            sable$plotPose = null;
-+            stack.translate(x, y, z);
-+            return;
-+        }
-+        sable$plotPose = body.extractedPose(partialTick);
-+        // Undo Flywheel's origin subtraction in doubles, before PoseStack narrows to floats.
-+        var origin = Vec3.atLowerCornerOf(renderOrigin());
-+        var world = sable$plotPose.transformPosition(origin.add(x, y, z)).subtract(origin);
-+        stack.translate(world.x, world.y, world.z);
-+        SubLevelOutlinePose.apply(sable$plotPose, stack);
-+    }
++        if (body == null || body.isRemoved()) return;
 +
-+    @ModifyExpressionValue(method = "checkAndUpdateLightSections", at = @At(value = "INVOKE",
-+            target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity;getBoundingBox()Lnet/minecraft/world/phys/AABB;"))
-+    private AABB sable$physicalLightBounds(AABB bounds) {
-+        return sable$plotPose == null ? bounds : new BoundingBox3d(bounds).transform(sable$plotPose).toMojang();
++        // Only geometry goes through the body pose. Subtract both origins before narrowing to floats.
++        var pose = body.extractedPose(partialTick);
++        var world = pose.transformPosition(new Vec3(x, y, z)).subtract(Vec3.atLowerCornerOf(renderOrigin()));
++        var model = new PoseStack();
++        model.translate(world.x, world.y, world.z);
++        SubLevelOutlinePose.apply(pose, model);
++        embedding.transforms(model.last().pose().mul(local.pose()), model.last().normal().mul(local.normal()));
++
++        // LightStorage maps absolute plot sections from the entity bounds to center-chunk-relative X/Z.
++        var center = body.getPlot().getCenterChunk();
++        int scene = SubLevelContainer.getContainer(body.getLevel()).getLightingSceneId(body);
++        var light = local.pose().translateLocal((float) (x - center.getMinBlockX()), (float) y, (float) (z - center.getMinBlockZ()));
++        embedding.setLighting(scene, body.getLatestSkyLightScale() / 15f, light);
++        ci.cancel();
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/GhostBlockRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/GhostBlockRendererMixin.java
