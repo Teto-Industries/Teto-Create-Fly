@@ -427,7 +427,15 @@ public class SchematicHandler {
     }
 
     public void printInstantly(Minecraft mc) {
-        mc.player.connection.send(new SchematicPlacePacket(activeSchematicItem.copy()));
+        // The held stack may still be waiting for the delayed hotbar sync.
+        ItemStack placement = activeSchematicItem.copy();
+        StructurePlaceSettings settings = transformation.toSettings();
+        placement.set(AllDataComponents.SCHEMATIC_DEPLOYED, deployed);
+        placement.set(AllDataComponents.SCHEMATIC_ANCHOR, transformation.getAnchor());
+        placement.set(AllDataComponents.SCHEMATIC_ROTATION, settings.getRotation());
+        placement.set(AllDataComponents.SCHEMATIC_MIRROR, settings.getMirror());
+        SchematicInstances.clearHash(placement);
+        mc.player.connection.send(new SchematicPlacePacket(placement));
         activeSchematicItem.set(AllDataComponents.SCHEMATIC_DEPLOYED, false);
         SchematicInstances.clearHash(activeSchematicItem);
         active = false;

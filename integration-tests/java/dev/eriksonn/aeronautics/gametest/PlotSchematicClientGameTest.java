@@ -7,6 +7,7 @@ import com.zurrtum.create.AllItems;
 import com.zurrtum.create.client.Create;
 import com.zurrtum.create.client.catnip.render.SuperByteBufferRenderState;
 import com.zurrtum.create.client.content.schematics.client.SchematicAndQuillHandler;
+import com.zurrtum.create.client.content.schematics.client.SchematicHandler;
 import com.zurrtum.create.client.content.schematics.client.tools.DeployTool;
 import com.zurrtum.create.client.content.schematics.client.tools.ToolType;
 import com.zurrtum.create.content.schematics.SchematicItem;
@@ -33,7 +34,9 @@ import net.minecraft.nbt.NbtIo;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
@@ -45,6 +48,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -61,11 +65,14 @@ public final class PlotSchematicClientGameTest implements FabricClientGameTest {
             var plots = world.getServer().computeOnServer(server -> {
                 var level = server.overworld();
                 level.setBlockAndUpdate(STAND.below(), Blocks.STONE.defaultBlockState());
+                level.setBlockAndUpdate(STAND.below().east(), Blocks.GOLD_BLOCK.defaultBlockState());
+                server.getPlayerList().getPlayers().getFirst().setGameMode(GameType.CREATIVE);
                 server.getPlayerList().getPlayers().getFirst().teleportTo(feet.x, feet.y, feet.z);
                 return List.of(plot(level, STAND.above().south(2)), plot(level, MOVED.east(4)));
             });
             context.waitFor(mc -> mc.player.position().distanceToSqr(feet) < .001 && mc.player.onGround()
                     && mc.level.getBlockState(STAND.below()).is(Blocks.STONE)
+                    && mc.player.isCreative() && mc.level.getBlockState(STAND.below().east()).is(Blocks.GOLD_BLOCK)
                     && plots.stream().allMatch(pos -> mc.level.getBlockState(pos).is(Blocks.STONE)));
             context.waitTicks(4);
             var selection = new SchematicAndQuillHandler();
@@ -96,6 +103,7 @@ public final class PlotSchematicClientGameTest implements FabricClientGameTest {
             });
             var previous = context.computeOnClient(mc -> mc.player.getMainHandItem());
             try {
+                checkPlacement(context);
                 context.runOnClient(mc -> preview(mc, first));
                 // Leave the preview equipped for the real level render loop as well as probing submissions.
                 context.waitTicks(3);
@@ -113,6 +121,61 @@ public final class PlotSchematicClientGameTest implements FabricClientGameTest {
                 });
             }
         }
+    }
+
+    private static void checkPlacement(ClientGameTestContext context) {
+        var stale = STAND.above(4);
+        var target = stale.west(4);
+        try {
+            var uploaded = Files.createDirectories(CreatePaths.UPLOADED_SCHEMATICS_DIR.resolve("preview"));
+            var file = Files.createTempFile(CreatePaths.SCHEMATICS_DIR, "instant-", ".nbt");
+            var serverFile = uploaded.resolve(file.getFileName());
+            try {
+                var template = context.computeOnClient(mc -> {
+                    var pair = new StructureTemplate();
+                    pair.fillFromWorld(mc.level, STAND.below(), new BlockPos(2, 1, 1), false, List.of(Blocks.AIR));
+                    return pair.save(new CompoundTag());
+                });
+                try (var out = Files.newOutputStream(file)) {
+                    NbtIo.writeCompressed(template, out);
+                }
+                Files.copy(file, serverFile);
+                context.runOnClient(mc -> {
+                    var handler = equip(mc, file, stale, Mirror.LEFT_RIGHT);
+                    var transform = handler.getTransformation();
+                    transform.moveTo(target);
+                    transform.rotate90(true);
+                    transform.flip(Direction.Axis.X);
+                    handler.markDirty();
+                    // Click in this same tick, before the held stack has received any sync.
+                    handler.equip(ToolType.PRINT);
+                    handler.onMouseInput(mc, InputConstants.MOUSE_BUTTON_RIGHT);
+                });
+                context.waitFor(mc -> mc.level.getBlockState(target.east()).is(Blocks.STONE)
+                        && mc.level.getBlockState(target.east().south()).is(Blocks.GOLD_BLOCK));
+                context.runOnClient(mc -> {
+                    if (!mc.level.isEmptyBlock(stale) || !mc.level.isEmptyBlock(stale.east())) {
+                        throw new AssertionError("Instant print wrote the stale destination");
+                    }
+                });
+            } finally {
+                Files.deleteIfExists(serverFile);
+                Files.deleteIfExists(file);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static SchematicHandler equip(Minecraft mc, Path file, BlockPos anchor, Mirror mirror) {
+        var item = SchematicItem.create(mc.level, file.getFileName().toString(), "preview");
+        item.set(AllDataComponents.SCHEMATIC_ANCHOR, anchor);
+        item.set(AllDataComponents.SCHEMATIC_DEPLOYED, true);
+        item.set(AllDataComponents.SCHEMATIC_MIRROR, mirror);
+        mc.player.setItemInHand(InteractionHand.MAIN_HAND, item);
+        var handler = Create.SCHEMATIC_HANDLER;
+        handler.tick(mc);
+        return handler;
     }
 
     private static BlockPos plot(ServerLevel level, BlockPos pos) {
