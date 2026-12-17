@@ -778,6 +778,50 @@ index 5d5c586..0000000
 -        return level == null ? center : Sable.HELPER.projectOutOfSubLevel(level, center);
 -    }
 -}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/RedstoneLinkNetworkHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/RedstoneLinkNetworkHandlerMixin.java
+index c719bb8..fbc8dcc 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/RedstoneLinkNetworkHandlerMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/RedstoneLinkNetworkHandlerMixin.java
+@@ -6,7 +6,6 @@ import com.llamalad7.mixinextras.sugar.Local;
+ import com.zurrtum.create.content.redstone.link.IRedstoneLinkable;
+ import com.zurrtum.create.infrastructure.config.AllConfigs;
+ import dev.ryanhcode.sable.Sable;
+-import net.minecraft.core.Position;
+ import net.minecraft.world.level.Level;
+ import net.minecraft.world.level.LevelAccessor;
+ import net.minecraft.world.phys.Vec3;
+@@ -56,19 +55,19 @@ public class RedstoneLinkNetworkHandlerMixin {
+     private boolean sable$poseAwareRangeCheck(final IRedstoneLinkable from, final IRedstoneLinkable to,
+                                               final Operation<Boolean> original,
+                                               @Local(argsOnly = true) final LevelAccessor world) {
+-        if (original.call(from, to)) {
+-            return true;
+-        }
++        if (from == to || !(world instanceof Level level)) return original.call(from, to);
+
+-        if (!(world instanceof final Level level)) {
+-            return false;
+-        }
++        var a = from.getLocation();
++        var b = to.getLocation();
++        var gridA = Sable.HELPER.getContaining(level, a);
++        var gridB = Sable.HELPER.getContaining(level, b);
++        if (gridA == gridB) return original.call(from, to);
+
+-        // BlockPos#closerThan 用的是角点距离，这里保持同样的语义。
+-        final double range = AllConfigs.server().logistics.linkRange.get();
+-        final Position fromPos = Vec3.atLowerCornerOf(from.getLocation());
+-        final Position toPos = Vec3.atLowerCornerOf(to.getLocation());
+-
+-        return Sable.HELPER.distanceSquaredWithSubLevels(level, fromPos, toPos) < range * range;
++        var first = Vec3.atCenterOf(a);
++        var second = Vec3.atCenterOf(b);
++        if (gridA != null) first = gridA.logicalPose().transformPosition(first);
++        if (gridB != null) second = gridB.logicalPose().transformPosition(second);
++        double range = AllConfigs.server().logistics.linkRange.get();
++        return first.distanceToSqr(second) < range * range;
+     }
+ }
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/TransparentGhostBlockRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/TransparentGhostBlockRendererMixin.java
 index 5ff8671..7f04879 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/TransparentGhostBlockRendererMixin.java

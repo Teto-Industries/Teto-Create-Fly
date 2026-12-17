@@ -2,6 +2,8 @@ package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.AllDisplaySources;
+import com.zurrtum.create.Create;
+import com.zurrtum.create.catnip.data.Couple;
 import com.zurrtum.create.content.kinetics.belt.BeltBlock;
 import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.BeltPart;
@@ -18,7 +20,10 @@ import com.zurrtum.create.content.logistics.box.PackageEntity;
 import com.zurrtum.create.content.logistics.box.PackageItem;
 import com.zurrtum.create.content.processing.basin.BasinBlockEntity;
 import com.zurrtum.create.content.redstone.displayLink.DisplayLinkBlockEntity;
+import com.zurrtum.create.content.redstone.link.IRedstoneLinkable;
+import com.zurrtum.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency;
 import com.zurrtum.create.content.redstone.nixieTube.NixieTubeBlockEntity;
+import com.zurrtum.create.infrastructure.config.AllConfigs;
 import com.zurrtum.create.infrastructure.packet.c2s.ArmPlacementPacket;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.SubLevelHelper;
@@ -178,6 +183,59 @@ public final class MobileFactoryTests {
                 inventory.clearContent();
             }
         }
+    }
+
+    @GameTest(maxTicks = 120)
+    public void redstoneLinkRangeUsesRotatedCenters(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 215, fixture -> {
+            var level = helper.getLevel();
+            var rig = platform(helper, fixture, 215);
+            var key = Couple.create(Frequency.of(new ItemStack(Items.ECHO_SHARD)), Frequency.of(new ItemStack(Items.FERN)));
+            class Link implements IRedstoneLinkable {
+                final BlockPos pos;
+                final int power;
+                int received;
+
+                Link(BlockPos pos, int power) { this.pos = pos; this.power = power; }
+                public int getTransmittedStrength() { return power; }
+                public void setReceivedStrength(int value) { received = value; }
+                public boolean isListening() { return power == 0; }
+                public boolean isAlive() { return true; }
+                public Couple<Frequency> getNetworkKey() { return key; }
+                public BlockPos getLocation() { return pos; }
+            }
+            var network = Create.REDSTONE_LINK_NETWORK_HANDLER;
+            var transmitter = new Link(rig.destination(), 13);
+            var receiver = new Link(rig.plot(), 0);
+            var probe = new Link(rig.plot(), 0);
+            for (var link : List.of(transmitter, receiver, probe)) {
+                network.addToNetwork(level, link);
+                fixture.onCleanup(() -> network.removeFromNetwork(level, link));
+            }
+            var pose = rig.body().logicalPose();
+            var start = new Vector3d(pose.position());
+            int range = AllConfigs.server().logistics.linkRange.get();
+            for (double yaw : new double[]{0, Math.PI / 2, -Math.PI / 2}) {
+                pose.orientation().rotationY(yaw);
+                for (double offset : new double[]{-0.125, 0, 0.125}) {
+                    var target = Vec3.atCenterOf(transmitter.pos).add(0, 0, range + offset);
+                    var shift = target.subtract(pose.transformPosition(Vec3.atCenterOf(receiver.pos)));
+                    pose.position().add(shift.x, shift.y, shift.z);
+                    // Exercise both the power-gathering and listener-notification range checks.
+                    for (var actor : List.of(probe, transmitter)) {
+                        receiver.received = 0;
+                        network.updateNetworkOf(level, actor);
+                        if (receiver.received != (offset < 0 ? 13 : 0)) {
+                            throw helper.assertionException("Link yaw=" + yaw + ", offset=" + offset
+                                    + ", actor=" + actor.pos + ", power=" + receiver.received);
+                        }
+                    }
+                }
+            }
+            pose.position().set(start);
+            pose.orientation().identity();
+            helper.succeed();
+        });
     }
 
     @GameTest(maxTicks = 200)
