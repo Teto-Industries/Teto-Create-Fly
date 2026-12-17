@@ -4072,6 +4072,94 @@ index 0000000..c0670e8
 +        return builder.add(Component.translatable(reason, removed));
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/particles/AirFlowParticleMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/particles/AirFlowParticleMixin.java
+new file mode 100644
+index 0000000..1a2a9c4
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/particles/AirFlowParticleMixin.java
+@@ -0,0 +1,29 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.particles;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.zurrtum.create.client.infrastructure.particle.AirFlowParticle;
++import com.zurrtum.create.content.kinetics.fan.IAirCurrentSource;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Final;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(AirFlowParticle.class)
++public abstract class AirFlowParticleMixin {
++    @Shadow @Final private IAirCurrentSource source;
++
++    @ModifyExpressionValue(method = "tick", at = @At(value = "NEW", target = "net/minecraft/world/phys/Vec3"))
++    private Vec3 sable$sampleInFanFrame(Vec3 point) {
++        var fan = Sable.HELPER.getContainingClient(source.getAirCurrentPos());
++        return fan == null ? point : fan.logicalPose().transformPositionInverse(point);
++    }
++
++    @ModifyExpressionValue(method = "tick", at = @At(value = "INVOKE", ordinal = 0,
++            target = "Lnet/minecraft/world/phys/Vec3;scale(D)Lnet/minecraft/world/phys/Vec3;"))
++    private Vec3 sable$worldMotion(Vec3 motion) {
++        var fan = Sable.HELPER.getContainingClient(source.getAirCurrentPos());
++        return fan == null ? motion : fan.logicalPose().transformNormal(motion);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/particles/AirParticleMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/particles/AirParticleMixin.java
+new file mode 100644
+index 0000000..3998944
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/particles/AirParticleMixin.java
+@@ -0,0 +1,22 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.particles;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.zurrtum.create.client.infrastructure.particle.AirParticle;
++import dev.ryanhcode.sable.api.particle.ParticleSubLevelKickable;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(AirParticle.class)
++public abstract class AirParticleMixin implements ParticleSubLevelKickable {
++    @ModifyExpressionValue(method = "tick", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/phys/Vec3;add(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"))
++    private Vec3 sable$followNozzle(Vec3 point) {
++        var owner = Sable.HELPER.getContainingClient(point);
++        return owner == null ? point : owner.logicalPose().transformPosition(point);
++    }
++
++    @Override public boolean sable$shouldKickFromTracking() { return false; }
++    @Override public boolean sable$shouldCollideWithTrackingSubLevel() { return false; }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/particles/PipeConnectionMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/particles/PipeConnectionMixin.java
+new file mode 100644
+index 0000000..16c80b9
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/particles/PipeConnectionMixin.java
+@@ -0,0 +1,19 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.particles;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.client.AllHandle;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.client.Minecraft;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(AllHandle.class)
++public abstract class PipeConnectionMixin {
++    @WrapOperation(method = "isRenderEntityWithoutDistance", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/phys/Vec3;distanceToSqr(Lnet/minecraft/world/phys/Vec3;)D"))
++    private static double sable$pipeDistance(Vec3 eye, Vec3 pipe, Operation<Double> original) {
++        return Sable.HELPER.distanceSquaredWithSubLevels(Minecraft.getInstance().level, eye, pipe);
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/raycast/RaycastHelperMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/raycast/RaycastHelperMixin.java
 new file mode 100644
 index 0000000..e709707
@@ -13163,7 +13251,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..dc7a56b 100644
+index 039132e..b72973b 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -13174,7 +13262,7 @@ index 039132e..dc7a56b 100644
    "client": [
      "block_decal_render.LevelExtractorMixin",
      "block_decal_render.LevelRendererMixin",
-@@ -18,14 +19,32 @@
+@@ -18,14 +19,35 @@
      "clip_overwrite.GameRendererMixin",
      "clip_overwrite.LocalPlayerMixin",
      "compatibility.create.ValueBoxMixin",
@@ -13196,6 +13284,9 @@ index 039132e..dc7a56b 100644
      "compatibility.create.TransparentGhostBlockRendererMixin",
      "compatibility.create.AABBOutlineMixin",
      "compatibility.create.BlockClusterOutlineMixin",
++    "compatibility.create.particles.AirParticleMixin",
++    "compatibility.create.particles.AirFlowParticleMixin",
++    "compatibility.create.particles.PipeConnectionMixin",
 +    "compatibility.create.ChainConveyorConnectionHandlerMixin",
      "compatibility.create.LineOutlineMixin",
      "compatibility.create.ItemOutlineMixin",
@@ -13209,7 +13300,7 @@ index 039132e..dc7a56b 100644
      "compatibility.create.SuperGlueSelectionHandlerMixin",
      "entity.entities_stick_sublevels.ClientPacketListenerMixin",
      "entity.entities_stick_sublevels.EntityHitboxDebugRendererMixin",
-@@ -51,6 +70,7 @@
+@@ -51,6 +73,7 @@
      "particle.ParticleGroupMixin",
      "particle.ParticleMixin",
      "particle.SuspendedParticleMixin",
@@ -13217,7 +13308,7 @@ index 039132e..dc7a56b 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -62,11 +82,18 @@
+@@ -62,11 +85,18 @@
      "stop_rain.LevelRenderMixin",
      "sublevel_render.AltModelBlockRendererImplMixin",
      "sublevel_render.BlockEntityRenderDispatcherMixin",
@@ -13236,7 +13327,7 @@ index 039132e..dc7a56b 100644
      "sublevel_render.impl.vanilla.ChunkSectionsToRenderMixin",
      "sublevel_render.impl.vanilla.CompileTaskMixin",
      "sublevel_render.impl.vanilla.LevelRendererMixin",
-@@ -77,6 +104,10 @@
+@@ -77,6 +107,10 @@
      "sublevel_sounds.ClientLevelMixin",
      "sublevel_sounds.SoundEngineMixin",
      "toast.IntegratedServerMixin",
@@ -13247,7 +13338,7 @@ index 039132e..dc7a56b 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +127,67 @@
+@@ -96,10 +130,67 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
@@ -13315,7 +13406,7 @@ index 039132e..dc7a56b 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +277,7 @@
+@@ -189,6 +280,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -13323,7 +13414,7 @@ index 039132e..dc7a56b 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +292,7 @@
+@@ -203,6 +295,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -13331,7 +13422,7 @@ index 039132e..dc7a56b 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +302,8 @@
+@@ -212,6 +305,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",

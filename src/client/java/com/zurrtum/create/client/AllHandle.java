@@ -996,7 +996,8 @@ public class AllHandle extends AllClientHandle {
             return true;
         }
         Vec3 center = VecHelper.getCenterOf(pos);
-        return renderViewEntity.position().distanceTo(center) > PipeConnection.MAX_PARTICLE_RENDER_DISTANCE;
+        double range = PipeConnection.MAX_PARTICLE_RENDER_DISTANCE;
+        return renderViewEntity.position().distanceToSqr(center) > range * range;
     }
 
     private static void spawnRimParticles(Level world, BlockPos pos, FluidStack fluid, Direction side, int amount) {

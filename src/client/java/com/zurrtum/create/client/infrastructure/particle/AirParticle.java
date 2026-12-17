@@ -10,15 +10,13 @@ import net.minecraft.client.particle.SpriteSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.LightCoordsUtil;
-import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.phys.Vec3;
 
 public class AirParticle extends SimpleAnimatedParticle {
 
-    private float originX, originY, originZ;
-    private float targetX, targetY, targetZ;
-    private float drag;
+    private final Vec3 origin, target;
+    private final float drag;
 
     private float twirlRadius, twirlAngleOffset;
     private Direction.Axis twirlAxis;
@@ -40,12 +38,8 @@ public class AirParticle extends SimpleAnimatedParticle {
         hasPhysics = false;
 
         setPos(x, y, z);
-        originX = (float) (xo = x);
-        originY = (float) (yo = y);
-        originZ = (float) (zo = z);
-        targetX = (float) (x + dx);
-        targetY = (float) (y + dy);
-        targetZ = (float) (z + dz);
+        origin = new Vec3(xo = x, yo = y, zo = z);
+        target = origin.add(dx, dy, dz);
         drag = data.drag();
 
         twirlRadius = random.nextFloat() / 6;
@@ -78,13 +72,10 @@ public class AirParticle extends SimpleAnimatedParticle {
         float angle = (progress * 2 * 360 + twirlAngleOffset) % 360;
         Vec3 twirl = VecHelper.rotate(new Vec3(0, twirlRadius, 0), angle, twirlAxis);
 
-        float x = (float) (Mth.lerp(progress, originX, targetX) + twirl.x);
-        float y = (float) (Mth.lerp(progress, originY, targetY) + twirl.y);
-        float z = (float) (Mth.lerp(progress, originZ, targetZ) + twirl.z);
-
-        xd = x - this.x;
-        yd = y - this.y;
-        zd = z - this.z;
+        Vec3 next = origin.lerp(target, progress).add(twirl);
+        xd = next.x - x;
+        yd = next.y - y;
+        zd = next.z - z;
 
         setSpriteFromAge(sprites);
         move(xd, yd, zd);

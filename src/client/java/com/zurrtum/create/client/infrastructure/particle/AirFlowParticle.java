@@ -61,24 +61,25 @@ public class AirFlowParticle extends SimpleAnimatedParticle {
             remove();
         } else {
             AirCurrent airCurrent = source.getAirCurrent();
-            if (airCurrent == null || !airCurrent.bounds.inflate(0.25f).contains(x, y, z)) {
+            Vec3 point = new Vec3(x, y, z);
+            if (airCurrent == null || airCurrent.direction == null || !airCurrent.bounds.inflate(0.25f).contains(point)) {
                 remove();
                 return;
             }
 
             Vec3 directionVec = Vec3.atLowerCornerOf(airCurrent.direction.getUnitVec3i());
             Vec3 motion = directionVec.scale(1 / 8.0f);
-            if (!source.getAirCurrent().pushing) {
+            if (!airCurrent.pushing) {
                 motion = motion.scale(-1);
             }
 
-            double distance = new Vec3(x, y, z).subtract(VecHelper.getCenterOf(source.getAirCurrentPos()))
+            double distance = point.subtract(VecHelper.getCenterOf(source.getAirCurrentPos()))
                 .multiply(directionVec).length() - 0.5f;
             if (distance > airCurrent.maxDistance + 1 || distance < -0.25f) {
                 remove();
                 return;
             }
-            motion = motion.scale(airCurrent.maxDistance - (distance - 1.0f)).scale(0.5f);
+            motion = motion.scale((airCurrent.maxDistance - (distance - 1.0f)) * 0.5f);
 
             FanProcessingType type = getType(distance);
             if (type == null) {
