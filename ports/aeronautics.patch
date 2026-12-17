@@ -342,13 +342,14 @@ index 63f9019..74a5f4a 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..012605c 100644
+index d94a701..8391221 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,61 @@
+@@ -6,16 +6,62 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
++      "dev.eriksonn.aeronautics.gametest.RopeBreakTests",
 +      "dev.eriksonn.aeronautics.gametest.LevititeQueueTests",
 +      "dev.eriksonn.aeronautics.gametest.GridMachineryTests",
 +      "dev.eriksonn.aeronautics.gametest.EjectorPhysicsTests",
@@ -7523,6 +7524,20 @@ index d07c660..4d4048a 100644
 +        be.notifyUpdate();
      }
  }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/RopeBreakPacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/RopeBreakPacket.java
+index d4911be..fdd6749 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/RopeBreakPacket.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/RopeBreakPacket.java
+@@ -47,6 +47,9 @@ public record RopeBreakPacket(UUID uuid) implements CustomPacketPayload {
+             }
+
+             final BlockPos blockAttachment = startAttachment.blockAttachment();
++            if (!level.isLoaded(blockAttachment)) {
++                return;
++            }
+
+             final BlockEntity blockEntity = level.getBlockEntity(blockAttachment);
+
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/SteeringWheelPacket.java b/simulated/src/main/java/dev/simulated_team/simulated/network/packets/SteeringWheelPacket.java
 index 1934956..1ed8c40 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/network/packets/SteeringWheelPacket.java
