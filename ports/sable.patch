@@ -1830,10 +1830,10 @@ index 0000000..0002877
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderMixin.java
 new file mode 100644
-index 0000000..de94905
+index 0000000..8a11977
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderMixin.java
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,116 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.contraptions;
 +
 +import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
@@ -1920,6 +1920,15 @@ index 0000000..de94905
 +        out.sable$setM22(world.m22);
 +        composed.set(result);
 +        return result;
++    }
++
++    @ModifyExpressionValue(method = "collideEntities", require = 3, at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity$ContraptionRotationState;hasVerticalRotation()Z"))
++    private static boolean sable$deckTilt(boolean tilted, @Share("composed") LocalRef<Matrix3d> composed) {
++        if (composed.get() == null) return tilted;
++        // Row 1 is the deck's up axis in world space. Allow for Create's float trig on cancelling rotations.
++        var m = (Matrix3dAccessor) composed.get();
++        return m.sable$getM11() < 0 || Math.abs(m.sable$getM10()) > 1e-4 || Math.abs(m.sable$getM12()) > 1e-4;
 +    }
 +
 +    @WrapOperation(method = "collideEntities", require = 2, at = @At(value = "INVOKE",

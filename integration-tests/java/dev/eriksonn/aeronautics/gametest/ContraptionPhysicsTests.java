@@ -112,7 +112,7 @@ public final class ContraptionPhysicsTests {
                     .setValue(BlockStateProperties.FACING, Direction.UP));
             level.setBlockAndUpdate(hub, Blocks.SLIME_BLOCK.defaultBlockState());
             level.setBlockAndUpdate(hub.west(), AllBlocks.SEAT.red().defaultBlockState());
-            level.setBlockAndUpdate(hub.east(), Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(hub.east(), Blocks.ICE.defaultBlockState());
 
             var worldBearing = (MechanicalBearingBlockEntity) level.getBlockEntity(base);
             var worldRotor = assembleDeck(helper, fixture, worldBearing);
@@ -127,6 +127,15 @@ public final class ContraptionPhysicsTests {
             var bearing = (MechanicalBearingBlockEntity) level.getBlockEntity(pivot);
             var rotor = assembleDeck(helper, fixture, bearing);
             var pose = body.logicalPose();
+            var parentSlope = slideOnIce(helper, rotor, body, 22.5f, 0);
+            var childSlope = slideOnIce(helper, rotor, body, 0, 22.5f);
+            var cancelled = slideOnIce(helper, rotor, body, 22.5f, -22.5f);
+            var flat = slideOnIce(helper, rotor, body, 0, 0);
+            if (Math.abs(childSlope.z) < .001 || parentSlope.distanceTo(childSlope) > 1e-4
+                    || cancelled.distanceTo(flat) > 1e-4) {
+                throw helper.assertionException("Ice velocities: parent=" + parentSlope + ", child=" + childSlope
+                        + ", cancelled=" + cancelled + ", flat=" + flat);
+            }
             collideCargo(helper, fixture, rotor, body).discard();
             rotor.collidingEntities.clear();
             pose.orientation().rotationY(Math.PI / 2);
@@ -181,6 +190,29 @@ public final class ContraptionPhysicsTests {
             throw helper.assertionException("Incomplete bearing deck");
         }
         return rotor;
+    }
+
+    private static Vec3 slideOnIce(GameTestHelper helper, ControlledContraptionEntity rotor, ServerSubLevel body,
+                                   float parentPitch, float childPitch) {
+        rotor.setRotationAxis(childPitch == 0 ? Direction.Axis.Y : Direction.Axis.X);
+        rotor.prevAngle = childPitch;
+        rotor.setAngle(childPitch);
+        var pose = body.logicalPose();
+        pose.orientation().rotationX(Math.toRadians(parentPitch));
+        body.updateLastPose();
+        body.updateBoundingBox();
+        var top = pose.transformPosition(rotor.toGlobalVector(new Vec3(1.5, 1, .5), 1));
+        var cargo = new ItemEntity(helper.getLevel(), top.x, top.y + .01, top.z, new ItemStack(Items.DIAMOND));
+        cargo.setDeltaMovement(0, -.05, 0);
+        helper.getLevel().addFreshEntity(cargo);
+        try {
+            CollisionTestDriver.collide(rotor);
+            if (!rotor.collidingEntities.containsKey(cargo)) throw helper.assertionException("Missed ice deck at " + top);
+            return cargo.getDeltaMovement();
+        } finally {
+            rotor.collidingEntities.remove(cargo);
+            cargo.discard();
+        }
     }
 
     private static ItemEntity collideCargo(GameTestHelper helper, PhysicsTestChunk fixture,
