@@ -30,9 +30,11 @@ import dev.ryanhcode.sable.api.SubLevelHelper;
 import dev.ryanhcode.sable.api.block.BlockEntitySubLevelReactionWheel;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.ryanhcode.sable.mixin.compatibility.create.super_glue.LevelAccessor;
 import dev.ryanhcode.sable.physics.config.block_properties.PhysicsBlockPropertyHelper;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import dev.ryanhcode.sable.util.SubLevelInclusiveLevelEntityGetter;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -41,12 +43,14 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.InsideBlockEffectApplier;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -55,6 +59,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
 
+import java.util.ArrayList;
 import java.util.List;
 
 public final class MobileFactoryTests {
@@ -188,6 +193,47 @@ public final class MobileFactoryTests {
                     pose.orientation().rotationY(rotation == 0 ? 0 : Math.PI / 2).rotateX(rotation == 2 ? 0.6 : 0);
                     checkFunnel(helper, rig.plot().east(), rig.body(), true);
                     checkFunnel(helper, rig.plot().east(), rig.body(), false);
+                }
+                helper.succeed();
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 120)
+    public void livePackageStaysInWorldSectionsUntilInsertion(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 225, fixture -> {
+            var level = helper.getLevel();
+            var rig = platform(helper, fixture, 225);
+            var pos = rig.plot().east();
+            level.setBlockAndUpdate(rig.plot(), Blocks.BARREL.defaultBlockState());
+            level.setBlockAndUpdate(pos, AllBlocks.ANDESITE_FUNNEL.defaultBlockState()
+                    .setValue(BlockStateProperties.FACING, Direction.EAST));
+            helper.runAfterDelay(5, () -> {
+                var inventory = (Container) level.getBlockEntity(rig.plot());
+                var stack = PackageItem.containing(List.of(new ItemStack(Items.GOLD_INGOT)));
+                // The first step crosses the local block boundary at the mouth.
+                var local = Vec3.atCenterOf(pos).add(0.55, -0.25, 0);
+                var box = PackageEntity.fromItemStack(level, rig.body().logicalPose().transformPosition(local), stack);
+                if (!level.addFreshEntity(box)) throw helper.assertionException("Package spawn failed");
+                fixture.onCleanup(box::discard);
+                var getter = (SubLevelInclusiveLevelEntityGetter<Entity>) ((LevelAccessor) level).sable$getEntities();
+                for (int step = 1; step <= 10; step++) {
+                    SubLevelHelper.pushEntityLocal(rig.body(), box);
+                    try {
+                        level.getBlockState(pos).entityInside(level, pos, box, InsideBlockEffectApplier.NOOP, true);
+                    } finally {
+                        SubLevelHelper.popEntityLocal(rig.body(), box);
+                    }
+                    if (step == 10) break;
+                    var found = new ArrayList<Entity>();
+                    getter.getIgnoringSubLevels(box.getBoundingBox(), found::add);
+                    if (!found.contains(box) || !box.chunkPosition().equals(ChunkPos.containing(BlockPos.containing(box.position())))
+                            || box.insertionDelay != 30 - step * 3 || !inventory.isEmpty()) {
+                        throw helper.assertionException("Misplaced package at step " + step + ": " + box.position());
+                    }
+                }
+                if (box.isAlive() || !only(inventory, stack.getItem(), 1)) {
+                    throw helper.assertionException("Expected exactly one inserted package");
                 }
                 helper.succeed();
             });

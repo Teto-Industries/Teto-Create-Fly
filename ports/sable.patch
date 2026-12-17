@@ -231,6 +231,66 @@ index a734d81..9c80047 100644
 
                  level.updatePOIOnBlockStateChange(block, chunk.getBlockState(block), airState);
                  chunk.setBlockState(block, airState, Block.UPDATE_MOVE_BY_PISTON);
+diff --git a/src/main/java/dev/ryanhcode/sable/api/SubLevelHelper.java b/src/main/java/dev/ryanhcode/sable/api/SubLevelHelper.java
+index 673bc8a..d9c8021 100644
+--- a/src/main/java/dev/ryanhcode/sable/api/SubLevelHelper.java
++++ b/src/main/java/dev/ryanhcode/sable/api/SubLevelHelper.java
+@@ -94,6 +94,15 @@ public final class SubLevelHelper {
+         entity.setDeltaMovement(subLevel.logicalPose().transformNormalInverse(entity.getDeltaMovement()));
+     }
+
++    /** Move inside a temporary projection without publishing plot coordinates to the entity index. */
++    public static boolean moveIfProjected(final Entity entity, final Vec3 position) {
++        final var projections = oldRot.get().get(entity);
++        if (projections == null) return false;
++        projections.getLast().moved = true;
++        ((EntityExtension) entity).sable$setPosSuperRaw(position);
++        return true;
++    }
++
+     /**
+      * Projects a full entity out of a subLevel, rotation and all.
+      * Uses the cached values from {@link SubLevelHelper#pushEntityLocal}.
+@@ -115,7 +124,8 @@ public final class SubLevelHelper {
+             ((EntityExtension) entity).sable$setPosSuperRaw(subLevel.logicalPose().transformPosition(entity.getEyePosition()).add(0.0, -entity.getEyeHeight(), 0.0));
+         }
+
+-        rotations.pop().applyAfterProjection(subLevel, entity);
++        final var projection = rotations.pop();
++        projection.applyAfterProjection(subLevel, entity);
+         if (rotations.isEmpty()) {
+             rotationsByEntity.remove(entity);
+         }
+@@ -123,6 +133,12 @@ public final class SubLevelHelper {
+             oldRot.remove();
+         }
+         entity.setDeltaMovement(subLevel.logicalPose().transformNormal(entity.getDeltaMovement()));
++        if (projection.moved && !entity.isRemoved()) {
++            // Vanilla must observe the real old block and chunk before it sees the new ones.
++            final Vec3 destination = entity.position();
++            ((EntityExtension) entity).sable$setPosSuperRaw(projection.origin);
++            entity.setPos(destination);
++        }
+     }
+
+     /**
+@@ -267,6 +283,8 @@ public final class SubLevelHelper {
+
+     private static class EntityRot {
+
++        private Vec3 origin;
++        private boolean moved;
+         private float xRot;
+         private float yRot;
+         private float yHeadRot;
+@@ -298,6 +316,7 @@ public final class SubLevelHelper {
+         }
+
+         public void copy(final Entity entity) {
++            this.origin = entity.position();
+             this.xRot = entity.getXRot();
+             this.yRot = entity.getYRot();
+             this.yHeadRot = entity.getYHeadRot();
 diff --git a/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelLiftProvider.java b/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelLiftProvider.java
 index 0233bb3..50dfa2f 100644
 --- a/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelLiftProvider.java
@@ -2458,6 +2518,30 @@ index 0000000..a716697
 +        } finally {
 +            if (projected) SubLevelHelper.popEntityLocal(plot, entity);
 +        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/funnels/PackageEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/funnels/PackageEntityMixin.java
+new file mode 100644
+index 0000000..4710639
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/funnels/PackageEntityMixin.java
+@@ -0,0 +1,18 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.funnels;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.content.logistics.box.PackageEntity;
++import dev.ryanhcode.sable.api.SubLevelHelper;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(PackageEntity.class)
++abstract class PackageEntityMixin {
++    @WrapOperation(method = "decreaseInsertionTimer", at = @At(value = "INVOKE", target =
++            "Lcom/zurrtum/create/content/logistics/box/PackageEntity;setPos(DDD)V"))
++    private void sable$centerLocally(PackageEntity box, double x, double y, double z, Operation<Void> original) {
++        if (!SubLevelHelper.moveIfProjected(box, new Vec3(x, y, z))) original.call(box, x, y, z);
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockEntityMixin.java
@@ -11007,7 +11091,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..33106e5 100644
+index 039132e..ffc46c4 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -11083,7 +11167,7 @@ index 039132e..33106e5 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +120,53 @@
+@@ -96,10 +120,54 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
@@ -11107,6 +11191,7 @@ index 039132e..33106e5 100644
 +    "compatibility.create.entity_falls_on_block.SawBlockMixin",
 +    "compatibility.create.entity_falls_on_block.SeatBlockMixin",
 +    "compatibility.create.funnels.FunnelBlockMixin",
++    "compatibility.create.funnels.PackageEntityMixin",
 +    "compatibility.create.mechnical_arm.MechanicalArmBlockEntity",
 +    "compatibility.create.hose_pulley.HosePulleyBlockEntityMixin",
 +    "compatibility.create.hose_pulley.HosePulleyFluidHandlerMixin",
@@ -11137,7 +11222,7 @@ index 039132e..33106e5 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +256,7 @@
+@@ -189,6 +257,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -11145,7 +11230,7 @@ index 039132e..33106e5 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +271,7 @@
+@@ -203,6 +272,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -11153,7 +11238,7 @@ index 039132e..33106e5 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +281,8 @@
+@@ -212,6 +282,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
