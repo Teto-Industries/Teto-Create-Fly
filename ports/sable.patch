@@ -3753,12 +3753,13 @@ index 0000000..b759a31
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/sodium/IrisShadowMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/sodium/IrisShadowMixin.java
 new file mode 100644
-index 0000000..d84240b
+index 0000000..2447895
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/impl/sodium/IrisShadowMixin.java
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,75 @@
 +package dev.ryanhcode.sable.mixin.sublevel_render.impl.sodium;
 +
++import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 +import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 +import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 +import com.llamalad7.mixinextras.sugar.Local;
@@ -3777,6 +3778,7 @@ index 0000000..d84240b
 +import org.spongepowered.asm.mixin.Pseudo;
 +import org.spongepowered.asm.mixin.Unique;
 +import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Coerce;
 +import org.spongepowered.asm.mixin.injection.Inject;
 +import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 +
@@ -3786,9 +3788,17 @@ index 0000000..d84240b
 +    @Unique private final PlotBlockEntities sable$entities = new PlotBlockEntities(true);
 +    @Unique private Frustum sable$entityFrustum;
 +
-+    @Inject(method = "renderShadows", at = @At("HEAD"))
-+    private void sable$beginShadows(CallbackInfo ci) {
++    @WrapMethod(method = "renderShadows")
++    private void sable$shadows(@Coerce Object renderer, Camera camera, CameraRenderState state, Operation<Void> original) {
++        boolean previous = SubLevelBatchedTerrainRenderer.ShadowPass.active;
 +        SubLevelBatchedTerrainRenderer.ShadowPass.active = true;
++        try {
++            original.call(renderer, camera, state);
++        } finally {
++            SubLevelBatchedTerrainRenderer.ShadowPass.active = previous;
++            sable$entityFrustum = null;
++            sable$entities.clear();
++        }
 +    }
 +
 +    // Both Iris versions prepare the terrain frustum first and the entity frustum second.
@@ -3806,13 +3816,6 @@ index 0000000..d84240b
 +    private void sable$collect(SodiumWorldRenderer sodium, float tick, Camera camera, LevelRenderState state,
 +                               boolean lightOnly, CallbackInfo ci) {
 +        sable$entities.collect(camera, tick, sable$entityFrustum, state);
-+    }
-+
-+    @Inject(method = "renderShadows", at = @At("RETURN"))
-+    private void sable$endShadows(CallbackInfo ci) {
-+        sable$entities.clear();
-+        sable$entityFrustum = null;
-+        SubLevelBatchedTerrainRenderer.ShadowPass.active = false;
 +    }
 +
 +    @WrapOperation(method = "renderBlockEntities", at = @At(value = "INVOKE",
