@@ -55,6 +55,10 @@ public record SchematicFile(Path path) implements AutoCloseable {
         var children = raw.getListOrEmpty("sub_levels");
         var first = children.getCompound(0).orElseThrow();
         children.getCompound(1).orElseThrow().put("uuid", first.get("uuid").copy());
+        write(raw);
+    }
+
+    public void write(CompoundTag raw) {
         try (var out = Files.newOutputStream(path)) {
             NbtIo.writeCompressed(raw, out);
         } catch (IOException e) {

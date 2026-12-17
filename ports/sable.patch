@@ -381,10 +381,21 @@ index 0881a1e..47954c4 100644
      public SubLevelSchematicSerializationContext(final Type type, final BoundingBox3i boundingBox) {
          this.type = type;
 diff --git a/src/main/java/dev/ryanhcode/sable/api/sublevel/SubLevelContainer.java b/src/main/java/dev/ryanhcode/sable/api/sublevel/SubLevelContainer.java
-index 48f234f..52032fb 100644
+index 48f234f..2e03ce8 100644
 --- a/src/main/java/dev/ryanhcode/sable/api/sublevel/SubLevelContainer.java
 +++ b/src/main/java/dev/ryanhcode/sable/api/sublevel/SubLevelContainer.java
-@@ -254,7 +254,15 @@ public abstract class SubLevelContainer {
+@@ -192,6 +192,10 @@ public abstract class SubLevelContainer {
+         this.observers.add(observer);
+     }
+
++    public void removeObserver(final SubLevelObserver observer) {
++        this.observers.remove(observer);
++    }
++
+     /**
+      * @return the first empty plot coordinate in the grid, using occupancy data
+      */
+@@ -254,7 +258,15 @@ public abstract class SubLevelContainer {
              throw new IllegalStateException("No empty plots left in the plotgrid");
          }
 

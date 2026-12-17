@@ -37,7 +37,9 @@ public record SchematicRig(BlockPos origin) {
 
     private List<Root> roots() {
         return List.of(new Root(origin, Rotation.NONE), new Root(origin.south(5), Rotation.NONE),
-                new Root(origin.east(10), Rotation.CLOCKWISE_90));
+                new Root(origin.east(10), Rotation.CLOCKWISE_90),
+                new Root(origin.offset(5, 0, 10), Rotation.CLOCKWISE_180),
+                new Root(origin.offset(10, 0, 12), Rotation.COUNTERCLOCKWISE_90));
     }
 
     public void assemble(ServerLevel level) {
@@ -84,7 +86,7 @@ public record SchematicRig(BlockPos origin) {
         }
         var ids = new HashSet<>(check(level));
         ids.addAll(saved);
-        if (ids.size() != 8 || container.getAllSubLevels().size() != before + 4) {
+        if (ids.size() != 2 * (roots.size() + 1) || container.getAllSubLevels().size() != before + 2 * (roots.size() - 1)) {
             throw new AssertionError("Orphan or reused source/template/copy UUID: " + ids);
         }
     }

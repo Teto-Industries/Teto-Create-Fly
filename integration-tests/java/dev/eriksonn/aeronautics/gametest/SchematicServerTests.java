@@ -6,7 +6,9 @@ import com.zurrtum.create.content.schematics.cannon.SchematicannonBlockEntity;
 import com.zurrtum.create.content.schematics.SchematicPrinter;
 import dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.api.sublevel.SubLevelObserver;
 import dev.ryanhcode.sable.compatibility.create.schematics.SchematicPlacement;
+import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.teto.restart.SchematicFile;
 import dev.teto.restart.SchematicRig;
 import net.minecraft.core.BlockPos;
@@ -53,12 +55,22 @@ final class SchematicServerTests {
                 var target = rig.origin().south(5);
                 try (var file = rig.export(level)) {
                     trackAllocations(level, fixture, () -> {
-                        reject(level, file.load(level, target, Rotation.NONE, Mirror.FRONT_BACK), false);
+                        reject(level, file.load(level, target, Rotation.NONE, Mirror.FRONT_BACK), 0);
                         rejectCannon(level, file, target);
                         exhaustPlots(level, file.load(level, target, Rotation.NONE, Mirror.NONE));
-                        reject(level, file.load(level, target, Rotation.NONE, Mirror.NONE), true);
+                        reject(level, file.load(level, target, Rotation.NONE, Mirror.NONE), 2);
+                        var raw = file.read();
+                        var child = raw.getListOrEmpty("sub_levels").getCompound(0).orElseThrow();
+                        child.put("sub_levels", new net.minecraft.nbt.ListTag());
+                        file.write(raw);
+                        reject(level, file.load(level, target, Rotation.NONE, Mirror.NONE), 0);
+                        child.remove("sub_levels");
+                        file.write(raw);
                         file.duplicateChildId();
-                        reject(level, file.load(level, target, Rotation.NONE, Mirror.NONE), false);
+                        reject(level, file.load(level, target, Rotation.NONE, Mirror.NONE), 0);
+                        child.getListOrEmpty("size").set(0, net.minecraft.nbt.IntTag.valueOf(Integer.MAX_VALUE));
+                        file.write(raw);
+                        reject(level, file.load(level, target, Rotation.NONE, Mirror.NONE), 0);
                     });
                 }
                 // A failed print must leave both the saved source and allocator usable.
@@ -93,14 +105,31 @@ final class SchematicServerTests {
         // Reserve all but one free slot synchronously: the real allocator fails on the second child.
         try {
             occupancy.set(original.nextClearBit(0) + 1, 1 << (2 * container.getLogSideLength()));
-            reject(level, printer, false);
+            reject(level, printer, 1);
         } finally {
             occupancy.clear();
             occupancy.or(original);
         }
     }
 
-    private static void reject(ServerLevel level, SchematicPrinter printer, boolean failRoot) {
+    static void reject(ServerLevel level, SchematicPrinter printer, int expectedAllocations) {
+        var container = SubLevelContainer.getContainer(level);
+        var counter = new SubLevelObserver() {
+            int additions;
+            @Override public void onSubLevelAdded(SubLevel body) { additions++; }
+        };
+        container.addObserver(counter);
+        try {
+            checkRejection(level, printer, expectedAllocations == 2);
+        } finally {
+            container.removeObserver(counter);
+        }
+        if (counter.additions != expectedAllocations) {
+            throw new AssertionError("Expected " + expectedAllocations + " allocations, saw " + counter.additions);
+        }
+    }
+
+    private static void checkRejection(ServerLevel level, SchematicPrinter printer, boolean failRoot) {
         var container = SubLevelContainer.getContainer(level);
         var plots = List.copyOf(container.getAllSubLevels());
         var occupancy = container.getOccupancy().clone();
@@ -124,9 +153,9 @@ final class SchematicServerTests {
 
     private static SchematicRig assemble(ServerLevel level, PhysicsTestChunk fixture, int chunk) {
         var start = new BlockPos(chunk * 16 + 2, 270, 18);
-        var end = start.offset(12, 3, 7);
+        var end = start.offset(12, 3, 13);
         fixture.clearOnCleanup(start, end);
-        fixture.onCleanup(() -> level.getEntitiesOfClass(SuperGlueEntity.class, new AABB(start).expandTowards(12, 3, 7))
+        fixture.onCleanup(() -> level.getEntitiesOfClass(SuperGlueEntity.class, new AABB(start).expandTowards(12, 3, 13))
                 .forEach(SuperGlueEntity::discard));
         var rig = new SchematicRig(start);
         trackAllocations(level, fixture, () -> rig.assemble(level));
