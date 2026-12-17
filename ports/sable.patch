@@ -4072,6 +4072,97 @@ index 0000000..c0670e8
 +        return builder.add(Component.translatable(reason, removed));
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/nozzle/NozzleHoveringMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/nozzle/NozzleHoveringMixin.java
+new file mode 100644
+index 0000000..b30e2ee
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/nozzle/NozzleHoveringMixin.java
+@@ -0,0 +1,85 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.nozzle;
++
++import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
++import com.zurrtum.create.content.kinetics.fan.NozzleBlock;
++import com.zurrtum.create.content.kinetics.fan.NozzleBlockEntity;
++import com.zurrtum.create.foundation.blockEntity.SmartBlockEntity;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
++import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.nozzle.NozzleHoveringHelper;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.NozzleBlockEntityExtension;
++import dev.ryanhcode.sable.sublevel.ServerSubLevel;
++import dev.ryanhcode.sable.sublevel.SubLevel;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
++import net.minecraft.core.particles.ParticleOptions;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.entity.BlockEntityType;
++import net.minecraft.world.level.block.state.BlockState;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.ModifyArg;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++import java.util.EnumSet;
++
++@Mixin(NozzleBlockEntity.class)
++public abstract class NozzleHoveringMixin extends SmartBlockEntity
++        implements BlockEntitySubLevelActor, NozzleBlockEntityExtension {
++    @Shadow private float range;
++    @Shadow private boolean pushing;
++    @Unique private NozzleHoveringHelper sable$hover;
++    @Unique private final EnumSet<Direction> sable$validDirections = EnumSet.noneOf(Direction.class);
++
++    protected NozzleHoveringMixin(BlockEntityType<?> type, BlockPos pos, BlockState state) {
++        super(type, pos, state);
++    }
++
++    @Inject(method = "<init>", at = @At("TAIL"))
++    private void sable$cacheRays(BlockPos pos, BlockState state, CallbackInfo ci) {
++        sable$hover = new NozzleHoveringHelper(pos, state.getValue(NozzleBlock.FACING));
++    }
++
++    @Override
++    public EnumSet<Direction> sable$getValidDirections() {
++        return sable$validDirections;
++    }
++
++    @Inject(method = "tick", at = @At("HEAD"))
++    private void sable$updateValidDirections(CallbackInfo ci) {
++        sable$validDirections.clear();
++        if (level == null) return;
++        for (Direction side : Direction.values()) {
++            if (level.getBlockState(worldPosition.relative(side)).canBeReplaced()) sable$validDirections.add(side);
++        }
++    }
++
++    @ModifyArg(method = "tick", at = @At(value = "INVOKE", target = "Lnet/minecraft/util/Mth;clamp(III)I"), index = 1)
++    private int sable$minimumParticleInterval(int minimum) {
++        return 3;
++    }
++
++    @WrapWithCondition(method = "tick", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/level/Level;addParticle(Lnet/minecraft/core/particles/ParticleOptions;DDDDDD)V"))
++    private boolean sable$openParticleSide(Level level, ParticleOptions particle, double x, double y, double z,
++                                          double vx, double vy, double vz) {
++        return sable$validDirections.contains(Direction.getApproximateNearest(
++                x - worldPosition.getX() - 0.5, y - worldPosition.getY() - 0.5, z - worldPosition.getZ() - 0.5));
++    }
++
++    @Inject(method = "tick", at = @At("TAIL"))
++    private void sable$windParticles(CallbackInfo ci) {
++        if (!level.isClientSide() || !pushing || range == 0) return;
++        SubLevel owner = Sable.HELPER.getContaining(this);
++        if (owner != null) sable$hover.spawnWindHitParticle(level, owner, range / 40f);
++    }
++
++    @Override
++    public void sable$physicsTick(ServerSubLevel owner, RigidBodyHandle handle, double timeStep) {
++        if (range != 0) sable$hover.applyThrust(level, owner, timeStep);
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/particles/AirFlowParticleMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/particles/AirFlowParticleMixin.java
 new file mode 100644
 index 0000000..1a2a9c4
@@ -8050,6 +8141,150 @@ index 0000000..d35ca8e
 +        });
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/nozzle/NozzleHoveringHelper.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/nozzle/NozzleHoveringHelper.java
+new file mode 100644
+index 0000000..53adbff
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/nozzle/NozzleHoveringHelper.java
+@@ -0,0 +1,138 @@
++package dev.ryanhcode.sable.mixinhelpers.compatibility.create.nozzle;
++
++import com.zurrtum.create.catnip.math.VecHelper;
++import com.zurrtum.create.content.kinetics.fan.EncasedFanBlock;
++import com.zurrtum.create.content.kinetics.fan.EncasedFanBlockEntity;
++import com.zurrtum.create.infrastructure.config.AllConfigs;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.api.physics.force.ForceGroups;
++import dev.ryanhcode.sable.companion.math.JOMLConversion;
++import dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData;
++import dev.ryanhcode.sable.sublevel.ServerSubLevel;
++import dev.ryanhcode.sable.sublevel.SubLevel;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
++import net.minecraft.core.particles.BlockParticleOption;
++import net.minecraft.core.particles.ParticleTypes;
++import net.minecraft.tags.BlockTags;
++import net.minecraft.world.level.ClipContext;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.material.Fluids;
++import net.minecraft.world.phys.BlockHitResult;
++import net.minecraft.world.phys.HitResult;
++import net.minecraft.world.phys.Vec3;
++import net.minecraft.world.phys.shapes.CollisionContext;
++import org.joml.Vector3d;
++
++public final class NozzleHoveringHelper {
++    private static final double RADIUS = 0.8;
++    private static final double LENGTH = 8 * RADIUS;
++    private final Ray[] rays = new Ray[13];
++    private final BlockPos nozzle;
++    private final BlockPos rear;
++
++    public NozzleHoveringHelper(BlockPos nozzle, Direction facing) {
++        this.nozzle = nozzle;
++        rear = nozzle.relative(facing.getOpposite());
++        Vec3 center = Vec3.atCenterOf(nozzle);
++        Direction.Axis axis = facing.getAxis();
++        Direction side = axis.isHorizontal() ? facing.getClockWise() : Direction.NORTH;
++        Vec3 radial = Vec3.atLowerCornerOf(side.getUnitVec3i()).scale(RADIUS);
++        Vec3 tilted = axis.isHorizontal() ? VecHelper.rotate(radial, 45, Direction.Axis.Y)
++                : VecHelper.rotate(radial, facing.getAxisDirection().getStep() * 45, Direction.Axis.X);
++        for (int i = 0; i < 6; i++) {
++            rays[i] = Ray.from(center, VecHelper.rotate(tilted, i * 60, axis));
++            rays[i + 6] = Ray.from(center, VecHelper.rotate(radial, i * 60, axis));
++        }
++        rays[12] = Ray.from(center, Vec3.atLowerCornerOf(facing.getUnitVec3i()).scale(RADIUS));
++    }
++
++    private record Ray(Vec3 start, Vec3 end) {
++        static Ray from(Vec3 center, Vec3 offset) {
++            return new Ray(center.add(offset), center.add(offset.scale(9)));
++        }
++
++        BlockHitResult clip(Level level) {
++            return level.clip(new ClipContext(start, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY,
++                    CollisionContext.empty()));
++        }
++    }
++
++    public void applyThrust(Level level, ServerSubLevel owner, double timeStep) {
++        if (!(level.getBlockEntity(rear) instanceof EncasedFanBlockEntity fan)) return;
++        double impulse = fanMagnitude(level, owner, fan) * timeStep;
++        Vector3d total = new Vector3d();
++        for (Ray ray : rays) {
++            BlockHitResult hit = ray.clip(level);
++            if (hit.getType() == HitResult.Type.MISS) continue;
++            SubLevel target = Sable.HELPER.getContaining(level, hit.getBlockPos());
++            if (target == owner) continue;
++
++            // Compare distances and sum directions in world space; queue both impulses in body space.
++            Vec3 delta = Sable.HELPER.projectOutOfSubLevel(level, hit.getLocation())
++                    .subtract(Sable.HELPER.projectOutOfSubLevel(level, ray.start));
++            double weight = hit.isInside() ? 1 : Math.clamp(2 - 2 * delta.length() / LENGTH, 0, 1);
++            Vector3d direction = JOMLConversion.toJOML(delta.normalize()).mul(weight / rays.length);
++            total.add(direction);
++            if (target instanceof ServerSubLevel body) {
++                Vector3d reaction = body.logicalPose().transformNormalInverse(direction).mul(-impulse);
++                body.getOrCreateQueuedForceGroup(ForceGroups.PROPULSION.get()).getForceTotal()
++                        .applyImpulseAtPoint(body.getMassTracker(), JOMLConversion.toJOML(hit.getLocation()), reaction);
++            }
++        }
++        if (total.length() > 1e-8) {
++            owner.getOrCreateQueuedForceGroup(ForceGroups.PROPULSION.get()).applyAndRecordPointForce(
++                    JOMLConversion.atCenterOf(nozzle), owner.logicalPose().transformNormalInverse(total.mul(impulse)));
++        }
++    }
++
++    private static double fanMagnitude(Level level, ServerSubLevel owner, EncasedFanBlockEntity fan) {
++        float speed = fan.getSpeed();
++        float threshold = AllConfigs.server().kinetics.maxRotationSpeed.get() / 2f;
++        float rpm = Math.abs(speed);
++        if (rpm > threshold) rpm = threshold + (rpm - threshold) / 4;
++        int sign = -fan.getBlockState().getValue(EncasedFanBlock.FACING).getAxisDirection().getStep();
++        double pressure = DimensionPhysicsData.getAirPressure(level,
++                owner.logicalPose().transformPosition(JOMLConversion.atCenterOf(fan.getBlockPos())));
++        return 5 * sign * Math.copySign(rpm, speed) * pressure;
++    }
++
++    public void spawnWindHitParticle(Level level, SubLevel owner, double strength) {
++        var random = level.getRandom();
++        Ray ray = rays[random.nextInt(rays.length)];
++        BlockHitResult hit = ray.clip(level);
++        if (hit.getType() == HitResult.Type.MISS || hit.getLocation().distanceToSqr(ray.start) <= 1) return;
++
++        Vector3d start = owner.logicalPose().transformPosition(JOMLConversion.toJOML(ray.start));
++        Vector3d point = JOMLConversion.toJOML(hit.getLocation());
++        Direction face = hit.getDirection();
++        Vector3d normal = new Vector3d(face.getStepX(), face.getStepY(), face.getStepZ());
++        SubLevel target = Sable.HELPER.getContaining(level, hit.getBlockPos());
++        if (target != null) {
++            target.logicalPose().transformNormal(normal);
++            target.logicalPose().transformPosition(point);
++        }
++        Vector3d jitter = new Vector3d(random.nextDouble() * 2 - 1, random.nextDouble() * 2 - 1, random.nextDouble() * 2 - 1);
++        point.add(projectOntoPlane(jitter, normal));
++        Vector3d velocity = projectOntoPlane(new Vector3d(point).sub(start), normal).mul(strength).fma(0.25, normal);
++        point.fma(0.1, normal);
++        if (target != null) target.logicalPose().transformNormalInverse(velocity);
++        level.addParticle(ParticleTypes.DUST_PLUME, point.x, point.y, point.z, velocity.x, velocity.y, velocity.z);
++        var state = level.getBlockState(hit.getBlockPos());
++        var fluid = level.getFluidState(hit.getBlockPos()).getType();
++        if (state.is(BlockTags.MINEABLE_WITH_SHOVEL)) {
++            level.addParticle(new BlockParticleOption(ParticleTypes.BLOCK, state), point.x, point.y, point.z,
++                    velocity.x, velocity.y, velocity.z);
++        } else if (fluid.isSame(Fluids.WATER)) {
++            level.addParticle(ParticleTypes.SPLASH, point.x, point.y, point.z, 0, 0, 0);
++            if (random.nextDouble() < 0.2) level.addParticle(ParticleTypes.BUBBLE, point.x, point.y, point.z, 0, 0, 0);
++        } else if (fluid.isSame(Fluids.LAVA)) {
++            level.addParticle(ParticleTypes.SMOKE, point.x, point.y, point.z, 0, 0, 0);
++            if (random.nextDouble() < 0.2) level.addParticle(ParticleTypes.LAVA, point.x, point.y, point.z, 0, 0, 0);
++        }
++    }
++
++    private static Vector3d projectOntoPlane(Vector3d vector, Vector3d normal) {
++        return vector.fma(-vector.dot(normal), normal);
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/raycasts/SableRaycastHelper.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/raycasts/SableRaycastHelper.java
 new file mode 100644
 index 0000000..60b04df
@@ -8302,6 +8537,21 @@ index 0000000..be53817
 +
 +public interface LecternControllerBlockEntityExtension {
 +    void sable$setNoDrop();
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/NozzleBlockEntityExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/NozzleBlockEntityExtension.java
+new file mode 100644
+index 0000000..c11615a
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/NozzleBlockEntityExtension.java
+@@ -0,0 +1,9 @@
++package dev.ryanhcode.sable.mixinterface.compatibility.create;
++
++import net.minecraft.core.Direction;
++
++import java.util.EnumSet;
++
++public interface NozzleBlockEntityExtension {
++    EnumSet<Direction> sable$getValidDirections();
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/StickerBlockEntityExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/StickerBlockEntityExtension.java
 new file mode 100644
@@ -13251,7 +13501,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..b72973b 100644
+index 039132e..af7e2b9 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -13338,7 +13588,7 @@ index 039132e..b72973b 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +130,67 @@
+@@ -96,10 +130,68 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
@@ -13377,6 +13627,7 @@ index 039132e..b72973b 100644
 +    "compatibility.create.belt.BeltBlockMixin",
 +    "compatibility.create.belt.BeltBlockEntityMixin",
 +    "compatibility.create.fans_provide_force.EncasedFanBlockEntityMixin",
++    "compatibility.create.nozzle.NozzleHoveringMixin",
 +    "compatibility.create.sails_providing_lift.SailBlockMixin",
 +    "compatibility.create.block_breakers.BlockBreakingKineticBlockEntityDamageMixin",
 +    "compatibility.create.block_breakers.BlockBreakingKineticBlockEntityMixin",
@@ -13406,7 +13657,7 @@ index 039132e..b72973b 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +280,7 @@
+@@ -189,6 +281,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -13414,7 +13665,7 @@ index 039132e..b72973b 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +295,7 @@
+@@ -203,6 +296,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -13422,7 +13673,7 @@ index 039132e..b72973b 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +305,8 @@
+@@ -212,6 +306,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
