@@ -342,10 +342,10 @@ index 63f9019..74a5f4a 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..81e0eb1 100644
+index d94a701..d6533c3 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,55 @@
+@@ -6,16 +6,56 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -383,6 +383,7 @@ index d94a701..81e0eb1 100644
 -      "dev.eriksonn.aeronautics.gametest.Issue6ClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.TorsionSpringClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.ShaftClientGameTest",
++      "dev.eriksonn.aeronautics.gametest.PlotCameraClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.PlotPickingClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.ToolboxClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.PhysicsStaffClientGameTest",
@@ -1848,6 +1849,92 @@ index e9571b3..0225c62 100644
      public static RenderType levitite() {
          return RenderTypes.translucentMovingBlock();
      }
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/mixin/create_sublevel/ValueBoxMixin.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/mixin/create_sublevel/ValueBoxMixin.java
+deleted file mode 100644
+index a501565..0000000
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/mixin/create_sublevel/ValueBoxMixin.java
++++ /dev/null
+@@ -1,80 +0,0 @@
+-package dev.eriksonn.aeronautics.mixin.create_sublevel;
+-
+-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+-import com.llamalad7.mixinextras.sugar.Local;
+-import com.mojang.blaze3d.vertex.PoseStack;
+-import com.zurrtum.create.client.foundation.blockEntity.behaviour.ValueBox;
+-import dev.ryanhcode.sable.Sable;
+-import dev.ryanhcode.sable.companion.math.Pose3dc;
+-import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+-import net.minecraft.client.Minecraft;
+-import net.minecraft.core.BlockPos;
+-import net.minecraft.world.phys.Vec3;
+-import org.joml.Quaternionf;
+-import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.Shadow;
+-import org.spongepowered.asm.mixin.Unique;
+-import org.spongepowered.asm.mixin.injection.At;
+-
+-/**
+- * Renders Create value/filter controls at a sub-level's physical pose instead
+- * of at the hidden plot coordinates stored by their block entities.
+- */
+-@Mixin(value = ValueBox.class, remap = false)
+-public abstract class ValueBoxMixin {
+-
+-    @Shadow
+-    protected BlockPos pos;
+-
+-    @Unique
+-    private final Quaternionf aeronautics$orientationStorage = new Quaternionf();
+-
+-    // 26.3: ValueBox.render(...) 已改名/改写为 submit(Minecraft, PoseStack, SubmitNodeCollector, Vec3, float)
+-    @WrapOperation(
+-            method = "submit",
+-            at = @At(
+-                    value = "INVOKE",
+-                    target = "Lcom/mojang/blaze3d/vertex/PoseStack;translate(DDD)V",
+-                    ordinal = 0,
+-                    remap = true
+-            )
+-    )
+-    private void aeronautics$renderAtPhysicalSubLevelPose(
+-            final PoseStack poseStack,
+-            final double localX,
+-            final double localY,
+-            final double localZ,
+-            final Operation<Void> original,
+-            @Local(argsOnly = true) final Minecraft minecraft,
+-            @Local(argsOnly = true) final Vec3 camera,
+-            @Local(argsOnly = true) final float partialTick
+-    ) {
+-        if (minecraft.level == null) {
+-            original.call(poseStack, localX, localY, localZ);
+-            return;
+-        }
+-
+-        final ClientSubLevel subLevel =
+-                (ClientSubLevel) Sable.HELPER.getContaining(minecraft.level, this.pos);
+-        if (subLevel == null) {
+-            original.call(poseStack, localX, localY, localZ);
+-            return;
+-        }
+-
+-        final Pose3dc pose = subLevel.renderPose(partialTick);
+-        final Vec3 physicalOrigin = pose.transformPosition(Vec3.atLowerCornerOf(this.pos));
+-        original.call(
+-                poseStack,
+-                physicalOrigin.x - camera.x,
+-                physicalOrigin.y - camera.y,
+-                physicalOrigin.z - camera.z
+-        );
+-        poseStack.rotate(this.aeronautics$orientationStorage.set(pose.orientation()));
+-        poseStack.scale(
+-                (float) pose.scale().x(),
+-                (float) pose.scale().y(),
+-                (float) pose.scale().z()
+-        );
+-    }
+-}
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/mixin/levitite/EntityFluidInteractionMixin.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/mixin/levitite/EntityFluidInteractionMixin.java
 new file mode 100644
 index 0000000..dbcbaff
@@ -2055,7 +2142,7 @@ index 66d88c7..05841cd 100644
      "levitite.FogRendererMixin",
      "levitite.WaterFogEnvironmentMixin"
 diff --git a/aeronautics/src/main/resources/aeronautics.mixins.json b/aeronautics/src/main/resources/aeronautics.mixins.json
-index e2126cd..8da7bf6 100644
+index e2126cd..fef4706 100644
 --- a/aeronautics/src/main/resources/aeronautics.mixins.json
 +++ b/aeronautics/src/main/resources/aeronautics.mixins.json
 @@ -8,7 +8,6 @@
@@ -2074,6 +2161,16 @@ index e2126cd..8da7bf6 100644
      "levitite.ItemEntityMixin",
      "levitite.LivingEntityMixin",
      "levitite.WaterWheelBlockEntityMixin",
+@@ -47,8 +47,7 @@
+     "ponder.TickingInstructionMixin",
+     "ponder.WorldSectionElementImplAccessor",
+     "steam_vent.FluidTankTooltipBehaviourMixin",
+-    "create_sublevel.LocalPlayerBeltMixin",
+-    "create_sublevel.ValueBoxMixin"
++    "create_sublevel.LocalPlayerBeltMixin"
+   ],
+   "server": [],
+   "injectors": {
 diff --git a/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh b/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh
 index 2749ab4..736fece 100644
 --- a/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh

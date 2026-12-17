@@ -510,6 +510,65 @@ index 0000000..a76c8ac
 +        return destination == null ? to : destination.renderPose().transformPosition(to);
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ChainConveyorRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ChainConveyorRendererMixin.java
+deleted file mode 100644
+index 254f574..0000000
+--- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ChainConveyorRendererMixin.java
++++ /dev/null
+@@ -1,53 +0,0 @@
+-package dev.ryanhcode.sable.mixin.compatibility.create;
+-
+-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+-import com.llamalad7.mixinextras.sugar.Local;
+-import dev.ryanhcode.sable.mixinhelpers.compatibility.create.SubLevelOutlinePose;
+-import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+-import net.minecraft.core.BlockPos;
+-import net.minecraft.core.Position;
+-import net.minecraft.world.phys.Vec3;
+-import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.Pseudo;
+-import org.spongepowered.asm.mixin.injection.At;
+-
+-/**
+- * 锁链传动（链传送带）的链身由 {@code ChainConveyorRenderer#getChainsRenderState} 决定用
+- * 近处的 {@code ChainRenderState}（整段贴图 + 动画）还是远处的 {@code FarChainRenderState}：
+- *
+- * <pre>boolean far = renderWorld && !cameraPos.closerThan(chain中点, MIP_DISTANCE);</pre>
+- *
+- * 这里的 {@code cameraPos} 是<b>物理相机</b>，而链中点是子关卡的 <b>plot 坐标</b>（~2e7），
+- * 在子维度里两者恒差 2e7 &gt; 48，于是永远判定为 far：
+- * {@code FarChainRenderState} 只用 {@code maxV = 0.0625f} 采一行贴图、截面也更细，
+- * 看上去就是「锁链连接上只有一条线，没有锁链的纹理」。
+- *
+- * <p>这里把距离比较放到 plot 坐标系里做（相机反投影回 plot），只影响 LOD 判定，
+- * 不改几何 —— 链身几何本身就是 {@code stats.start() - tilePos} 的方块相对量，
+- * 配合 {@code sublevel_render} 给方块实体套的 pose 是对的。
+- *
+- * <p>仅在 {@code create} 已加载时生效（{@code compatibility.<modId>} 包名约定）。
+- *
+- * @see SubLevelOutlinePose
+- */
+-@Pseudo
+-@Mixin(targets = "com.zurrtum.create.client.content.kinetics.chainConveyor.ChainConveyorRenderer")
+-public class ChainConveyorRendererMixin {
+-
+-    @WrapOperation(
+-            method = "getChainsRenderState(Lcom/zurrtum/create/content/kinetics/chainConveyor/ChainConveyorBlockEntity;Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/phys/Vec3;)Ljava/util/List;",
+-            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/phys/Vec3;closerThan(Lnet/minecraft/core/Position;D)Z")
+-    )
+-    private boolean sable$compareDistanceInPlotSpace(final Vec3 instance, final Position position, final double distance,
+-                                                      final Operation<Boolean> original,
+-                                                      @Local(argsOnly = true) final BlockPos tilePos) {
+-        final ClientSubLevel subLevel = SubLevelOutlinePose.find(Vec3.atLowerCornerOf(tilePos));
+-
+-        if (subLevel == null) {
+-            return original.call(instance, position, distance);
+-        }
+-
+-        return original.call(SubLevelOutlinePose.plotCamera(subLevel.renderPose(), instance), position, distance);
+-    }
+-}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ContraptionEntityRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ContraptionEntityRendererMixin.java
 new file mode 100644
 index 0000000..e3e07e4
@@ -656,6 +715,69 @@ index 9150bd3..1ae270d 100644
 +        original.call(ms, queue, camera, pt, worldStart, worldEnd, width, color, lightmap, disableNormals);
      }
  }
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/LinkBlockEntityRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/LinkBlockEntityRendererMixin.java
+deleted file mode 100644
+index 5d5c586..0000000
+--- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/LinkBlockEntityRendererMixin.java
++++ /dev/null
+@@ -1,57 +0,0 @@
+-package dev.ryanhcode.sable.mixin.compatibility.create;
+-
+-import com.llamalad7.mixinextras.sugar.Local;
+-import com.zurrtum.create.catnip.math.VecHelper;
+-import com.zurrtum.create.foundation.blockEntity.SmartBlockEntity;
+-import dev.ryanhcode.sable.Sable;
+-import net.minecraft.core.Vec3i;
+-import net.minecraft.world.level.Level;
+-import net.minecraft.world.phys.Vec3;
+-import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.Pseudo;
+-import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.Redirect;
+-
+-/**
+- * 链路上的频率物品（发射器/接收器上下两格显示的物品）由
+- * {@code LinkBlockEntityRenderer#extractRenderState} 按距离剔除：
+- *
+- * <pre>
+- * state.link = LinkRenderer.getLinkRenderState(be, itemModelManager,
+- *     be.isVirtual() ? -1 : cameraPos.distanceToSqr(VecHelper.getCenterOf(blockPos)));
+- * ...
+- * float max = behaviour.getRenderDistance();
+- * if (max * max &lt; distance) return null;   // filterItemRenderDistance，默认 8
+- * </pre>
+- *
+- * <p>这里的 {@code cameraPos} 是<b>世界坐标</b>的相机位置（{@code BlockEntityRenderDispatcher}
+- * 的字段），而子关卡方块的 {@code blockPos} 是 <b>plot 坐标</b>（~2e7），两者相减距离恒为 2e7，
+- * 远超剔除半径 —— 结果是子关卡里的链路永远返回 null，表现为“链路上的物品不显示”。
+- *
+- * <p>这里把方块中心按位姿投出子关卡到世界坐标后再量距离（刚体变换保距），主世界链路不受影响。
+- *
+- * <p>本 mixin 只在 {@code create} 已加载时生效（见 {@code AbstractSableMixinPlugin}
+- * 的 {@code compatibility.<modId>} 包名约定）。
+- */
+-@Pseudo
+-@Mixin(targets = "com.zurrtum.create.client.foundation.blockEntity.renderer.LinkBlockEntityRenderer")
+-public class LinkBlockEntityRendererMixin {
+-
+-    /**
+-     * {@code extractRenderState} 只有这一处 {@code VecHelper#getCenterOf} 调用。
+-     */
+-    @Redirect(
+-            method = "extractRenderState",
+-            at = @At(
+-                    value = "INVOKE",
+-                    target = "Lcom/zurrtum/create/catnip/math/VecHelper;getCenterOf(Lnet/minecraft/core/Vec3i;)Lnet/minecraft/world/phys/Vec3;"
+-            )
+-    )
+-    private Vec3 sable$projectLinkCenterOutOfSubLevel(final Vec3i pos,
+-                                                      @Local(argsOnly = true) final SmartBlockEntity be) {
+-        final Vec3 center = VecHelper.getCenterOf(pos);
+-
+-        final Level level = be.getLevel();
+-        return level == null ? center : Sable.HELPER.projectOutOfSubLevel(level, center);
+-    }
+-}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/TransparentGhostBlockRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/TransparentGhostBlockRendererMixin.java
 index 5ff8671..7f04879 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/TransparentGhostBlockRendererMixin.java
@@ -736,6 +858,44 @@ index 0000000..bc5decc
 +        return body == null ? feet : body.logicalPose().transformPositionInverse(feet);
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ValueBoxMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ValueBoxMixin.java
+index f78df70..e043861 100644
+--- a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ValueBoxMixin.java
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/ValueBoxMixin.java
+@@ -12,7 +12,6 @@ import net.minecraft.client.multiplayer.ClientLevel;
+ import net.minecraft.client.renderer.SubmitNodeCollector;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.world.phys.Vec3;
+-import org.joml.Matrix4f;
+ import org.joml.Quaternionf;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.Pseudo;
+@@ -51,19 +50,21 @@ public class ValueBoxMixin {
+     private void sable$submitAtWorldPos(final PoseStack poseStack, final double x, final double y, final double z,
+                                         final Operation<Void> original,
+                                         @Local(argsOnly = true) final Minecraft mc,
+-                                        @Local(argsOnly = true) final Vec3 camera) {
++                                        @Local(argsOnly = true) final Vec3 camera,
++                                        @Local(argsOnly = true) final float partialTick) {
+         final ClientSubLevel subLevel = this.sable$getSubLevel(mc);
+         if (subLevel == null) {
+             original.call(poseStack, x, y, z);
+             return;
+         }
+
+-        final Pose3dc renderPose = subLevel.renderPose();
++        final Pose3dc renderPose = subLevel.renderPose(partialTick);
+         final Vec3 projectedPos = renderPose.transformPosition(Vec3.atLowerCornerOf(this.pos));
+
+         original.call(poseStack, projectedPos.x - camera.x, projectedPos.y - camera.y, projectedPos.z - camera.z);
+-        // 原本的 translate 是轴对齐的；子关卡可能带朝向，补上旋转让框跟着结构转。
+-        poseStack.mulPose(new Matrix4f().rotate(new Quaternionf(renderPose.orientation())));
++        poseStack.rotate(new Quaternionf(renderPose.orientation()));
++        final var scale = renderPose.scale();
++        poseStack.scale((float) scale.x(), (float) scale.y(), (float) scale.z());
+     }
+
+     private ClientSubLevel sable$getSubLevel(final Minecraft mc) {
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/basin_interactions/BasinBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/basin_interactions/BasinBlockEntityMixin.java
 new file mode 100644
 index 0000000..2f11db8
@@ -925,6 +1085,47 @@ index 0000000..4f3cc79
 +                                                           Minecraft mc, @Local(ordinal = 0) double maxRange) {
 +        result = SableRaycastHelper.pickOutline(mc.level, origin, target, maxRange);
 +        return null; // Create consumes only result, not the DDA cell.
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/blaze_burner/BlazeBurnerBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/blaze_burner/BlazeBurnerBlockEntityMixin.java
+new file mode 100644
+index 0000000..25f1b35
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/blaze_burner/BlazeBurnerBlockEntityMixin.java
+@@ -0,0 +1,35 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.blaze_burner;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.llamalad7.mixinextras.sugar.Local;
++import com.llamalad7.mixinextras.sugar.Share;
++import com.llamalad7.mixinextras.sugar.ref.LocalRef;
++import com.zurrtum.create.content.processing.burner.BlazeBurnerBlockEntity;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.client.player.LocalPlayer;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Pseudo;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Pseudo
++@Mixin(targets = "com.zurrtum.create.client.content.processing.burner.BlazeBurnerRenderer")
++public abstract class BlazeBurnerBlockEntityMixin {
++    // Only the non-virtual branch reads the player. Transform the whole eye once; pitch mixes Y into Z.
++    @WrapOperation(method = "tickAnimation", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/LocalPlayer;getX()D"))
++    private static double sable$eyeX(LocalPlayer player, Operation<Double> original,
++                                    @Local(argsOnly = true) BlazeBurnerBlockEntity burner,
++                                    @Share("eye") LocalRef<Vec3> eye) {
++        var level = burner.getLevel();
++        var plot = level == null ? null : Sable.HELPER.getContaining(level, burner.getBlockPos());
++        if (plot == null) return original.call(player);
++        eye.set(plot.logicalPose().transformPositionInverse(player.getEyePosition()));
++        return eye.get().x;
++    }
++
++    @WrapOperation(method = "tickAnimation", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/LocalPlayer;getZ()D"))
++    private static double sable$eyeZ(LocalPlayer player, Operation<Double> original, @Share("eye") LocalRef<Vec3> eye) {
++        return eye.get() == null ? original.call(player) : eye.get().z;
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/BlockBreakingKineticBlockEntityDamageMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/block_breakers/BlockBreakingKineticBlockEntityDamageMixin.java
@@ -2648,6 +2849,31 @@ index 0000000..edcaec0
 +        return level.isClientSide() ? null : IBE.super.getTicker(level, state, type);
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/render_fixes/ChasingAABBOutlinerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/render_fixes/ChasingAABBOutlinerMixin.java
+new file mode 100644
+index 0000000..22785c5
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/render_fixes/ChasingAABBOutlinerMixin.java
+@@ -0,0 +1,19 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.render_fixes;
++
++import net.minecraft.world.phys.AABB;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Pseudo;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
++
++@Pseudo
++@Mixin(targets = "com.zurrtum.create.client.catnip.outliner.ChasingAABBOutline")
++public abstract class ChasingAABBOutlinerMixin {
++    @Inject(method = "interpolateBBs", at = @At("HEAD"), cancellable = true)
++    private static void sable$snapBetweenGrids(AABB current, AABB target, float pt, CallbackInfoReturnable<AABB> cir) {
++        if (current.getCenter().distanceToSqr(target.getCenter()) > 100 * 100) {
++            cir.setReturnValue(target);
++        }
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/sails_providing_lift/SailBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/sails_providing_lift/SailBlockMixin.java
 new file mode 100644
 index 0000000..32529aa
@@ -3834,7 +4060,7 @@ index 1828759..774d4c8 100644
 \ No newline at end of file
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/BlockEntityRenderDispatcherMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/BlockEntityRenderDispatcherMixin.java
-index 293f92a..a444517 100644
+index 293f92a..8ba134a 100644
 --- a/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/BlockEntityRenderDispatcherMixin.java
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/sublevel_render/BlockEntityRenderDispatcherMixin.java
 @@ -1,13 +1,16 @@
@@ -3863,7 +4089,7 @@ index 293f92a..a444517 100644
 -    public Vec3 sable$moveCameraPosForCheck(final Vec3 pCameraPos) {
 -        return this.sable$cameraPos != null ? this.sable$cameraPos : pCameraPos;
 +    // Both shouldRender and extractRenderState read cameraPos.
-+    @ModifyExpressionValue(method = "tryExtractRenderState", at = @At(value = "FIELD",
++    @ModifyExpressionValue(method = "tryExtractRenderState", require = 2, at = @At(value = "FIELD",
 +            target = "Lnet/minecraft/client/renderer/blockentity/BlockEntityRenderDispatcher;cameraPos:Lnet/minecraft/world/phys/Vec3;"))
 +    private Vec3 sable$localCamera(Vec3 original) {
 +        return sable$cameraPos != null ? sable$cameraPos : original;
@@ -10582,7 +10808,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..3ae15b6 100644
+index 039132e..3977494 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -10611,8 +10837,10 @@ index 039132e..3ae15b6 100644
 +    "compatibility.create.ChainConveyorConnectionHandlerMixin",
      "compatibility.create.LineOutlineMixin",
      "compatibility.create.ItemOutlineMixin",
-     "compatibility.create.ChainConveyorRendererMixin",
-     "compatibility.create.LinkBlockEntityRendererMixin",
+-    "compatibility.create.ChainConveyorRendererMixin",
+-    "compatibility.create.LinkBlockEntityRendererMixin",
++    "compatibility.create.blaze_burner.BlazeBurnerBlockEntityMixin",
++    "compatibility.create.render_fixes.ChasingAABBOutlinerMixin",
 +    "compatibility.create.ContraptionEntityRendererMixin",
 +    "compatibility.create.ContraptionVisualMixin",
 +    "compatibility.create.TurntableHandlerMixin",
