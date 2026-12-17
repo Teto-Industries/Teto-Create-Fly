@@ -1858,6 +1858,32 @@ index f78df70..e043861 100644
      }
 
      private ClientSubLevel sable$getSubLevel(final Minecraft mc) {
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/airflow/FanProcessingTypeMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/airflow/FanProcessingTypeMixin.java
+new file mode 100644
+index 0000000..e874f69
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/airflow/FanProcessingTypeMixin.java
+@@ -0,0 +1,20 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.airflow;
++
++import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.zurrtum.create.content.kinetics.fan.processing.FanProcessingType;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++
++@Mixin(FanProcessingType.class)
++interface FanProcessingTypeMixin {
++    @WrapMethod(method = "getAt")
++    private static FanProcessingType sable$findCatalyst(Level level, BlockPos pos, Operation<FanProcessingType> original) {
++        return Sable.HELPER.runIncludingSubLevels(level, Vec3.atCenterOf(pos), true,
++                Sable.HELPER.getContaining(level, pos), (grid, candidate) ->
++                        level.isLoaded(candidate) ? original.call(level, candidate) : null);
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/basin_interactions/BasinBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/basin_interactions/BasinBlockEntityMixin.java
 new file mode 100644
 index 0000000..2f11db8
@@ -1948,6 +1974,48 @@ index 0000000..1b2d3a4
 +    private BlockEntity sable$findBasin(Level level, BlockPos below, Operation<BlockEntity> original) {
 +        return Sable.HELPER.runIncludingSubLevels(level, Vec3.atCenterOf(below), true,
 +                Sable.HELPER.getContaining(level, below), (grid, pos) -> level.isLoaded(pos) ? original.call(level, pos) : null);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/behaviour_compatibility/BlockEntityBehaviourMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/behaviour_compatibility/BlockEntityBehaviourMixin.java
+new file mode 100644
+index 0000000..5e4a58a
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/behaviour_compatibility/BlockEntityBehaviourMixin.java
+@@ -0,0 +1,36 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.behaviour_compatibility;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.api.behaviour.BlockEntityBehaviour;
++import com.zurrtum.create.content.kinetics.belt.behaviour.BeltProcessingBehaviour;
++import com.zurrtum.create.content.kinetics.belt.behaviour.DirectBeltInputBehaviour;
++import com.zurrtum.create.content.kinetics.belt.behaviour.TransportedItemStackHandlerBehaviour;
++import com.zurrtum.create.foundation.blockEntity.behaviour.BehaviourType;
++import com.zurrtum.create.foundation.blockEntity.behaviour.edgeInteraction.EdgeInteractionBehaviour;
++import com.zurrtum.create.foundation.blockEntity.behaviour.inventory.InvManipulationBehaviour;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.BlockGetter;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(BlockEntityBehaviour.class)
++abstract class BlockEntityBehaviourMixin {
++    @WrapOperation(method = "get(Lnet/minecraft/world/level/BlockGetter;Lnet/minecraft/core/BlockPos;Lcom/zurrtum/create/foundation/blockEntity/behaviour/BehaviourType;)Lcom/zurrtum/create/api/behaviour/BlockEntityBehaviour;",
++            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/BlockGetter;getBlockEntity(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/entity/BlockEntity;"))
++    private static BlockEntity sable$findMachine(BlockGetter reader, BlockPos pos, Operation<BlockEntity> original,
++                                                  BlockGetter world, BlockPos target, BehaviourType<?> type) {
++        if (reader instanceof Level level && (type == BeltProcessingBehaviour.TYPE || type == DirectBeltInputBehaviour.TYPE
++                || type == TransportedItemStackHandlerBehaviour.TYPE || type == InvManipulationBehaviour.TYPE
++                || type == EdgeInteractionBehaviour.TYPE)) {
++            return Sable.HELPER.runIncludingSubLevels(level, Vec3.atCenterOf(pos), true,
++                    Sable.HELPER.getContaining(level, pos), (grid, candidate) ->
++                            level.isLoaded(candidate) ? original.call(reader, candidate) : null);
++        }
++        return original.call(reader, pos);
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/belt/BeltBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/belt/BeltBlockEntityMixin.java
@@ -3696,6 +3764,142 @@ index 0000000..147ab41
 +        sable$lastFluid = fluid;
 +        root.set(sable$lastValidPos == null ? tip : sable$lastValidPos);
 +        return root.get();
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/inventory_manipulation/CapManipulationBehaviourBaseMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/inventory_manipulation/CapManipulationBehaviourBaseMixin.java
+new file mode 100644
+index 0000000..a69cc4d
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/inventory_manipulation/CapManipulationBehaviourBaseMixin.java
+@@ -0,0 +1,54 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.inventory_manipulation;
++
++import com.google.common.base.Predicate;
++import com.zurrtum.create.foundation.blockEntity.behaviour.inventory.CapManipulationBehaviourBase;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.inventory_manipulation.GridInventory;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
++
++@Mixin(CapManipulationBehaviourBase.class)
++abstract class CapManipulationBehaviourBaseMixin<T> {
++    @Shadow protected T targetCapability;
++    @Shadow protected Direction targetSide;
++    @Shadow protected Predicate<BlockEntity> filter;
++    @Shadow protected boolean bypassSided;
++    @Shadow private boolean findNewNextTick;
++    @Shadow protected abstract T getCapability(Level level, BlockPos pos, BlockEntity be, Direction side);
++    @Shadow public abstract void findNewCapability();
++    @Unique private boolean sable$foreign;
++
++    @Inject(method = "findNewCapability", at = @At("RETURN"))
++    private void sable$findMovingInventory(CallbackInfo ci) {
++        sable$foreign = false;
++        if (targetCapability != null) return;
++        var self = (CapManipulationBehaviourBase<?, ?>) (Object) this;
++        Level level = self.getLevel();
++        var owner = self.getTarget();
++        var target = owner.getOpposite();
++        var result = GridInventory.findForeign(level, owner.getPos(), target.getPos(), target.getFace(), (pos, side) -> {
++            var be = level.getBlockEntity(pos);
++            if (be == null || !filter.test(be)) return null;
++            return getCapability(level, pos, be, bypassSided ? null : side);
++        });
++        if (result == null) return;
++        targetCapability = result.inventory();
++        targetSide = bypassSided ? null : result.side();
++        sable$foreign = true;
++        // InvManipulationBehaviour also reads the field directly during transfers.
++        findNewNextTick = true;
++    }
++
++    @Inject(method = {"getInventory", "hasInventory", "getTargetSide"}, at = @At("HEAD"))
++    private void sable$recheckMovingInventory(CallbackInfoReturnable<?> cir) {
++        if (sable$foreign) findNewCapability();
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/inventory_manipulation/ChuteBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/inventory_manipulation/ChuteBlockEntityMixin.java
+new file mode 100644
+index 0000000..9e64a5d
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/inventory_manipulation/ChuteBlockEntityMixin.java
+@@ -0,0 +1,70 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.inventory_manipulation;
++
++import com.llamalad7.mixinextras.injector.ModifyReturnValue;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.content.logistics.chute.ChuteBlockEntity;
++import com.zurrtum.create.foundation.item.ItemHelper;
++import com.zurrtum.create.infrastructure.items.ContainerExtension;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.inventory_manipulation.GridInventory;
++import net.minecraft.core.Direction;
++import net.minecraft.world.Container;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.ModifyArg;
++
++import java.util.function.Predicate;
++
++@Mixin(ChuteBlockEntity.class)
++abstract class ChuteBlockEntityMixin {
++    @Shadow protected abstract boolean canAcceptBlockEntity(BlockEntity be, Direction opposite);
++    @Unique private Direction sable$foreignFace;
++
++    @ModifyReturnValue(method = "grabCapability", at = @At("RETURN"))
++    private Container sable$findInventory(Container local, Direction side) {
++        sable$foreignFace = null;
++        if (local != null) return local;
++        var chute = (ChuteBlockEntity) (Object) this;
++        var level = chute.getLevel();
++        if (level == null) return null;
++        var owner = chute.getBlockPos();
++        var result = GridInventory.findForeign(level, owner, owner.relative(side), side.getOpposite(), (pos, face) -> {
++            var be = level.getBlockEntity(pos);
++            return canAcceptBlockEntity(be, face) ? ItemHelper.getInventory(level, pos, null, be, face) : null;
++        });
++        if (result == null) return null;
++        // Vanilla WorldlyContainers apply sidedness at transfer, not at lookup.
++        sable$foreignFace = result.side();
++        return result.inventory();
++    }
++
++    @ModifyArg(method = {"handleDownwardOutput", "handleUpwardOutput"}, at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/Container;countSpace(Lnet/minecraft/world/item/ItemStack;ILnet/minecraft/core/Direction;)I"), index = 2)
++    private Direction sable$simulateFace(Direction local) {
++        return sable$foreignFace == null ? local : sable$foreignFace;
++    }
++
++    @ModifyArg(method = {"handleDownwardOutput", "handleUpwardOutput"}, at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/Container;insertExist(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/core/Direction;)I"), index = 1)
++    private Direction sable$insertFace(Direction local) {
++        return sable$foreignFace == null ? local : sable$foreignFace;
++    }
++
++    @WrapOperation(method = "handleInput", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/Container;extract(Ljava/util/function/Predicate;I)Lnet/minecraft/world/item/ItemStack;"))
++    private ItemStack sable$extract(Container inv, Predicate<ItemStack> filter, int limit, Operation<ItemStack> original) {
++        return sable$foreignFace == null ? original.call(inv, filter, limit)
++                : ((ContainerExtension) inv).extract(filter, limit, sable$foreignFace);
++    }
++
++    @WrapOperation(method = "handleInput", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/Container;preciseExtract(Ljava/util/function/Predicate;I)Lnet/minecraft/world/item/ItemStack;"))
++    private ItemStack sable$preciseExtract(Container inv, Predicate<ItemStack> filter, int limit, Operation<ItemStack> original) {
++        return sable$foreignFace == null ? original.call(inv, filter, limit)
++                : ((ContainerExtension) inv).preciseExtract(filter, limit, sable$foreignFace);
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/lectern_controller/LecternControllerBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/lectern_controller/LecternControllerBlockEntityMixin.java
@@ -7724,6 +7928,38 @@ index 0000000..bff1b4d
 +        // Sable's addFreshEntity hook projects the drop and rotates its motion once.
 +        var center = Vec3.atCenterOf(context.localPos);
 +        context.world.addFreshEntity(new ItemEntity(context.world, center.x, center.y, center.z, stack));
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/inventory_manipulation/GridInventory.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/inventory_manipulation/GridInventory.java
+new file mode 100644
+index 0000000..d35ca8e
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/inventory_manipulation/GridInventory.java
+@@ -0,0 +1,26 @@
++package dev.ryanhcode.sable.mixinhelpers.compatibility.create.inventory_manipulation;
++
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.phys.Vec3;
++import org.joml.Vector3d;
++
++import java.util.function.BiFunction;
++
++public record GridInventory<T>(T inventory, Direction side) {
++    public static <T> GridInventory<T> findForeign(Level level, BlockPos owner, BlockPos target, Direction face,
++                                                   BiFunction<BlockPos, Direction, T> lookup) {
++        var source = Sable.HELPER.getContaining(level, owner);
++        return Sable.HELPER.runIncludingSubLevels(level, Vec3.atCenterOf(target), false, source, (grid, pos) -> {
++            if (!level.isLoaded(pos)) return null;
++            var normal = new Vector3d(face.getStepX(), face.getStepY(), face.getStepZ());
++            if (source != null) source.logicalPose().transformNormal(normal);
++            if (grid != null) grid.logicalPose().transformNormalInverse(normal);
++            var side = Direction.getApproximateNearest(normal.x, normal.y, normal.z);
++            T inventory = lookup.apply(pos, side);
++            return inventory == null ? null : new GridInventory<>(inventory, side);
++        });
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/raycasts/SableRaycastHelper.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/raycasts/SableRaycastHelper.java
@@ -12927,7 +13163,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..a7ee7c9 100644
+index 039132e..dc7a56b 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -13011,7 +13247,7 @@ index 039132e..a7ee7c9 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +127,63 @@
+@@ -96,10 +127,67 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
@@ -13026,6 +13262,10 @@ index 039132e..a7ee7c9 100644
 +    "compatibility.create.fluid_handling.OpenEndedPipeMixin",
 +    "compatibility.create.basin_interactions.BasinBlockEntityMixin",
 +    "compatibility.create.basin_interactions.BasinOperatingBlockEntityMixin",
++    "compatibility.create.airflow.FanProcessingTypeMixin",
++    "compatibility.create.behaviour_compatibility.BlockEntityBehaviourMixin",
++    "compatibility.create.inventory_manipulation.CapManipulationBehaviourBaseMixin",
++    "compatibility.create.inventory_manipulation.ChuteBlockEntityMixin",
 +    "compatibility.create.deployer.DeployerBlockEntityMixin",
 +    "compatibility.create.display_link.ClickToLinkBlockItemMixin",
 +    "compatibility.create.display_link.DisplayLinkBlockEntityMixin",
@@ -13075,7 +13315,7 @@ index 039132e..a7ee7c9 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +273,7 @@
+@@ -189,6 +277,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -13083,7 +13323,7 @@ index 039132e..a7ee7c9 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +288,7 @@
+@@ -203,6 +292,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -13091,7 +13331,7 @@ index 039132e..a7ee7c9 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +298,8 @@
+@@ -212,6 +302,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
