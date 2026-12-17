@@ -4545,32 +4545,38 @@ index 0000000..f061f6a
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/StructureTemplateMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/StructureTemplateMixin.java
 new file mode 100644
-index 0000000..85931f2
+index 0000000..945957a
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/StructureTemplateMixin.java
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,76 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
 +
-+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
-+import com.llamalad7.mixinextras.sugar.Local;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 +import dev.ryanhcode.sable.Sable;
 +import dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext;
 +import dev.ryanhcode.sable.compatibility.create.schematics.SubLevelTemplates;
++import dev.ryanhcode.sable.mixin.compatibility.create.super_glue.LevelAccessor;
 +import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.StructureTemplateExtension;
-+import net.minecraft.core.BlockPos;
++import dev.ryanhcode.sable.util.SubLevelInclusiveLevelEntityGetter;
 +import net.minecraft.core.HolderGetter;
 +import net.minecraft.nbt.CompoundTag;
++import net.minecraft.util.AbortableIterationConsumer;
 +import net.minecraft.world.entity.Entity;
 +import net.minecraft.world.level.Level;
 +import net.minecraft.world.level.block.Block;
++import net.minecraft.world.level.entity.EntityTypeTest;
 +import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
++import net.minecraft.world.phys.AABB;
 +import org.spongepowered.asm.mixin.Mixin;
 +import org.spongepowered.asm.mixin.Unique;
 +import org.spongepowered.asm.mixin.injection.At;
 +import org.spongepowered.asm.mixin.injection.Inject;
 +import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 +
++import java.util.ArrayList;
 +import java.util.List;
++import java.util.function.Predicate;
 +
 +@Mixin(StructureTemplate.class)
 +public abstract class StructureTemplateMixin implements StructureTemplateExtension {
@@ -4591,16 +4597,22 @@ index 0000000..85931f2
 +        }
 +    }
 +
-+    @ModifyExpressionValue(method = "fillEntityList", at = @At(value = "INVOKE", target =
++    @WrapOperation(method = "fillEntityList", at = @At(value = "INVOKE", target =
 +            "Lnet/minecraft/world/level/Level;getEntitiesOfClass(Ljava/lang/Class;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;"))
-+    private List<Entity> sable$filterEntities(List<Entity> entities, @Local(argsOnly = true) Level level,
-+                                               @Local(argsOnly = true, ordinal = 0) BlockPos origin) {
++    private List<Entity> sable$localEntities(Level level, Class<Entity> type, AABB bounds,
++                                             Predicate<Entity> filter, Operation<List<Entity>> original) {
 +        var context = SubLevelSchematicSerializationContext.getCurrentContext();
-+        if (context == null || context.getType() != SubLevelSchematicSerializationContext.Type.SAVE) return entities;
++        if (context == null || context.getType() != SubLevelSchematicSerializationContext.Type.SAVE
++                || !(((LevelAccessor) level).sable$getEntities() instanceof SubLevelInclusiveLevelEntityGetter<Entity> getter)) {
++            return original.call(level, type, bounds, filter);
++        }
 +
-+        var owner = Sable.HELPER.getContaining(level, origin);
-+        return entities.stream().filter(entity -> Sable.HELPER.getContaining(entity) == owner
-+                || Sable.HELPER.getTrackingSubLevel(entity) == owner).toList();
++        // Vanilla subtracts the storage origin directly. Tracking a deck doesn't change an entity's grid.
++        List<Entity> entities = new ArrayList<>();
++        getter.getIgnoringSubLevels(EntityTypeTest.forClass(type), bounds, AbortableIterationConsumer.forConsumer(entity -> {
++            if (filter.test(entity)) entities.add(entity);
++        }));
++        return entities;
 +    }
 +
 +    @Override

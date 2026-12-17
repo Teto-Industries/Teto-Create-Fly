@@ -53,6 +53,7 @@ final class SchematicServerTests {
             var rig = assemble(level, fixture, 310);
             helper.runAfterDelay(10, () -> {
                 var target = rig.origin().south(5);
+                SchematicDataTests.entityFrames(level, rig);
                 try (var file = rig.export(level)) {
                     trackAllocations(level, fixture, () -> {
                         reject(level, file.load(level, target, Rotation.NONE, Mirror.FRONT_BACK), 0);
