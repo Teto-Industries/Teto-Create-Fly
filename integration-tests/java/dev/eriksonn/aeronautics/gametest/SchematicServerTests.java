@@ -58,6 +58,7 @@ final class SchematicServerTests {
                     trackAllocations(level, fixture, () -> {
                         reject(level, file.load(level, target, Rotation.NONE, Mirror.FRONT_BACK), 0);
                         rejectCannon(level, file, target);
+                        SchematicDataTests.mixedVersions(level, file, target);
                         SchematicDataTests.invalidPalette(level, file, target);
                         exhaustPlots(level, file.load(level, target, Rotation.NONE, Mirror.NONE));
                         reject(level, file.load(level, target, Rotation.NONE, Mirror.NONE), 2);

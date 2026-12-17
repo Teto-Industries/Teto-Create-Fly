@@ -150,7 +150,9 @@ public class SchematicItem extends Item {
         if (updated != nbt && nbt.contains("sub_levels")) {
             updated.put("sub_levels", nbt.get("sub_levels"));
         }
-        SchematicBlockStates.upgrade(updated);
+        if (NbtUtils.getDataVersion(updated, currentVersion) <= currentVersion) {
+            SchematicBlockStates.upgrade(updated);
+        }
         if (!updateRoot && !updateChildren) {
             return updated;
         }
@@ -169,7 +171,7 @@ public class SchematicItem extends Item {
                 Files.createDirectories(target.getParent());
                 Files.move(file, target);
                 try (OutputStream out = Files.newOutputStream(file, StandardOpenOption.CREATE)) {
-                    NbtIo.writeCompressed(NbtUtils.addDataVersion(updated, currentVersion), out);
+                    NbtIo.writeCompressed(updateRoot ? NbtUtils.addDataVersion(updated, currentVersion) : updated, out);
                 }
                 return updated;
             } catch (Exception _) {
@@ -184,7 +186,7 @@ public class SchematicItem extends Item {
     }
 
     private static boolean needsUpdate(CompoundTag template, int currentVersion) {
-        return !template.contains("SkipUpdate") && NbtUtils.getDataVersion(template, currentVersion) != currentVersion;
+        return !template.contains("SkipUpdate") && NbtUtils.getDataVersion(template, currentVersion) < currentVersion;
     }
 
     private static CompoundTag updateStructure(CompoundTag template, int currentVersion) {
@@ -203,6 +205,10 @@ public class SchematicItem extends Item {
         boolean changed = false;
         for (int i = 0; i < children.size(); i++) {
             if (!(children.get(i) instanceof CompoundTag child)) {
+                continue;
+            }
+            // Preserve a future payload verbatim, even when a sibling upgrade rewrites the file.
+            if (NbtUtils.getDataVersion(child, currentVersion) > currentVersion) {
                 continue;
             }
             if (needsUpdate(child, currentVersion)) {
