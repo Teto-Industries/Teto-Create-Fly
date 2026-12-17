@@ -72,6 +72,45 @@ public final class ChainFrogportTests {
     }
 
     @GameTest(maxTicks = 80)
+    public void reversingChainSwapsBothParcels(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 189, fixture -> {
+            var level = helper.getLevel();
+            var start = new BlockPos(189 * 16 + 4, 90, 24);
+            var end = start.east(6);
+            fixture.clearOnCleanup(start, end);
+            level.setBlockAndUpdate(start, AllBlocks.CHAIN_CONVEYOR.defaultBlockState());
+            level.setBlockAndUpdate(end, AllBlocks.CHAIN_CONVEYOR.defaultBlockState());
+            var a = (ChainConveyorBlockEntity) level.getBlockEntity(start);
+            var b = (ChainConveyorBlockEntity) level.getBlockEntity(end);
+            a.prepareStats();
+            b.prepareStats();
+            a.addConnectionTo(end);
+            b.addConnectionTo(start);
+            a.tick();
+            b.tick();
+            var east = end.subtract(start);
+            var west = start.subtract(end);
+            var first = new ChainConveyorPackage(2, PackageItem.containing(List.of(new ItemStack(Items.DIAMOND))));
+            var second = new ChainConveyorPackage(2, PackageItem.containing(List.of(new ItemStack(Items.EMERALD))));
+            a.setSpeed(64);
+            b.setSpeed(64);
+            a.addTravellingPackage(first, east);
+            b.addTravellingPackage(second, west);
+            a.tick();
+            b.tick();
+            a.setSpeed(-64);
+            b.setSpeed(-64);
+            a.tick();
+            b.tick();
+            if (!List.of(second).equals(a.getTravellingPackages().get(east))
+                    || !List.of(first).equals(b.getTravellingPackages().get(west))) {
+                throw helper.assertionException("Expected both parcels to change direction at -64 RPM");
+            }
+            helper.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = 80)
     public void movingPortLeavesAndReentersRange(GameTestHelper helper) {
         PhysicsTestChunk.run(helper, 188, fixture -> {
             var level = helper.getLevel();

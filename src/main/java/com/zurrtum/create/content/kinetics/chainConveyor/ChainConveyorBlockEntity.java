@@ -445,8 +445,11 @@ public class ChainConveyorBlockEntity extends KineticBlockEntity implements Tran
             return Vec3.atBottomCenterOf(worldPosition)
                 .add(VecHelper.rotate(new Vec3(0, 6 / 16.0f, 0.875), chainPosition, Axis.Y));
         }
-        prepareStats();
-        ConnectionStats stats = connectionStats.get(travelTarget);
+        // A transfer can arrive before our tick snapshots the old direction. Query geometry only.
+        ConnectionStats stats = connectionStats == null ? null : connectionStats.get(travelTarget);
+        if ((stats == null || reversed != (getSpeed() < 0) && getSpeed() != 0) && connections.contains(travelTarget)) {
+            stats = connectionGeometry(travelTarget);
+        }
         if (stats == null) {
             return Vec3.ZERO;
         }
@@ -455,6 +458,10 @@ public class ChainConveyorBlockEntity extends KineticBlockEntity implements Tran
     }
 
     private void calculateConnectionStats(BlockPos connection) {
+        connectionStats.put(connection, connectionGeometry(connection));
+    }
+
+    private ConnectionStats connectionGeometry(BlockPos connection) {
         boolean reversed = getSpeed() < 0;
         float offBranchDistance = 35.0f;
         float direction = Mth.RAD_TO_DEG * (float) Mth.atan2(connection.getX(), connection.getZ());
@@ -468,7 +475,7 @@ public class ChainConveyorBlockEntity extends KineticBlockEntity implements Tran
             .add(VecHelper.rotate(new Vec3(0, 0, 1.25), oppositeAngle, Axis.Y)).add(0, 6 / 16.0f, 0);
 
         float length = (float) start.distanceTo(end);
-        connectionStats.put(connection, new ConnectionStats(angle, length, start, end));
+        return new ConnectionStats(angle, length, start, end);
     }
 
     public boolean addConnectionTo(BlockPos target) {
