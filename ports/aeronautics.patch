@@ -342,13 +342,14 @@ index 63f9019..74a5f4a 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..973f385 100644
+index d94a701..012605c 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,60 @@
+@@ -6,16 +6,61 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
++      "dev.eriksonn.aeronautics.gametest.LevititeQueueTests",
 +      "dev.eriksonn.aeronautics.gametest.GridMachineryTests",
 +      "dev.eriksonn.aeronautics.gametest.EjectorPhysicsTests",
 +      "dev.eriksonn.aeronautics.gametest.NozzlePhysicsTests",
@@ -474,6 +475,72 @@ index 1244658..d3750f5 100644
 +        SimpleBlockEntityVisualizer.builder(AeroBlockEntityTypes.MOUNTED_POTATO_CANNON.get())
 +                .factory(MountedPotatoCannonVisual::new).neverSkipVanillaRender().apply();
      }
+ }
+diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/api/levitite_blend_crystallization/LevititeCrystallizerManager.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/api/levitite_blend_crystallization/LevititeCrystallizerManager.java
+index a13eaeb..435ed90 100644
+--- a/aeronautics/src/main/java/dev/eriksonn/aeronautics/api/levitite_blend_crystallization/LevititeCrystallizerManager.java
++++ b/aeronautics/src/main/java/dev/eriksonn/aeronautics/api/levitite_blend_crystallization/LevititeCrystallizerManager.java
+@@ -11,24 +11,28 @@ import java.util.*;
+
+ public class LevititeCrystallizerManager {
+ 	private static final Map<LevelAccessor, List<LevititeBlendTicker>> tickers = new HashMap<>();
+-	private static final List<LevititeBlendTicker> queuedTickers = new ArrayList<>();
++	private static final Map<LevelAccessor, List<LevititeBlendTicker>> queuedTickers = new HashMap<>();
+
+ 	public static void tick(final Level level) {
+-		if (tickers.containsKey(level)) {
+-			tickers.get(level).removeIf(LevititeBlendTicker::tick);
++		final CrystallizationWorldSaveData data = CrystallizationWorldSaveData.get((ServerLevel) level);
++		final List<LevititeBlendTicker> active = tickers.get(level);
++		if (active != null && !active.isEmpty()) {
++			active.removeIf(LevititeBlendTicker::tick);
++			data.setDirty();
+ 		}
+
+-		addQueued(level);
++		addQueued(level, data);
+ 	}
+
+-	private static void addQueued(final Level level) {
+-		final CrystallizationWorldSaveData data = CrystallizationWorldSaveData.get((ServerLevel) level);
++	private static void addQueued(final Level level, final CrystallizationWorldSaveData data) {
++		final List<LevititeBlendTicker> pending = queuedTickers.remove(level);
++		if (pending == null) return;
+
+ 		final Set<BlockPos> tickedPositions = getTickedPositions(level);
+ 		final List<LevititeBlendTicker> levelTickers = tickers.get(level);
+
+-		for (final LevititeBlendTicker queuedTicker : queuedTickers) {
+-			if (tickedPositions.contains(queuedTicker.getPos())) {
++		for (final LevititeBlendTicker queuedTicker : pending) {
++			if (!tickedPositions.add(queuedTicker.getPos())) {
+ 				continue;
+ 			}
+
+@@ -36,15 +40,14 @@ public class LevititeCrystallizerManager {
+ 			queuedTicker.getContext().onCrystallizationInitialize(level, queuedTicker.getPos(), queuedTicker.isDormant);
+ 			data.setDirty();
+ 		}
+-
+-		queuedTickers.clear();
+ 	}
+
+ 	/**
+ 	 * @usage Should only be called when adding *new* entries to the ticker group
+ 	 */
+ 	public static void addTicker(final Level level, final BlockPos pos, final int delay, final boolean requiresCatalyst, final boolean skipDormant, final CrystalPropagationContext context) {
+-		queuedTickers.add(new LevititeBlendTicker(delay, pos, level, requiresCatalyst, skipDormant, context));
++		queuedTickers.computeIfAbsent(level, key -> new ArrayList<>())
++				.add(new LevititeBlendTicker(delay, pos.immutable(), level, requiresCatalyst, skipDormant, context));
+ 	}
+
+ 	public static Set<BlockPos> getTickedPositions(final Level level) {
+@@ -78,5 +81,6 @@ public class LevititeCrystallizerManager {
+
+ 	public static void clearLevel(final LevelAccessor level) {
+ 		tickers.remove(level);
++		queuedTickers.remove(level);
+ 	}
  }
 diff --git a/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/ClientBalloon.java b/aeronautics/src/main/java/dev/eriksonn/aeronautics/content/blocks/hot_air/balloon/ClientBalloon.java
 index 36eb2be..d0ec0ba 100644
