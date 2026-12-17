@@ -89,8 +89,10 @@ public final class PhysicsStaffClientGameTest implements FabricClientGameTest {
             int y = image.getHeight() / 2 - (int) Math.round(2 * texel);
             int step = (int) Math.round(2 * texel);
             int hole = brightness(image, x, y);
-            if (brightness(image, x - step, y) < hole + 50 || brightness(image, x + step, y) < hole + 50
-                    || brightness(image, x, y - step) < hole + 50 || brightness(image, x, y + step) < hole + 50) {
+            int shackle = Math.min(Math.min(brightness(image, x - step, y), brightness(image, x + step, y)),
+                    Math.min(brightness(image, x, y - step), brightness(image, x, y + step)));
+            System.out.println("TETO_GPU lockMinBrightness=" + shackle + " hole=" + hole);
+            if (shackle < hole + 50) {
                 throw new AssertionError("Missing lock shackle over obsidian in " + path);
             }
         } catch (IOException e) {
