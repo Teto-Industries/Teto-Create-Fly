@@ -56,7 +56,7 @@ jobs:
             --notes-file - <<'NOTES'
           - Teto Create Fly for Fabric 26.3
           - Airships and propellers with Aeronautics
-          - Vehicle physics and controls with Simulated, Offroad and Sable
+          - Vehicle physics and controls with Simulated, Offroad and [Sable](https://github.com/ryanhcode/sable/blob/main/LICENSE.md)
 
           **Install:** Teto Create Fly (client or `-server`) + Aeronautics bundle + Sable
 
