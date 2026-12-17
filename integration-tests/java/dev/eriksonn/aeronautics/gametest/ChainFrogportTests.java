@@ -16,6 +16,7 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -34,6 +35,7 @@ public final class ChainFrogportTests {
             var end = start.east(6);
             var span = new AABB(start).expandTowards(6, 0, 0).inflate(2);
             fixture.onCleanup(() -> level.getEntitiesOfClass(PackageEntity.class, span).forEach(PackageEntity::discard));
+            fixture.onCleanup(() -> level.getEntitiesOfClass(ItemEntity.class, span).forEach(ItemEntity::discard));
             fixture.clearOnCleanup(start, end);
             level.setBlockAndUpdate(start, AllBlocks.CHAIN_CONVEYOR.defaultBlockState());
             level.setBlockAndUpdate(end, AllBlocks.CHAIN_CONVEYOR.defaultBlockState());
@@ -58,10 +60,12 @@ public final class ChainFrogportTests {
             moved.tick();
             fixed.removeInvalidConnections();
             var drops = level.getEntitiesOfClass(PackageEntity.class, span);
+            int chains = level.getEntitiesOfClass(ItemEntity.class, span).stream().map(ItemEntity::getItem)
+                    .filter(item -> item.is(Items.IRON_CHAIN)).mapToInt(ItemStack::getCount).sum();
             if (!fixed.connections.isEmpty() || !moved.connections.isEmpty() || !fixed.connectionStats.isEmpty()
                     || !moved.connectionStats.isEmpty() || !fixed.getTravellingPackages().isEmpty()
-                    || drops.size() != 1 || !ItemStack.matches(stack, drops.getFirst().box)) {
-                throw helper.assertionException("Split retained a link or failed to drop its parcel once: " + drops.size());
+                    || chains != 2 || drops.size() != 1 || !ItemStack.matches(stack, drops.getFirst().box)) {
+                throw helper.assertionException("Expected detached link, 1 parcel and 2 chains; got " + drops.size() + " parcels and " + chains + " chains");
             }
             helper.succeed();
         });

@@ -155,7 +155,7 @@ index 6a1780f..2140162 100644
                  .comment("Whether sub-levels can split when parts are separated")
                  .define("sub_level_splitting", true);
 diff --git a/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java b/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java
-index a734d81..9c80047 100644
+index a734d81..c716dc1 100644
 --- a/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java
 +++ b/src/main/java/dev/ryanhcode/sable/api/SubLevelAssemblyHelper.java
 @@ -1,6 +1,7 @@
@@ -182,6 +182,15 @@ index a734d81..9c80047 100644
          if (subLevel != null) {
              final LevelPlot plot = subLevel.getPlot();
 
+@@ -389,7 +392,7 @@ public class SubLevelAssemblyHelper {
+                 final BlockState subLevelState = transform.apply(state);
+
+                 if (state.getBlock() instanceof final BlockSubLevelAssemblyListener listener) {
+-                    listener.beforeMove(level, resultingLevel, state, block, newPos);
++                    listener.beforeMove(level, resultingLevel, state, block, newPos, blocks);
+                 }
+
+                 final BlockEntity blockEntity = level.getBlockEntity(block);
 @@ -432,8 +435,20 @@ public class SubLevelAssemblyHelper {
                  final BlockEntity newBlockEntity = resultingLevel.getBlockEntity(newPos);
 
@@ -291,6 +300,23 @@ index 673bc8a..d9c8021 100644
              this.xRot = entity.getXRot();
              this.yRot = entity.getYRot();
              this.yHeadRot = entity.getYHeadRot();
+diff --git a/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelAssemblyListener.java b/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelAssemblyListener.java
+index f9f58a7..f6fc811 100644
+--- a/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelAssemblyListener.java
++++ b/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelAssemblyListener.java
+@@ -24,7 +24,11 @@ public interface BlockSubLevelAssemblyListener {
+
+     }
+
+-
++    /** Allows linked blocks to distinguish an intact move from a split before serialization. */
++    default void beforeMove(ServerLevel from, ServerLevel to, BlockState state, BlockPos oldPos,
++                            BlockPos newPos, Iterable<BlockPos> moving) {
++        beforeMove(from, to, state, oldPos, newPos);
++    }
+
+     /**
+      * Called after the {@link SubLevelAssemblyHelper} has moved a block of state newState from oldPos to newPos.
 diff --git a/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelLiftProvider.java b/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelLiftProvider.java
 index 0233bb3..50dfa2f 100644
 --- a/src/main/java/dev/ryanhcode/sable/api/block/BlockSubLevelLiftProvider.java
@@ -3784,26 +3810,43 @@ index 0000000..ae65ab4
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorBlockMixin.java
 new file mode 100644
-index 0000000..1fa2a08
+index 0000000..1a9885d
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/frogports/ChainConveyorBlockMixin.java
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,43 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.frogports;
 +
++import com.google.common.collect.Iterables;
 +import com.zurrtum.create.content.kinetics.chainConveyor.ChainConveyorBlock;
 +import com.zurrtum.create.content.kinetics.chainConveyor.ChainConveyorBlockEntity;
 +import dev.ryanhcode.sable.api.block.BlockSubLevelAssemblyListener;
 +import net.minecraft.core.BlockPos;
 +import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.item.Items;
++import net.minecraft.world.level.block.Block;
 +import net.minecraft.world.level.block.state.BlockState;
 +import org.spongepowered.asm.mixin.Mixin;
++
++import java.util.List;
 +
 +@Mixin(ChainConveyorBlock.class)
 +abstract class ChainConveyorBlockMixin implements BlockSubLevelAssemblyListener {
 +    @Override
-+    public void beforeMove(ServerLevel from, ServerLevel to, BlockState state, BlockPos oldPos, BlockPos newPos) {
-+        if (from.getBlockEntity(oldPos) instanceof ChainConveyorBlockEntity conveyor) {
-+            conveyor.notifyConnectedToValidate();
++    public void beforeMove(ServerLevel from, ServerLevel to, BlockState state, BlockPos oldPos, BlockPos newPos,
++                           Iterable<BlockPos> moving) {
++        if (!(from.getBlockEntity(oldPos) instanceof ChainConveyorBlockEntity conveyor)) return;
++        conveyor.notifyConnectedToValidate();
++        // Only the moving endpoint owns the refund. Unlink both halves before either can drop it again.
++        for (var offset : List.copyOf(conveyor.connections)) {
++            var peer = oldPos.offset(offset);
++            if (Iterables.contains(moving, peer) || !(from.getBlockEntity(peer) instanceof ChainConveyorBlockEntity other)
++                    || !other.connections.contains(offset.multiply(-1))) continue;
++            conveyor.prepareStats();
++            other.prepareStats();
++            conveyor.removeConnectionTo(peer);
++            other.removeConnectionTo(oldPos);
++            Block.popResource(from, oldPos, new ItemStack(Items.IRON_CHAIN, ChainConveyorBlockEntity.getChainCost(offset)));
 +        }
 +    }
 +
