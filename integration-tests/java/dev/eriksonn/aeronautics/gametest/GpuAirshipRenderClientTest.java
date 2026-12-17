@@ -68,6 +68,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
                 Frames frames = recording;
                 if (frames != null) frames.sample();
                 if (probe != null) probe.run();
+                PlotEntityPassTest.endFrame();
             });
         });
         try (var world = context.worldBuilder().create()) {
@@ -103,6 +104,7 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             redraw(context, server, ship);
             interruptRebuild(context, ship);
             reload(context);
+            PlotEntityPassTest.check(context, ship.id, ship.plot);
             fog(context, server);
             disassemble(context, server, ship);
             int cycles = Integer.getInteger("teto.gpuCycles", 0);
@@ -249,9 +251,8 @@ public final class GpuAirshipRenderClientTest implements FabricClientGameTest {
             System.out.println("TETO_GPU plotBE main=" + (end.main - main) + " shadow=" + (end.shadow - shadow)
                     + " duplicates=" + (end.duplicates - duplicates));
             if (end.duplicates != duplicates) throw new AssertionError("Duplicate plot BE in one pass");
-            if (!FabricLoader.getInstance().isModLoaded("iris")) return;
-            if (end.main <= main) throw new AssertionError("Missing Iris main plot BE pass");
-            // Complementary HIGH sets shadowBlockEntities=false. Exercise both settings.
+            if (end.main <= main) throw new AssertionError("Missing main plot BE pass");
+            // The flight has no emissive BEs; the controlled frame below adds one.
             if (Boolean.getBoolean("teto.beShadows") != (end.shadow > shadow)) {
                 throw new AssertionError("Iris plot BE submissions do not match shadowBlockEntities");
             }

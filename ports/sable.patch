@@ -6087,10 +6087,10 @@ index 85c2aaf..d5d61b6 100644
 
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotBlockEntities.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotBlockEntities.java
 new file mode 100644
-index 0000000..4263593
+index 0000000..0a3f6e8
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/PlotBlockEntities.java
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,177 @@
 +package dev.ryanhcode.sable.sublevel.render;
 +
 +import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -6131,6 +6131,19 @@ index 0000000..4263593
 +    public static long mainSubmissions() { return mainSubmissions; }
 +    public static long shadowSubmissions() { return shadowSubmissions; }
 +    public static long duplicateSubmissions() { return duplicateSubmissions; }
++
++    /** Render-thread diagnostics. States and poses are borrowed only for the callback. */
++    public interface Observer {
++        void extracted(boolean shadow, BlockEntity entity, BlockEntityRenderState state, boolean offScreen);
++        void translating(boolean shadow, BlockEntityRenderState state, PoseStack.Pose parent);
++        void submitting(boolean shadow, BlockEntityRenderState state, PoseStack.Pose pose);
++    }
++
++    private static Observer observer;
++
++    public static void observe(Observer next) {
++        observer = next;
++    }
 +
 +    private final boolean shadow;
 +    private final IdentityHashMap<BlockEntityRenderState, Transform> transforms = new IdentityHashMap<>();
@@ -6197,17 +6210,23 @@ index 0000000..4263593
 +            state.lightCoords = LightCoordsUtil.getLightCoords(level, lightCell.set(physical.x, physical.y, physical.z));
 +            output.add(state);
 +            transforms.put(state, transform);
++            if (observer != null) observer.extracted(shadow, entity, state, offScreen);
 +        }
 +    }
 +
 +    public void translate(BlockEntityRenderState state, PoseStack stack, double x, double y, double z, Operation<Void> original) {
 +        var transform = transforms.get(state);
 +        if (transform == null) original.call(stack, x, y, z);
-+        else transform.apply(stack, state.blockPos);
++        else {
++            if (observer != null) observer.translating(shadow, state, stack.last());
++            transform.apply(stack, state.blockPos);
++        }
 +    }
 +
 +    public void submit(BlockEntityRenderDispatcher dispatcher, BlockEntityRenderState state, PoseStack stack,
 +                       SubmitNodeCollector collector, CameraRenderState camera, Operation<Void> original) {
++        // Include untracked states too: duplicate vanilla/Sodium submissions have no plot transform.
++        if (observer != null) observer.submitting(shadow, state, stack.last());
 +        var transform = transforms.get(state);
 +        if (transform == null) {
 +            original.call(dispatcher, state, stack, collector, camera);
