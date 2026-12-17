@@ -21,6 +21,7 @@ import com.zurrtum.create.content.logistics.box.PackageItem;
 import com.zurrtum.create.content.processing.basin.BasinBlockEntity;
 import com.zurrtum.create.content.redstone.displayLink.DisplayLinkBlockEntity;
 import com.zurrtum.create.content.redstone.link.IRedstoneLinkable;
+import com.zurrtum.create.content.redstone.link.controller.LinkedControllerServerHandler;
 import com.zurrtum.create.content.redstone.link.RedstoneLinkBlock;
 import com.zurrtum.create.content.redstone.link.RedstoneLinkBlockEntity;
 import com.zurrtum.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency;
@@ -63,6 +64,7 @@ import org.joml.Vector3dc;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 public final class MobileFactoryTests {
     @GameTest(maxTicks = 120)
@@ -362,6 +364,35 @@ public final class MobileFactoryTests {
             });
             helper.runAfterDelay(15, () -> {
                 checkPower(helper, rig, 15);
+                helper.succeed();
+            });
+        });
+    }
+
+    @GameTest(maxTicks = 120)
+    public void heldControllerLeavesAndReentersStationaryPlotRange(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 235, fixture -> {
+            var level = helper.getLevel();
+            var rig = platform(helper, fixture, 235);
+            level.setBlockAndUpdate(rig.plot(), AllBlocks.REDSTONE_LINK.defaultBlockState()
+                    .setValue(BlockStateProperties.FACING, Direction.UP).setValue(RedstoneLinkBlock.RECEIVER, true));
+            var receiver = (RedstoneLinkBlockEntity) level.getBlockEntity(rig.plot());
+            var player = UUID.randomUUID();
+            var keys = List.of(Couple.create(Frequency.EMPTY, Frequency.EMPTY));
+            var near = rig.destination();
+            var far = near.above(AllConfigs.server().logistics.linkRange.get() + 5);
+            fixture.onCleanup(() -> LinkedControllerServerHandler.receivePressed(level, near, player, keys, false));
+            helper.runAfterDelay(3, () -> LinkedControllerServerHandler.receivePressed(level, near, player, keys, true));
+            helper.runAfterDelay(7, () -> {
+                if (receiver.getReceivedSignal() != 15) throw helper.assertionException("Controller did not connect");
+                LinkedControllerServerHandler.receivePressed(level, far, player, keys, true);
+            });
+            helper.runAfterDelay(11, () -> {
+                if (receiver.getReceivedSignal() != 0) throw helper.assertionException("Held input survived separation");
+                LinkedControllerServerHandler.receivePressed(level, near, player, keys, true);
+            });
+            helper.runAfterDelay(15, () -> {
+                if (receiver.getReceivedSignal() != 15) throw helper.assertionException("Held input did not reconnect");
                 helper.succeed();
             });
         });

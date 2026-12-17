@@ -897,10 +897,10 @@ index 5d5c586..0000000
 -}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/MovingRedstoneLinksMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/MovingRedstoneLinksMixin.java
 new file mode 100644
-index 0000000..e20c4fb
+index 0000000..b428875
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/MovingRedstoneLinksMixin.java
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,85 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create;
 +
 +import com.zurrtum.create.Create;
@@ -943,8 +943,9 @@ index 0000000..e20c4fb
 +                var pos = link.getLocation();
 +                var grid = Sable.HELPER.getContaining(level, pos);
 +                mixed |= grid != firstGrid;
-+                if (grid == null) continue;
-+                var center = grid.logicalPose().transformPosition(Vec3.atCenterOf(pos));
++                // Held controller entries move without notifying the network, even in the world.
++                var center = Vec3.atCenterOf(pos);
++                if (grid != null) center = grid.logicalPose().transformPosition(center);
 +                sable$current.put(link, center);
 +                moved |= !center.equals(sable$previous.get(link));
 +            }
@@ -963,7 +964,6 @@ index 0000000..e20c4fb
 +            if (!receiver.isListening() || !receiver.isAlive()) continue;
 +            var grid = Sable.HELPER.getContaining(level, receiver.getLocation());
 +            var to = sable$current.get(receiver);
-+            if (to == null) to = Vec3.atCenterOf(receiver.getLocation());
 +            int power = 0;
 +            boolean changed = false;
 +            for (var source : links) {
@@ -973,12 +973,10 @@ index 0000000..e20c4fb
 +                    reachable = RedstoneLinkNetworkHandler.withinRange(receiver, source);
 +                } else {
 +                    var from = sable$current.get(source);
-+                    if (from == null) from = Vec3.atCenterOf(source.getLocation());
 +                    reachable = from.distanceToSqr(to) < range * range;
 +                    var oldFrom = sable$previous.getOrDefault(source, from);
 +                    var oldTo = sable$previous.getOrDefault(receiver, to);
-+                    changed |= (sable$current.containsKey(source) && !sable$previous.containsKey(source))
-+                            || (sable$current.containsKey(receiver) && !sable$previous.containsKey(receiver))
++                    changed |= !sable$previous.containsKey(source) || !sable$previous.containsKey(receiver)
 +                            || reachable != (oldFrom.distanceToSqr(oldTo) < range * range);
 +                }
 +                if (reachable) power = Math.max(power, source.getTransmittedStrength());
