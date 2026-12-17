@@ -1,5 +1,5 @@
 diff --git a/build.gradle b/build.gradle
-index bd83ab1..4e43a0c 100644
+index bd83ab1..c2cdea4 100644
 --- a/build.gradle
 +++ b/build.gradle
 @@ -1,6 +1,6 @@
@@ -27,16 +27,23 @@ index bd83ab1..4e43a0c 100644
              exclude 'dev/ryanhcode/sable/mixinhelpers/compatibility/shouldersurfing/**'
              exclude 'dev/ryanhcode/sable/render/region/SimpleCulledRenderRegion.java'
              exclude 'dev/ryanhcode/sable/sublevel/render/staging/DSAStagingBuffer.java'
-@@ -47,8 +44,6 @@ sourceSets {
+@@ -42,15 +39,10 @@ sourceSets {
+             exclude 'dev/ryanhcode/sable/mixin/plot/lighting/BlockAndLightGetterMixin.java'
+             exclude 'dev/ryanhcode/sable/mixinhelpers/loaded_chunk_debug/SableChunkDebugRenderer.java'
+             exclude 'dev/ryanhcode/sable/mixinhelpers/block_outline_render/**'
+-            exclude '**/mixinhelpers/block_outline_render/**'
+             exclude 'dev/ryanhcode/sable/mixin/loaded_chunk_debug/**'
              exclude 'dev/ryanhcode/sable/mixin/udp/**'
              exclude 'dev/ryanhcode/sable/mixin/particle/TerrainParticleMixin.java'
              exclude 'dev/ryanhcode/sable/mixin/plot/container/**'
 -            exclude 'dev/ryanhcode/sable/mixin/stop_lightning/**'
 -            exclude 'dev/ryanhcode/sable/mixin/player_freezing/LocalPlayerMixin.java'
-             exclude '**/mixin/loaded_chunk_debug/**'
-             exclude '**/mixin/udp/**'
+-            exclude '**/mixin/loaded_chunk_debug/**'
+-            exclude '**/mixin/udp/**'
              // mc26.3 renderpearl rewrite: the legacy Sodium immediate block-model
-@@ -118,14 +113,7 @@ dependencies {
+             // path (Fabric Renderer v1 render delegates, MultiBufferSource) and
+             // the old debug line renderer (ShapeRenderer/RenderType.lines) no
+@@ -118,14 +110,7 @@ dependencies {
      compileOnly("maven.modrinth:scalablelux:${scalablelux_version}") {
          transitive = false
      }
@@ -52,7 +59,7 @@ index bd83ab1..4e43a0c 100644
      if (project.findProperty('scalablelux_runtime') == 'true') {
          modLocalRuntime("maven.modrinth:scalablelux:${scalablelux_version}") {
              transitive = false
-@@ -173,7 +161,6 @@ tasks.withType(JavaCompile).configureEach {
+@@ -173,7 +158,6 @@ tasks.withType(JavaCompile).configureEach {
  }
 
  jar {
