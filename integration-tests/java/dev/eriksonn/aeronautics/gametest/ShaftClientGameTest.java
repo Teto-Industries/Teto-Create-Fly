@@ -14,7 +14,11 @@ import com.zurrtum.create.client.flywheel.lib.material.CutoutShaders;
 import com.zurrtum.create.client.flywheel.lib.material.FogShaders;
 import com.zurrtum.create.client.flywheel.lib.material.LightShaders;
 import com.zurrtum.create.client.flywheel.lib.material.SimpleMaterial;
+import com.zurrtum.create.client.flywheel.backend.engine.embed.EmbeddedEnvironment;
+import com.zurrtum.create.client.flywheel.backend.engine.embed.EnvironmentStorage;
+import com.zurrtum.create.client.flywheel.backend.engine.indirect.BufferBindings;
 import com.zurrtum.create.client.flywheel.backend.engine.indirect.DepthPyramid;
+import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
 import com.zurrtum.create.client.flywheel.backend.gl.GlStateTracker;
 import com.zurrtum.create.client.flywheel.lib.util.ShadersModHelper;
 import com.zurrtum.create.client.foundation.render.AllInstanceTypes;
@@ -87,6 +91,15 @@ public final class ShaftClientGameTest implements FabricClientGameTest {
                     throw new AssertionError("Unexpected Flywheel backend");
                 }
                 if (!shaders && Boolean.getBoolean("teto.gpu")) checkShaders(instancing);
+                if (!shaders) {
+                    var engine = VisualizationManagerImpl.getOrThrow(mc.level).getEngineImpl();
+                    var embedding = new EmbeddedEnvironment(engine, BlockPos.ZERO);
+                    var pose = edgePose(5.9f);
+                    embedding.transforms(pose, pose.normal(new org.joml.Matrix3f()));
+                    var sphere = new org.joml.Vector4f(0, 0, 0, 1);
+                    embedding.projectSphere(sphere);
+                    if (sphere.x - sphere.w > 4 || Math.abs(sphere.w - 2) > 1e-5) throw new AssertionError(sphere);
+                }
                 if (!shaders && !instancing) {
                     checkDrawCountBinding();
                     checkReduction();
@@ -189,7 +202,7 @@ public final class ShaftClientGameTest implements FabricClientGameTest {
         }
         int previous = GL46.glGetIntegeri(GL46.GL_SAMPLER_BINDING, 0);
         int sampler = GL46.glGenSamplers();
-        int[] buffers = new int[5];
+        int[] buffers = new int[6];
         GL46.glCreateBuffers(buffers);
         try {
             GL46.glSamplerParameteri(sampler, GL46.GL_TEXTURE_MIN_FILTER, GL46.GL_NEAREST);
@@ -210,6 +223,10 @@ public final class ShaftClientGameTest implements FabricClientGameTest {
             if (GL46.glGetIntegeri(GL46.GL_SAMPLER_BINDING, 0) != sampler) throw new AssertionError("Sampler leaked");
             dispatch(buffers, bobbed, 2, 1);
             dispatch(buffers, bobbed, 10, 0); // frustum still rejects
+            GL46.glBindBufferBase(GL46.GL_SHADER_STORAGE_BUFFER, BufferBindings.MATRICES, buffers[5]);
+            // Radius 1.1 stretches to 2.2, not sqrt(2.5) * 1.1. Plane x = 4.
+            dispatch(buffers, bobbed, 0, 1, edgePose(6.1f));
+            dispatch(buffers, bobbed, 0, 0, edgePose(6.3f));
         } finally {
             GL46.glBindSampler(0, previous);
             GL46.glDeleteSamplers(sampler);
@@ -218,6 +235,21 @@ public final class ShaftClientGameTest implements FabricClientGameTest {
     }
 
     private static void dispatch(int[] buffers, Matrix4f projection, float x, int expected) {
+        dispatch(buffers, projection, x, expected, null);
+    }
+
+    private static Matrix4f edgePose(float x) {
+        return new Matrix4f().translation(x, 0, 0).scale(2, 1, 1).rotateZ((float) Math.PI / 4);
+    }
+
+    private static void dispatch(int[] buffers, Matrix4f projection, float x, int expected, Matrix4f pose) {
+        int index = pose == null ? 0 : 1;
+        if (pose != null) {
+            int stride = EnvironmentStorage.MATRIX_SIZE_BYTES / Float.BYTES;
+            float[] matrices = new float[stride * 2];
+            pose.get(matrices, stride);
+            GL46.glNamedBufferData(buffers[5], matrices, GL46.GL_STREAM_DRAW);
+        }
         // frame.glsl: packed planes (only x <= 4 is restrictive), cull data, then matrices.
         float[] frame = new float[256];
         frame[1] = -1;
@@ -232,7 +264,7 @@ public final class ShaftClientGameTest implements FabricClientGameTest {
         instance[8] = -0.5f;
         instance[9] = -4.5f;
         GL46.glNamedBufferData(buffers[1], instance, GL46.GL_STREAM_DRAW);
-        GL46.glNamedBufferData(buffers[3], new float[]{0, 0, 0, 0.5f, 0.5f, 0.5f, 1.1f}, GL46.GL_STREAM_DRAW);
+        GL46.glNamedBufferData(buffers[3], new float[]{0, 0, Float.intBitsToFloat(index), 0.5f, 0.5f, 0.5f, 1.1f}, GL46.GL_STREAM_DRAW);
         var program = IndirectPrograms.get().getCullingProgram(AllInstanceTypes.ROTATING);
         program.bind();
         program.setBool("_flw_useDepthPyramid", DepthPyramid.supportsProjection(projection));

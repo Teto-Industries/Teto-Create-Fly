@@ -28,6 +28,7 @@ public class EmbeddedEnvironment implements VisualEmbedding, Environment {
     private final InstancerProvider instancerProvider;
 
     private final Matrix4f pose = new Matrix4f();
+    private float radiusScale = 1;
     private final Matrix3f normal = new Matrix3f();
     private final Matrix4f poseComposed = new Matrix4f();
     private final Matrix3f normalComposed = new Matrix3f();
@@ -65,6 +66,14 @@ public class EmbeddedEnvironment implements VisualEmbedding, Environment {
     public void transforms(Matrix4fc pose, Matrix3fc normal) {
         this.pose.set(pose);
         this.normal.set(normal);
+        // Largest absolute row sum of A^T A bounds squared stretch even after a
+        // child rotation mixes the scaled axes. Exact for orthogonal columns.
+        var x = pose.getColumn(0, new Vector3f());
+        var y = pose.getColumn(1, new Vector3f());
+        var z = pose.getColumn(2, new Vector3f());
+        float xy = Math.abs(x.dot(y)), xz = Math.abs(x.dot(z)), yz = Math.abs(y.dot(z));
+        radiusScale = (float) Math.sqrt(Math.max(x.lengthSquared() + xy + xz,
+            Math.max(y.lengthSquared() + xy + yz, z.lengthSquared() + xz + yz)));
     }
 
     @Override
@@ -76,8 +85,7 @@ public class EmbeddedEnvironment implements VisualEmbedding, Environment {
 
     @Override
     public void projectSphere(Vector4f sphere) {
-        var scale = pose.getScale(new Vector3f());
-        float radius = sphere.w * Math.max(scale.x, Math.max(scale.y, scale.z));
+        float radius = sphere.w * radiusScale;
         sphere.w = 1;
         pose.transform(sphere);
         sphere.w = radius;

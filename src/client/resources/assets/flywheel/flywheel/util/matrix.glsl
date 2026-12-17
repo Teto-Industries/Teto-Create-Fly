@@ -49,9 +49,8 @@ void transformBoundingSphere(in mat4 mat, inout vec3 center, inout float radius)
     vec3 c1 = mat[1].xyz;
     vec3 c2 = mat[2].xyz;
 
-    // Comute the squared maximum to avoid 2 unnecessary sqrts.
-    // I don't think this makes it any faster but why not /shrug
-    float scaleSqr = max(dot(c0, c0), max(dot(c1, c1), dot(c2, c2)));
-    float scale = sqrt(scaleSqr);
-    radius *= scale;
+    // Match EmbeddedEnvironment: bound the largest eigenvalue of transpose(A) * A.
+    vec3 crossTerms = abs(vec3(dot(c0, c1), dot(c1, c2), dot(c2, c0)));
+    vec3 rowSums = vec3(dot(c0, c0), dot(c1, c1), dot(c2, c2)) + crossTerms + crossTerms.zxy;
+    radius *= sqrt(max(rowSums.x, max(rowSums.y, rowSums.z)));
 }
