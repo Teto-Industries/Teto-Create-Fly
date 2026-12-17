@@ -401,6 +401,56 @@ index 48f234f..52032fb 100644
      }
 
      /**
+diff --git a/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicChildPreview.java b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicChildPreview.java
+new file mode 100644
+index 0000000..95d5002
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicChildPreview.java
+@@ -0,0 +1,44 @@
++package dev.ryanhcode.sable.compatibility.create.schematics;
++
++import com.mojang.blaze3d.vertex.PoseStack;
++import com.zurrtum.create.client.catnip.levelWrappers.SchematicRenderLevel;
++import com.zurrtum.create.client.content.schematics.client.SchematicRenderer;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.SchematicLevelExtension.SchematicSubLevel;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.renderer.SubmitNodeCollector;
++import net.minecraft.client.renderer.state.level.CameraRenderState;
++import net.minecraft.world.phys.Vec3;
++import org.joml.Matrix4f;
++import org.joml.Quaterniond;
++import org.joml.Quaternionf;
++import org.joml.Vector3d;
++
++public final class SchematicChildPreview {
++    private final SchematicRenderer renderer;
++    private final Matrix4f childToRoot;
++    private final Vector3d corner;
++    private final Quaterniond inverse;
++
++    public SchematicChildPreview(SchematicSubLevel child) {
++        renderer = new SchematicRenderer((SchematicRenderLevel) child.level());
++        corner = new Vector3d(child.position());
++        inverse = new Quaterniond(child.orientation()).invert();
++        childToRoot = new Matrix4f().translation((float) corner.x, (float) corner.y, (float) corner.z)
++                .rotate(new Quaternionf(child.orientation()));
++    }
++
++    public void update() {
++        renderer.update();
++    }
++
++    public void render(Minecraft mc, PoseStack stack, SubmitNodeCollector queue, Vec3 rootCamera, CameraRenderState camera) {
++        Vector3d local = inverse.transform(new Vector3d(rootCamera.x, rootCamera.y, rootCamera.z).sub(corner));
++        stack.pushPose();
++        try {
++            stack.mulPose(childToRoot);
++            renderer.renderLocal(mc, stack, queue, new Vec3(local.x, local.y, local.z), camera);
++        } finally {
++            stack.popPose();
++        }
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicChildren.java b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicChildren.java
 new file mode 100644
 index 0000000..e0fc9fb
@@ -3797,6 +3847,143 @@ index 0000000..32529aa
 +        return JOMLConversion.HALF;
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/DeployToolMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/DeployToolMixin.java
+new file mode 100644
+index 0000000..152b61e
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/DeployToolMixin.java
+@@ -0,0 +1,22 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
++
++import com.mojang.blaze3d.vertex.PoseStack;
++import com.zurrtum.create.client.content.schematics.client.tools.DeployTool;
++import com.zurrtum.create.client.content.schematics.client.tools.PlacementToolBase;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.SchematicFrame;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.renderer.SubmitNodeCollector;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.ModifyVariable;
++
++@Mixin(DeployTool.class)
++public abstract class DeployToolMixin extends PlacementToolBase {
++    @ModifyVariable(method = "renderTool", argsOnly = true, at = @At(value = "INVOKE",
++            target = "Lcom/mojang/blaze3d/vertex/PoseStack;last()Lcom/mojang/blaze3d/vertex/PoseStack$Pose;"))
++    private Vec3 sable$selectionCamera(Vec3 camera, Minecraft mc, PoseStack stack,
++                                      SubmitNodeCollector queue, Vec3 worldCamera) {
++        return SchematicFrame.apply(stack, selectedPos, camera);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicAndQuillHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicAndQuillHandlerMixin.java
+new file mode 100644
+index 0000000..31565ff
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicAndQuillHandlerMixin.java
+@@ -0,0 +1,103 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
++
++import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
++import com.zurrtum.create.client.AllSpecialTextures;
++import com.zurrtum.create.client.catnip.outliner.Outliner;
++import com.zurrtum.create.client.content.schematics.client.SchematicAndQuillHandler;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.companion.math.BoundingBox3d;
++import dev.ryanhcode.sable.sublevel.SubLevel;
++import net.minecraft.client.Minecraft;
++import net.minecraft.core.BlockPos;
++import net.minecraft.core.Direction;
++import net.minecraft.world.phys.AABB;
++import net.minecraft.world.phys.Vec3;
++import org.objectweb.asm.Opcodes;
++import org.spongepowered.asm.mixin.Final;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++import java.util.UUID;
++
++@Mixin(SchematicAndQuillHandler.class)
++public abstract class SchematicAndQuillHandlerMixin {
++    @Shadow public BlockPos firstPos;
++    @Shadow public BlockPos secondPos;
++    @Shadow private BlockPos selectedPos;
++    @Shadow private Direction selectedFace;
++    @Shadow @Final private Object outlineSlot;
++    @Unique private UUID sable$outlineFrame;
++
++    @Unique
++    private static boolean sable$unloaded(Minecraft mc, BlockPos pos) {
++        return pos != null && Sable.HELPER.isInPlotGrid(mc.level, pos.getX() >> 4, pos.getZ() >> 4)
++                && Sable.HELPER.getContaining(mc.level, pos) == null;
++    }
++
++    @Inject(method = "tick", at = @At("HEAD"))
++    private void sable$clearUnloadedCorners(Minecraft mc, CallbackInfo ci) {
++        if (mc.level == null || sable$unloaded(mc, firstPos) || sable$unloaded(mc, secondPos)) {
++            firstPos = secondPos = selectedPos = null;
++            selectedFace = null;
++        }
++    }
++
++    // The prompt can stay open while a plot unloads.
++    @Inject(method = "saveSchematic", at = @At("HEAD"), cancellable = true)
++    private void sable$validateCorners(Minecraft mc, String name, boolean convert, CallbackInfo ci) {
++        if (firstPos == null || secondPos == null || mc.level == null
++                || sable$unloaded(mc, firstPos) || sable$unloaded(mc, secondPos)) ci.cancel();
++    }
++
++    @ModifyExpressionValue(method = "tick", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/phys/Vec3;add(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"))
++    private Vec3 sable$freeTarget(Vec3 target, Minecraft mc) {
++        var frame = firstPos == null ? null : Sable.HELPER.getContaining(mc.level, firstPos);
++        return frame == null ? target : frame.logicalPose().transformPositionInverse(target);
++    }
++
++    // Convert after replaceability and vertical offset have been evaluated in the hit grid.
++    // Resize picking and scrolling already pass both world ray points/eye through RaycastHelper.inGrid.
++    @Inject(method = "tick", at = @At(value = "FIELD", opcode = Opcodes.PUTFIELD, ordinal = 1,
++            target = "Lcom/zurrtum/create/client/content/schematics/client/SchematicAndQuillHandler;selectedPos:Lnet/minecraft/core/BlockPos;",
++            shift = At.Shift.AFTER))
++    private void sable$lockHitFrame(Minecraft mc, CallbackInfo ci) {
++        if (firstPos == null) return;
++        var frame = Sable.HELPER.getContaining(mc.level, firstPos);
++        var hit = Sable.HELPER.getContaining(mc.level, selectedPos);
++        if (frame == hit) return;
++        Vec3 point = Vec3.atCenterOf(selectedPos);
++        if (hit != null) point = hit.logicalPose().transformPosition(point);
++        if (frame != null) point = frame.logicalPose().transformPositionInverse(point);
++        selectedPos = BlockPos.containing(point);
++    }
++
++    @ModifyExpressionValue(method = "tick", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/client/content/schematics/client/SchematicAndQuillHandler;getCurrentSelectionBox()Lnet/minecraft/world/phys/AABB;"))
++    private AABB sable$outlinePlots(AABB selection, Minecraft mc) {
++        if (selection == null) return null;
++        var frame = Sable.HELPER.getContaining(mc.level, firstPos == null ? selectedPos : firstPos);
++        UUID frameId = frame == null ? null : frame.getUniqueId();
++        Outliner outliner = Outliner.getInstance();
++        if (!java.util.Objects.equals(sable$outlineFrame, frameId)) {
++            // Never chase between a physical coordinate and a plot address.
++            outliner.remove(outlineSlot);
++            sable$outlineFrame = frameId;
++        }
++
++        var world = new BoundingBox3d(selection);
++        if (frame != null) world.transform(frame.logicalPose());
++        for (SubLevel child : Sable.HELPER.getAllIntersecting(mc.level, world)) {
++            if (child == frame) continue;
++            outliner.chaseAABB("sable:quill/" + child.getUniqueId(), child.getPlot().getBoundingBox().toAABB())
++                    .colored(0x86a4e3)
++                    .withFaceTextures(AllSpecialTextures.CHECKERED, AllSpecialTextures.HIGHLIGHT_CHECKERED)
++                    .lineWidth(1 / 16f);
++        }
++        return selection;
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicExportMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicExportMixin.java
 new file mode 100644
 index 0000000..af951bf
@@ -3841,6 +4028,109 @@ index 0000000..af951bf
 +    private static void sable$appendChildren(Level level, AABB bounds, CompoundTag data, Operation<Void> original) {
 +        original.call(level, bounds, data);
 +        ((SubLevelExport) SubLevelSchematicSerializationContext.getCurrentContext()).appendChildren(level, data);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicHandlerMixin.java
+new file mode 100644
+index 0000000..3d37b7c
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicHandlerMixin.java
+@@ -0,0 +1,97 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
++
++import com.llamalad7.mixinextras.sugar.Local;
++import com.zurrtum.create.catnip.levelWrappers.SchematicLevel;
++import com.zurrtum.create.client.catnip.levelWrappers.SchematicRenderLevel;
++import com.zurrtum.create.client.content.schematics.client.SchematicHandler;
++import com.zurrtum.create.client.content.schematics.client.SchematicRenderer;
++import com.zurrtum.create.client.content.schematics.client.SchematicTransformation;
++import com.zurrtum.create.foundation.blockEntity.SmartBlockEntity;
++import dev.ryanhcode.sable.compatibility.create.schematics.SchematicChildren;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.SchematicLevelExtension;
++import net.minecraft.ChatFormatting;
++import net.minecraft.client.Minecraft;
++import net.minecraft.network.chat.Component;
++import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
++import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
++import org.spongepowered.asm.mixin.Final;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++import java.util.Arrays;
++
++@Mixin(SchematicHandler.class)
++public abstract class SchematicHandlerMixin {
++    @Shadow @Final private SchematicRenderer[] renderers;
++    @Shadow private SchematicTransformation transformation;
++    @Shadow protected abstract void fixControllerBlockEntities(SchematicLevel level);
++    @Unique private boolean sable$hasChildren;
++    @Unique private boolean sable$mirrorWarningShown;
++
++    @Inject(method = "setupRenderer", at = @At("HEAD"))
++    private void sable$clearPreviousPreview(Minecraft mc, CallbackInfo ci) {
++        Arrays.fill(renderers, null);
++        sable$hasChildren = false;
++        sable$mirrorWarningShown = false;
++    }
++
++    // Stay inside Create's preview error handler, before it builds any renderer.
++    @Inject(method = "setupRenderer", at = @At(value = "INVOKE", ordinal = 0,
++            target = "Lcom/zurrtum/create/client/content/schematics/client/SchematicHandler;fixControllerBlockEntities(Lcom/zurrtum/create/catnip/levelWrappers/SchematicLevel;)V"))
++    private void sable$prepareChildren(Minecraft mc, CallbackInfo ci, @Local StructureTemplate template,
++                                       @Local(ordinal = 0) SchematicRenderLevel root, @Local StructurePlaceSettings settings) {
++        SchematicChildren.materialize(template, root, settings, () -> new SchematicRenderLevel(mc.level));
++        var children = ((SchematicLevelExtension) root).sable$getSubLevels();
++        sable$hasChildren = !children.isEmpty();
++        for (var child : children) {
++            var level = child.level();
++            for (var blockEntity : level.getBlockEntities()) {
++                blockEntity.setLevel(level);
++                if (blockEntity instanceof SmartBlockEntity smart) {
++                    smart.tick();
++                }
++            }
++            fixControllerBlockEntities(level);
++        }
++    }
++
++    @Inject(method = "setupRenderer", cancellable = true, at = @At(value = "INVOKE", ordinal = 0,
++            target = "Lnet/minecraft/world/level/levelgen/structure/templatesystem/StructurePlaceSettings;setMirror(Lnet/minecraft/world/level/block/Mirror;)Lnet/minecraft/world/level/levelgen/structure/templatesystem/StructurePlaceSettings;"))
++    private void sable$skipMirrorCopies(Minecraft mc, CallbackInfo ci, @Local(ordinal = 0) SchematicRenderLevel root) {
++        if (sable$hasChildren) {
++            renderers[0] = new SchematicRenderer(root);
++            sable$warnIfMirrored(false);
++            ci.cancel();
++        }
++    }
++
++    @Inject(method = "markDirty", at = @At("HEAD"))
++    private void sable$warnOnFlip(CallbackInfo ci) {
++        sable$warnIfMirrored(false);
++    }
++
++    @Inject(method = "printInstantly", at = @At("HEAD"), cancellable = true)
++    private void sable$preventMirroredPlacement(Minecraft mc, CallbackInfo ci) {
++        if (sable$warnIfMirrored(true)) {
++            ci.cancel();
++        }
++    }
++
++    @Unique
++    private boolean sable$warnIfMirrored(boolean placing) {
++        if (!sable$hasChildren || !transformation.isFlipped()) {
++            sable$mirrorWarningShown = false;
++            return false;
++        }
++        if (placing || !sable$mirrorWarningShown) {
++            Minecraft.getInstance().player.sendSystemMessage(Component.translatable("schematic.sable.mirror_not_supported")
++                    .withStyle(ChatFormatting.RED));
++            sable$mirrorWarningShown = true;
++        }
++        return true;
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicLevelMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicLevelMixin.java
@@ -3965,6 +4255,164 @@ index 0000000..917a4b6
 +            pos.set(corner.x, corner.y, corner.z);
 +            child.orientation().rotateLocalY(yaw);
 +        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicRendererMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicRendererMixin.java
+new file mode 100644
+index 0000000..56f9267
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicRendererMixin.java
+@@ -0,0 +1,69 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.mojang.blaze3d.vertex.PoseStack;
++import com.zurrtum.create.client.catnip.animation.AnimationTickHolder;
++import com.zurrtum.create.client.catnip.levelWrappers.SchematicRenderLevel;
++import com.zurrtum.create.client.content.schematics.client.SchematicRenderer;
++import com.zurrtum.create.client.content.schematics.client.SchematicTransformation;
++import dev.ryanhcode.sable.compatibility.create.schematics.SchematicChildPreview;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.SubLevelOutlinePose;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.SchematicLevelExtension;
++import net.minecraft.client.Minecraft;
++import net.minecraft.client.renderer.SubmitNodeCollector;
++import net.minecraft.client.renderer.state.level.CameraRenderState;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++import java.util.List;
++
++@Mixin(SchematicRenderer.class)
++public abstract class SchematicRendererMixin {
++    @Unique private List<SchematicChildPreview> sable$children;
++
++    @Inject(method = "<init>", at = @At("RETURN"))
++    private void sable$cacheChildren(SchematicRenderLevel root, CallbackInfo ci) {
++        sable$children = ((SchematicLevelExtension) root).sable$getSubLevels().stream()
++                .map(SchematicChildPreview::new).toList();
++    }
++
++    @Inject(method = "update", at = @At("TAIL"))
++    private void sable$invalidateChildren(CallbackInfo ci) {
++        sable$children.forEach(SchematicChildPreview::update);
++    }
++
++    // Create falls back to renderer zero if the requested mirrored copy is absent.
++    @Inject(method = "render", at = @At("HEAD"), cancellable = true)
++    private void sable$skipMirrorFallback(Minecraft mc, PoseStack stack, SubmitNodeCollector queue,
++                                          SchematicTransformation transformation, CameraRenderState camera, CallbackInfo ci) {
++        if (!sable$children.isEmpty()) {
++            float pt = AnimationTickHolder.getPartialTicks();
++            boolean lr = transformation.getScaleLR().getValue(pt) < 0;
++            boolean fb = transformation.getScaleFB().getValue(pt) < 0;
++            if (transformation.isFlipped() || lr != fb) {
++                ci.cancel();
++            }
++        }
++    }
++
++    // The pose stack already includes the anchor's render pose. Only the BE camera needs its inverse.
++    @WrapOperation(method = "render", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/client/content/schematics/client/SchematicTransformation;toLocalSpace(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"))
++    private Vec3 sable$cameraInAnchorFrame(SchematicTransformation transformation, Vec3 camera, Operation<Vec3> original) {
++        var plot = SubLevelOutlinePose.find(Vec3.atCenterOf(transformation.getAnchor()));
++        return original.call(transformation, plot == null ? camera : SubLevelOutlinePose.plotCamera(plot.renderPose(), camera));
++    }
++
++    @Inject(method = "renderLocal", at = @At("TAIL"))
++    private void sable$submitChildren(Minecraft mc, PoseStack stack, SubmitNodeCollector queue,
++                                      Vec3 localCamera, CameraRenderState camera, CallbackInfo ci) {
++        for (var child : sable$children) {
++            child.render(mc, stack, queue, localCamera, camera);
++        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicToolBaseMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicToolBaseMixin.java
+new file mode 100644
+index 0000000..915b54c
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicToolBaseMixin.java
+@@ -0,0 +1,49 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.client.content.schematics.client.SchematicTransformation;
++import com.zurrtum.create.client.content.schematics.client.tools.SchematicToolBase;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.SubLevelOutlinePose;
++import net.minecraft.client.Minecraft;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.phys.BlockHitResult;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++@Mixin(SchematicToolBase.class)
++public abstract class SchematicToolBaseMixin {
++    @Shadow protected BlockPos selectedPos;
++    @Shadow protected Vec3 chasingSelectedPos;
++    @Shadow protected Vec3 lastChasingSelectedPos;
++
++    @Inject(method = "updateSelection", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/client/content/schematics/client/tools/SchematicToolBase;updateTargetPos()V",
++            shift = At.Shift.AFTER))
++    private void sable$snapOnFrameChange(Minecraft mc, CallbackInfo ci) {
++        if (selectedPos == null) return;
++        if (SubLevelOutlinePose.find(chasingSelectedPos) != SubLevelOutlinePose.find(Vec3.atCenterOf(selectedPos))) {
++            lastChasingSelectedPos = chasingSelectedPos = Vec3.atLowerCornerOf(selectedPos);
++        }
++    }
++
++    // The target is computed from the world eye. Convert each endpoint only at toLocalSpace.
++    @WrapOperation(method = "updateTargetPos", require = 2, at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/client/content/schematics/client/SchematicTransformation;toLocalSpace(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"))
++    private Vec3 sable$localRay(SchematicTransformation transformation, Vec3 point, Operation<Vec3> original) {
++        var body = SubLevelOutlinePose.find(Vec3.atCenterOf(transformation.getAnchor()));
++        return original.call(transformation, body == null ? point : body.renderPose().transformPositionInverse(point));
++    }
++
++    @WrapOperation(method = "updateTargetPos", at = @At(value = "INVOKE",
++            target = "Lnet/minecraft/world/phys/BlockHitResult;getLocation()Lnet/minecraft/world/phys/Vec3;"))
++    private Vec3 sable$plotHit(BlockHitResult hit, Operation<Vec3> original) {
++        // Flooring the precise hit on a positive face can select the next plot cell.
++        Vec3 center = Vec3.atCenterOf(hit.getBlockPos());
++        return SubLevelOutlinePose.find(center) == null ? original.call(hit) : center;
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicTransformMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicTransformMixin.java
+new file mode 100644
+index 0000000..972b2dd
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicTransformMixin.java
+@@ -0,0 +1,22 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
++
++import com.mojang.blaze3d.vertex.PoseStack;
++import com.zurrtum.create.client.content.schematics.client.SchematicTransformation;
++import dev.ryanhcode.sable.mixinhelpers.compatibility.create.SchematicFrame;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.ModifyVariable;
++
++@Mixin(SchematicTransformation.class)
++public abstract class SchematicTransformMixin {
++    @Shadow public abstract BlockPos getAnchor();
++
++    // Let Create subtract the plot camera in double precision before Pose.translate.
++    @ModifyVariable(method = "applyTransformations", at = @At("HEAD"), argsOnly = true)
++    private Vec3 sable$anchorCamera(Vec3 camera, PoseStack stack, Vec3 worldCamera) {
++        return SchematicFrame.apply(stack, getAnchor(), camera);
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicannonBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicannonBlockEntityMixin.java
@@ -6624,6 +7072,31 @@ index 08fcc52..f5a06c0 100644
              return;
          }
 
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/SchematicFrame.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/SchematicFrame.java
+new file mode 100644
+index 0000000..a021dbc
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/SchematicFrame.java
+@@ -0,0 +1,19 @@
++package dev.ryanhcode.sable.mixinhelpers.compatibility.create;
++
++import com.mojang.blaze3d.vertex.PoseStack;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.phys.Vec3;
++
++public final class SchematicFrame {
++    private SchematicFrame() {}
++
++    /** Keep the schematic bounds local: only the enclosing stack projects them. */
++    public static Vec3 apply(PoseStack stack, BlockPos anchor, Vec3 camera) {
++        var body = SubLevelOutlinePose.find(Vec3.atCenterOf(anchor));
++        if (body == null) return camera;
++
++        var pose = body.renderPose();
++        SubLevelOutlinePose.apply(pose, stack);
++        return SubLevelOutlinePose.plotCamera(pose, camera);
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/StickerAttachment.java b/src/main/java/dev/ryanhcode/sable/mixinhelpers/compatibility/create/StickerAttachment.java
 new file mode 100644
 index 0000000..030eaf8
@@ -12141,7 +12614,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..9c0136e 100644
+index 039132e..80edd42 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -12152,10 +12625,16 @@ index 039132e..9c0136e 100644
    "client": [
      "block_decal_render.LevelExtractorMixin",
      "block_decal_render.LevelRendererMixin",
-@@ -18,14 +19,26 @@
+@@ -18,14 +19,32 @@
      "clip_overwrite.GameRendererMixin",
      "clip_overwrite.LocalPlayerMixin",
      "compatibility.create.ValueBoxMixin",
++    "compatibility.create.schematics.SchematicAndQuillHandlerMixin",
++    "compatibility.create.schematics.SchematicHandlerMixin",
++    "compatibility.create.schematics.SchematicRendererMixin",
++    "compatibility.create.schematics.SchematicTransformMixin",
++    "compatibility.create.schematics.SchematicToolBaseMixin",
++    "compatibility.create.schematics.DeployToolMixin",
 +    "compatibility.create.contraptions.ContraptionColliderClientMixin",
 +    "compatibility.create.raycast.RaycastHelperMixin",
 +    "compatibility.create.big_outlines_interaction.BigOutlinesMixin",
@@ -12181,7 +12660,7 @@ index 039132e..9c0136e 100644
      "compatibility.create.SuperGlueSelectionHandlerMixin",
      "entity.entities_stick_sublevels.ClientPacketListenerMixin",
      "entity.entities_stick_sublevels.EntityHitboxDebugRendererMixin",
-@@ -51,6 +64,7 @@
+@@ -51,6 +70,7 @@
      "particle.ParticleGroupMixin",
      "particle.ParticleMixin",
      "particle.SuspendedParticleMixin",
@@ -12189,7 +12668,7 @@ index 039132e..9c0136e 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -62,11 +76,18 @@
+@@ -62,11 +82,18 @@
      "stop_rain.LevelRenderMixin",
      "sublevel_render.AltModelBlockRendererImplMixin",
      "sublevel_render.BlockEntityRenderDispatcherMixin",
@@ -12208,7 +12687,7 @@ index 039132e..9c0136e 100644
      "sublevel_render.impl.vanilla.ChunkSectionsToRenderMixin",
      "sublevel_render.impl.vanilla.CompileTaskMixin",
      "sublevel_render.impl.vanilla.LevelRendererMixin",
-@@ -77,6 +98,10 @@
+@@ -77,6 +104,10 @@
      "sublevel_sounds.ClientLevelMixin",
      "sublevel_sounds.SoundEngineMixin",
      "toast.IntegratedServerMixin",
@@ -12219,7 +12698,7 @@ index 039132e..9c0136e 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +121,61 @@
+@@ -96,10 +127,61 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
@@ -12281,7 +12760,7 @@ index 039132e..9c0136e 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +265,7 @@
+@@ -189,6 +271,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -12289,7 +12768,7 @@ index 039132e..9c0136e 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +280,7 @@
+@@ -203,6 +286,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -12297,7 +12776,7 @@ index 039132e..9c0136e 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +290,8 @@
+@@ -212,6 +296,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",

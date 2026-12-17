@@ -22,6 +22,7 @@ import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -66,6 +67,16 @@ public class SchematicRenderer {
         if (mc.level == null || mc.player == null) {
             return;
         }
+        renderLocal(mc, ms, queue, transformation.toLocalSpace(camera.pos), camera);
+    }
+
+    public void renderLocal(
+        Minecraft mc,
+        PoseStack ms,
+        SubmitNodeCollector queue,
+        Vec3 localCamera,
+        CameraRenderState camera
+    ) {
         if (changed) {
             redraw(mc);
         }
@@ -84,7 +95,7 @@ public class SchematicRenderer {
             schematic,
             null,
             null,
-            transformation.toLocalSpace(camera.pos),
+            localCamera,
             AnimationTickHolder.getPartialTicks()
         );
         if (renderState != null) {
@@ -103,37 +114,44 @@ public class SchematicRenderer {
         BoundingBox bounds = schematic.getBounds();
 
         EntityBlockSbbBuilder sbbBuilder = objects.sbbBuilder;
-        schematic.renderMode = true;
-        ModelConsumer renderer = ModelRenderHelper.getCullHelper(sbbBuilder);
-        BlockModelLighter.enableCaching();
-        for (BlockPos localPos : BlockPos.betweenClosed(
-            bounds.minX(),
-            bounds.minY(),
-            bounds.minZ(),
-            bounds.maxX(),
-            bounds.maxY(),
-            bounds.maxZ()
-        )) {
-            BlockPos pos = mutableBlockPos.setWithOffset(localPos, anchor);
-            BlockState state = schematic.getBlockState(pos);
-            if (state.getRenderShape() == RenderShape.MODEL) {
-                renderer.tesselateBlock(
-                    pos.getX(),
-                    pos.getY(),
-                    pos.getZ(),
-                    schematic,
-                    pos,
-                    state,
-                    blockStateModelSet.get(state),
-                    state.getSeed(pos)
-                );
+        boolean previousRenderMode = schematic.renderMode;
+        try {
+            schematic.renderMode = true;
+            ModelConsumer renderer = ModelRenderHelper.getCullHelper(sbbBuilder);
+            BlockModelLighter.enableCaching();
+            for (BlockPos localPos : BlockPos.betweenClosed(
+                bounds.minX(),
+                bounds.minY(),
+                bounds.minZ(),
+                bounds.maxX(),
+                bounds.maxY(),
+                bounds.maxZ()
+            )) {
+                BlockPos pos = mutableBlockPos.setWithOffset(localPos, anchor);
+                BlockState state = schematic.getBlockState(pos);
+                if (state.getRenderShape() == RenderShape.MODEL) {
+                    renderer.tesselateBlock(
+                        pos.getX(),
+                        pos.getY(),
+                        pos.getZ(),
+                        schematic,
+                        pos,
+                        state,
+                        blockStateModelSet.get(state),
+                        state.getSeed(pos)
+                    );
+                }
             }
+            SuperByteBuffer buffer = sbbBuilder.build();
+            bufferCache = buffer.cardinalLighting(mc.level.cardinalLighting()).keepAlive().extractRenderState();
+        } catch (RuntimeException | Error failure) {
+            // Never reuse a partially filled mesh builder for the next preview.
+            THREAD_LOCAL_OBJECTS.remove();
+            throw failure;
+        } finally {
+            schematic.renderMode = previousRenderMode;
+            BlockModelLighter.clearCache();
         }
-        BlockModelLighter.clearCache();
-        schematic.renderMode = false;
-
-        SuperByteBuffer buffer = sbbBuilder.build();
-        bufferCache = buffer.cardinalLighting(mc.level.cardinalLighting()).keepAlive().extractRenderState();
     }
 
     private static class ThreadLocalObjects {
