@@ -5,7 +5,8 @@ cd "$(dirname "$0")/.."
 case ${1-} in
     '') phases=(assemble disassemble verify);;
     churn) phases=(churn);;
-    *) echo "Usage: scripts/restart [churn]" >&2; exit 2;;
+    balloons) phases=(heat cool);;
+    *) echo "Usage: scripts/restart [churn|balloons]" >&2; exit 2;;
 esac
 scripts/dev smoke :aeronautics:stageRestartMods
 build=$PWD/.suite/aeronautics/aeronautics/build

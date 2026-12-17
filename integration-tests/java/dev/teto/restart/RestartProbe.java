@@ -52,6 +52,10 @@ public final class RestartProbe implements ModInitializer {
     public void onInitialize() {
         String phase = System.getProperty("teto.restart");
         if (phase == null) return;
+        if (phase.equals("heat") || phase.equals("cool")) {
+            new BalloonFlight().register(phase);
+            return;
+        }
         if (phase.equals("churn")) {
             new AssemblyChurn().register();
             return;
