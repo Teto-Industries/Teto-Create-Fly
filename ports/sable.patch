@@ -8129,10 +8129,10 @@ index c90ac2b..a536b1f 100644
      }
  }
 diff --git a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
-index e5fb954..9a692df 100644
+index e5fb954..798d4f0 100644
 --- a/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
 +++ b/src/main/java/dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData.java
-@@ -1,435 +1,271 @@
+@@ -1,435 +1,306 @@
  package dev.ryanhcode.sable.sublevel.render.vanilla;
 
 -import dev.ryanhcode.sable.companion.math.BoundingBox3i;
@@ -8149,7 +8149,7 @@ index e5fb954..9a692df 100644
  import dev.ryanhcode.sable.sublevel.render.SubLevelRenderData;
 -import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
  import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
--import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 -import it.unimi.dsi.fastutil.longs.LongSet;
 -import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 -import it.unimi.dsi.fastutil.objects.ObjectList;
@@ -8169,6 +8169,7 @@ index e5fb954..9a692df 100644
 -import net.minecraft.world.level.Level;
 -import net.minecraft.world.level.biome.Biome;
 -import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.level.ChunkPos;
  import net.minecraft.world.level.chunk.LevelChunkSection;
 -import org.joml.*;
 +import net.minecraft.world.phys.Vec3;
@@ -8257,6 +8258,7 @@ index e5fb954..9a692df 100644
 +    private static long oldest;
 +    private final ClientSubLevel body;
 +    private final Long2ObjectOpenHashMap<List<Entry>> meshes = new Long2ObjectOpenHashMap<>();
++    private final LongOpenHashSet anchors = new LongOpenHashSet();
 +    private long epoch;
 +    private boolean closed;
 +
@@ -8284,18 +8286,10 @@ index e5fb954..9a692df 100644
 +    public PlotSectionMesh observe(long node, PlotChunkHolder holder, LevelChunkSection section, Layout layout,
 +                                   Vec3 eye, boolean classic, double distance) {
 +        if (closed) return null;
-+        var variants = meshes.computeIfAbsent(node, ignored -> new ArrayList<>(1));
-+        for (var entry : variants) {
-+            if (entry.holder != holder || entry.section != section || !entry.layout.matches(layout)
-+                    || !entry.center.equals(body.getPlot().getCenterBlock())) continue;
-+            entry.observe(eye, classic, distance);
-+            if (entry.active != null && entry.revision() != entry.built) retained++;
-+            return entry.active;
-+        }
-+        var entry = new Entry(node, holder, section, layout);
++        var entry = entryFor(node, holder, section, layout);
 +        entry.observe(eye, classic, distance);
-+        variants.add(entry);
-+        return null;
++        if (entry.active != null && entry.revision() != entry.built) retained++;
++        return entry.active;
      }
 
 -    /**
@@ -8308,6 +8302,41 @@ index e5fb954..9a692df 100644
 -
 -        if (relX < 0 || relY < 0 || relZ < 0) {
 -            return null;
+-        }
+-
+-        if (relX >= size.x() || relY >= size.y() || relZ >= size.z()) {
+-            return null;
++    private Entry entryFor(long node, PlotChunkHolder holder, LevelChunkSection section, Layout layout) {
++        var variants = meshes.computeIfAbsent(node, ignored -> new ArrayList<>(1));
++        for (var entry : variants) {
++            if (entry.holder != holder || entry.section != section || !entry.layout.matches(layout)
++                    || !entry.center.equals(body.getPlot().getCenterBlock())) continue;
++            return entry;
+         }
+-
+-        return sections[relX + relY * size.x() + relZ * size.x() * size.y()];
+-    }
+-
+-    /**
+-     * Gets an index in the render section grid from a global position
+-     */
+-    private int getIndex(final int x, final int y, final int z) {
+-        return (x - this.chunkOrigin.x()) + (y - this.chunkOrigin.y()) * this.size.x() + (z - this.chunkOrigin.z()) * this.size.x() * this.size.y();
++        var entry = new Entry(node, holder, section, layout);
++        variants.add(entry);
++        return entry;
+     }
+
+-    /**
+-     * Checks if a global section coordinate is in bounds
+-     */
+-    private boolean inBounds(final int x, final int y, final int z) {
+-        final int localX = x - this.chunkOrigin.x();
+-        final int localY = y - this.chunkOrigin.y();
+-        final int localZ = z - this.chunkOrigin.z();
+-        return localX >= 0 && localY >= 0 && localZ >= 0 &&
+-                localX < this.size.x() && localY < this.size.y() && localZ < this.size.z();
+-
 +    /** Called after Iris enters the level, before the frame graph or any shadow draws. */
 +    public static void prepare() {
 +        frame++;
@@ -8319,10 +8348,7 @@ index e5fb954..9a692df 100644
 +        for (var owner : List.copyOf(owners)) {
 +            if (owner.body.isRemoved() || owner.body.getLevel() != client.level) owner.close();
 +            else owner.collect(layout, work, sorts);
-         }
--
--        if (relX >= size.x() || relY >= size.y() || relZ >= size.z()) {
--            return null;
++        }
 +        pending = work.size();
 +        oldest = 0;
 +        for (var entry : work) oldest = Math.max(oldest, frame - entry.since);
@@ -8341,28 +8367,7 @@ index e5fb954..9a692df 100644
 +                if (entry.active != null) entry.active.prepareSort(entry.eye);
 +                if (System.nanoTime() >= sortDeadline) break;
 +            }
-         }
--
--        return sections[relX + relY * size.x() + relZ * size.x() * size.y()];
--    }
--
--    /**
--     * Gets an index in the render section grid from a global position
--     */
--    private int getIndex(final int x, final int y, final int z) {
--        return (x - this.chunkOrigin.x()) + (y - this.chunkOrigin.y()) * this.size.x() + (z - this.chunkOrigin.z()) * this.size.x() * this.size.y();
--    }
--
--    /**
--     * Checks if a global section coordinate is in bounds
--     */
--    private boolean inBounds(final int x, final int y, final int z) {
--        final int localX = x - this.chunkOrigin.x();
--        final int localY = y - this.chunkOrigin.y();
--        final int localZ = z - this.chunkOrigin.z();
--        return localX >= 0 && localY >= 0 && localZ >= 0 &&
--                localX < this.size.x() && localY < this.size.y() && localZ < this.size.z();
--
++        }
      }
 
 -    public void resize() {
@@ -8412,19 +8417,16 @@ index e5fb954..9a692df 100644
 -                        this.renderSections[this.getIndex(x, y, z)] = newSection;
 -                        this.allRenderSections.add(newSection);
 -                    }
+-                }
 +    private void collect(Layout layout, List<Entry> work, List<Entry> sorts) {
-+        var it = meshes.values().iterator();
-+        while (it.hasNext()) {
-+            var variants = it.next();
-+            var entries = variants.iterator();
-+            while (entries.hasNext()) {
-+                var entry = entries.next();
-+                if (!entry.valid(layout) || (variants.size() > 1 && entry.seen + 2 < frame)) {
-+                    entry.retire();
-+                    entries.remove();
-+                    continue;
-                 }
--            }
++        // Entity extraction can run outside Iris level scope. Resolve its requests
++        // here, where the actual terrain vertex layout is available.
++        for (long node : anchors) {
++            var holder = holder(SectionPos.x(node), SectionPos.z(node));
++            var contents = section(holder, SectionPos.y(node));
++            if (contents != null && !contents.hasOnlyAir()) {
++                entryFor(node, holder, contents, layout).seen = frame - 1;
+             }
 -
 -            // free old chunks
 -            if (oldRenderSections != null) {
@@ -8437,6 +8439,19 @@ index e5fb954..9a692df 100644
 -
 -                        oldSection.reset();
 -                    }
++        }
++        anchors.clear();
++        var it = meshes.values().iterator();
++        while (it.hasNext()) {
++            var variants = it.next();
++            var entries = variants.iterator();
++            while (entries.hasNext()) {
++                var entry = entries.next();
++                if (!entry.valid(layout) || (variants.size() > 1 && entry.seen + 2 < frame)) {
++                    entry.retire();
++                    entries.remove();
++                    continue;
++                }
 +                if (entry.job != null && (entry.target != entry.revision() || entry.seen + 2 < frame)) {
 +                    // A continuously changing section must yield its credit to other cold misses.
 +                    entry.cancel();
@@ -8632,13 +8647,7 @@ index e5fb954..9a692df 100644
 -    public void setDirty(final int x, final int y, final int z, final boolean playerChanged) {
 -        if (this.renderSections == null) {
 -            return;
-+    @Override public void setDirty(int x, int y, int z, boolean playerChanged) {
-+        var entries = meshes.get(SectionPos.asLong(x, y, z));
-+        if (entries == null) return;
-+        for (var entry : entries) {
-+            entry.dirty++;
-+            entry.playerChanged |= playerChanged;
-         }
+-        }
 -
 -        if (!this.inBounds(x, y, z)) {
 -            return;
@@ -8647,14 +8656,25 @@ index e5fb954..9a692df 100644
 -        final int index = this.getIndex(x, y, z);
 -        if (index >= 0 && index < this.renderSections.length) {
 -            this.sable$markDirty(this.renderSections[index], playerChanged);
--        }
--    }
--
++    @Override public void setDirty(int x, int y, int z, boolean playerChanged) {
++        var entries = meshes.get(SectionPos.asLong(x, y, z));
++        if (entries == null) return;
++        for (var entry : entries) {
++            entry.dirty++;
++            entry.playerChanged |= playerChanged;
+         }
+     }
+
 -    /**
 -     * @return all render sections this renderer stores
 -     */
 -    public ObjectList<SectionRenderDispatcher.RenderSection> allRenderSections() {
 -        return this.allRenderSections;
++    @Override public void rebuild() {
++        epoch++;
++        for (var variants : meshes.values()) for (var entry : variants) entry.retire();
++        meshes.clear();
++        anchors.clear();
      }
 
 -    @Override
@@ -8665,10 +8685,11 @@ index e5fb954..9a692df 100644
 -        this.allRenderSections.clear();
 -        this.renderSections = null;
 -        this.sable$visibleBlocks.clear();
-+    @Override public void rebuild() {
-+        epoch++;
-+        for (var variants : meshes.values()) for (var entry : variants) entry.retire();
-+        meshes.clear();
++    @Override public void close() {
++        if (closed) return;
++        closed = true;
++        owners.remove(this);
++        rebuild();
      }
 
 -    /**
@@ -8719,20 +8740,18 @@ index e5fb954..9a692df 100644
 -        );
 -        this.sable$visibleBlocks.put(sectionNode, built);
 -        return built;
-+    @Override public void close() {
-+        if (closed) return;
-+        closed = true;
-+        owners.remove(this);
-+        rebuild();
++    public static void shutdown() {
++        List.copyOf(owners).forEach(VanillaChunkedSubLevelRenderData::close);
++        PlotMeshCompiler.shutdown();
++        PlotSectionMesh.drain();
      }
 
 -    @SuppressWarnings("unchecked")
 -    private static Holder<Biome>[] sable$biomeArray(final List<Holder<Biome>> biomes) {
 -        return biomes.toArray(new Holder[0]);
-+    public static void shutdown() {
-+        List.copyOf(owners).forEach(VanillaChunkedSubLevelRenderData::close);
-+        PlotMeshCompiler.shutdown();
-+        PlotSectionMesh.drain();
++    private PlotChunkHolder holder(int x, int z) {
++        var plot = body.getPlot();
++        return plot.getChunkHolder(plot.toLocal(new ChunkPos(x, z)));
      }
 
 -    private static boolean sable$isFullyEnclosed(final Level level, final BlockPos pos) {
@@ -8740,18 +8759,13 @@ index e5fb954..9a692df 100644
 -            if (!level.getBlockState(pos.relative(direction)).canOcclude()) {
 -                return false;
 -            }
-+    @Override public boolean isSectionCompiled(int x, int y, int z) {
-+        var variants = meshes.get(SectionPos.asLong(x, y, z));
-+        if (variants == null) return false;
-+        var layout = Layout.current();
-+        for (var entry : variants) {
-+            // LevelExtractor queries entity visibility before Iris enters the level.
-+            // Its temporary vanilla stride is not a draw layout. Check generation and
-+            // ownership here; observe() still requires exact in-pass format identities.
-+            if (entry.active != null && entry.valid(layout)) return true;
-         }
+-        }
 -        return true;
-+        return false;
++    private static LevelChunkSection section(PlotChunkHolder holder, int y) {
++        var chunk = holder == null ? null : holder.getChunk();
++        if (chunk == null) return null;
++        int index = chunk.getSectionIndexFromSectionY(y);
++        return index < 0 || index >= chunk.getSections().length ? null : chunk.getSections()[index];
      }
 
 -    public SectionRenderDispatcher.RenderSection getRenderSection(final SectionPos sectionPos) {
@@ -8769,8 +8783,24 @@ index e5fb954..9a692df 100644
 -
 -        if (index < 0 || index >= this.renderSections.length) {
 -            return null;
--        }
--
++    @Override public boolean isSectionCompiled(int x, int y, int z) {
++        if (closed || body.isRemoved() || body.getLevel() != Minecraft.getInstance().level) return false;
++        var contents = section(holder(x, z), y);
++        if (contents == null) return false;
++        if (contents.hasOnlyAir()) return true;
++        long node = SectionPos.asLong(x, y, z);
++        var variants = meshes.get(node);
++        var layout = Layout.current();
++        if (variants != null) for (var entry : variants) {
++            // LevelExtractor queries entity visibility before Iris enters the level.
++            // Its temporary vanilla stride is not a draw layout. Check generation and
++            // ownership here; observe() still requires exact in-pass format identities.
++            if (entry.active != null && entry.valid(layout)) return true;
+         }
++        anchors.add(node);
++        return false;
++    }
+
 -        return this.renderSections[index];
 +    @Override public void compileSections(PrioritizeChunkUpdates updates, RenderRegionCache regions, Camera camera) {
 +        // Demand comes from the actual passes, not from world view-area visibility.

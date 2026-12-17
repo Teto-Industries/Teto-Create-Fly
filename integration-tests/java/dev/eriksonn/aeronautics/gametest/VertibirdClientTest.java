@@ -69,6 +69,7 @@ public final class VertibirdClientTest implements FabricClientGameTest {
                 server.runOnServer(s -> rig.close());
             }
         }
+        AirAnchorRotorClientTest.run(context);
     }
 
     private static void checkHull(ClientLevel level) {
