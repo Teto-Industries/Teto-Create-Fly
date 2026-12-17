@@ -1784,10 +1784,10 @@ index 0000000..dc87b2a
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderClientMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderClientMixin.java
 new file mode 100644
-index 0000000..9fd4e3b
+index 0000000..0002877
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderClientMixin.java
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,40 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.contraptions;
 +
 +import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
@@ -1800,9 +1800,19 @@ index 0000000..9fd4e3b
 +import net.minecraft.world.phys.Vec3;
 +import org.spongepowered.asm.mixin.Mixin;
 +import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.ModifyVariable;
 +
 +@Mixin(ContraptionColliderClient.class)
 +public abstract class ContraptionColliderClientMixin {
++    // Only the lock's speed/trend gate needs absolute motion. Contact adds parent motion separately.
++    @ModifyVariable(method = "saveClientPlayerFromClipping", at = @At("HEAD"), argsOnly = true)
++    private static Vec3 sable$lockMotion(Vec3 motion, @Local(argsOnly = true) AbstractContraptionEntity entity) {
++        var parent = Sable.HELPER.getContaining(entity);
++        if (parent == null) return motion;
++        return parent.logicalPose().transformPosition(entity.getAnchorVec())
++                .subtract(parent.lastPose().transformPosition(entity.getPrevAnchorVec()));
++    }
++
 +    // Safety locks transmit a vertical offset. Both peers must measure it from the physical anchor.
 +    @WrapOperation(method = {"collideEntities", "saveClientPlayerFromClipping", "saveRemotePlayerFromClipping",
 +            "savePlayerFromClipping"}, require = 4, at = @At(value = "INVOKE",

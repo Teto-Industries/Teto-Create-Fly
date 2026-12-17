@@ -5,6 +5,8 @@ import com.zurrtum.create.client.content.contraptions.ContraptionHandlerClient;
 import com.zurrtum.create.client.content.contraptions.render.ContraptionEntityRenderer.AbstractContraptionState;
 import com.zurrtum.create.content.contraptions.ControlledContraptionEntity;
 import com.zurrtum.create.content.contraptions.StructureTransform;
+import com.zurrtum.create.content.contraptions.IControlContraption;
+import com.zurrtum.create.content.contraptions.pulley.PulleyContraption;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
@@ -12,12 +14,14 @@ import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.simulated_team.simulated.content.physics_staff.PhysicsStaffServerHandler;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.minecraft.client.Minecraft;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -113,21 +117,6 @@ public final class PlotSailClientGameTest implements FabricClientGameTest {
                 rotor.prevAngle = 0;
                 rotor.setAngle(0);
                 var stand = pose.transformPosition(Vec3.atCenterOf(plotHub).add(.15, .51, 0));
-                // The elevator safety lock probes the same surface with four vertical rays.
-                mc.player.setPos(stand.add(0, -0.15, 0));
-                try {
-                    var correct = com.zurrtum.create.client.content.contraptions.ContraptionColliderClient.class
-                            .getDeclaredMethod("savePlayerFromClipping", net.minecraft.world.entity.player.Player.class,
-                                    com.zurrtum.create.content.contraptions.AbstractContraptionEntity.class, Vec3.class, double.class);
-                    correct.setAccessible(true);
-                    double offset = stand.y - pose.transformPosition(rotor.position()).y;
-                    if (!(boolean) correct.invoke(null, mc.player, rotor, Vec3.ZERO, offset)
-                            || Math.abs(mc.player.getY() - (stand.y - .01)) > 0.001) {
-                        throw new AssertionError("Safety lock missed the physical deck: " + mc.player.position());
-                    }
-                } catch (ReflectiveOperationException ex) {
-                    throw new AssertionError(ex);
-                }
                 mc.player.setPos(stand);
                 mc.player.setDeltaMovement(0, -.05, 0);
                 ContraptionHandlerClient.tick(mc.level);
@@ -140,7 +129,44 @@ public final class PlotSailClientGameTest implements FabricClientGameTest {
                 if (mc.player.position().distanceTo(expected) > 1e-4) {
                     throw new AssertionError("Client deck disassembly: " + mc.player.position() + " != " + expected);
                 }
+                checkSafetyLock(mc, plotHub);
             });
+        }
+    }
+
+    private static void checkSafetyLock(Minecraft mc, BlockPos hub) {
+        var deck = new PulleyContraption();
+        deck.bounds = new AABB(BlockPos.ZERO);
+        deck.getBlocks().put(BlockPos.ZERO, new StructureBlockInfo(BlockPos.ZERO, Blocks.STONE.defaultBlockState(), null));
+        var lift = ControlledContraptionEntity.create(mc.level, (IControlContraption) mc.level.getBlockEntity(hub.north()), deck);
+        lift.setId(-103);
+        deck.entity = lift;
+        deck.invalidateColliders();
+        lift.setPos(Vec3.atLowerCornerOf(hub.south(5)));
+        var parent = Sable.HELPER.getContaining(lift);
+        var pose = parent.logicalPose();
+        parent.updateLastPose();
+        var top = lift.position().add(.5, 1, .5);
+        ContraptionHandlerClient.addSpawnedContraptionsToCollisionList(lift, mc.level);
+        try {
+            mc.player.setPos(pose.transformPosition(top).add(0, .01, 0));
+            mc.player.setDeltaMovement(0, -.05, 0);
+            ContraptionHandlerClient.tick(mc.level);
+            if (!lift.collidingEntities.containsKey(mc.player) || !mc.player.onGround()) {
+                throw new AssertionError("Player missed the pulley deck");
+            }
+            // Exclude ordinary penetration resolution: only the acquired lock can lift the player.
+            mc.player.noPhysics = true;
+            mc.player.setDeltaMovement(Vec3.ZERO);
+            pose.position().add(0, .5, 0);
+            ContraptionHandlerClient.tick(mc.level);
+            if (mc.player.position().distanceTo(pose.transformPosition(top)) > .001) {
+                throw new AssertionError("Safety lock missed the rising deck: " + mc.player.position());
+            }
+        } finally {
+            mc.player.noPhysics = false;
+            pose.position().set(parent.lastPose().position());
+            ContraptionHandlerClient.loadedContraptions.get(mc.level).remove(lift.getId());
         }
     }
 
