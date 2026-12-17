@@ -2315,27 +2315,38 @@ index 0000000..ae65ab4
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/funnels/FunnelBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/funnels/FunnelBlockMixin.java
 new file mode 100644
-index 0000000..99e64b4
+index 0000000..a716697
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/funnels/FunnelBlockMixin.java
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,30 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.funnels;
 +
-+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
-+import com.llamalad7.mixinextras.sugar.Local;
++import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 +import com.zurrtum.create.content.logistics.funnel.FunnelBlock;
 +import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.api.SubLevelHelper;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.entity.Entity;
++import net.minecraft.world.entity.InsideBlockEffectApplier;
 +import net.minecraft.world.level.Level;
-+import net.minecraft.world.phys.Vec3;
++import net.minecraft.world.level.block.state.BlockState;
 +import org.spongepowered.asm.mixin.Mixin;
-+import org.spongepowered.asm.mixin.injection.At;
 +
 +@Mixin(FunnelBlock.class)
 +abstract class FunnelBlockMixin {
-+    @ModifyExpressionValue(method = "entityInside", at = @At(value = "INVOKE",
-+            target = "Lcom/zurrtum/create/catnip/math/VecHelper;getCenterOf(Lnet/minecraft/core/Vec3i;)Lnet/minecraft/world/phys/Vec3;"))
-+    private Vec3 sable$projectFunnelPos(Vec3 center, @Local(argsOnly = true) Level level) {
-+        return Sable.HELPER.projectOutOfSubLevel(level, center);
++    @WrapMethod(method = "entityInside")
++    private void sable$localInsertion(BlockState state, Level level, BlockPos pos, Entity entity,
++                                      InsideBlockEffectApplier effects, boolean precise, Operation<Void> original) {
++        // Entity.checkInsideBlocks already scopes the entity. Direct calls need the same
++        // frame for both the mouth-side test and PackageEntity.centerPackage.
++        var plot = Sable.HELPER.getContaining(level, pos);
++        boolean projected = plot != null && SubLevelHelper.pushEntityLocalIfNeeded(plot, entity);
++        try {
++            original.call(state, level, pos, entity, effects, precise);
++        } finally {
++            if (projected) SubLevelHelper.popEntityLocal(plot, entity);
++        }
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/harvester/HarvesterBlockEntityMixin.java

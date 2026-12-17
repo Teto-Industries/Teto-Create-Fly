@@ -14,11 +14,14 @@ import com.zurrtum.create.content.kinetics.mechanicalArm.ArmInteractionPoint;
 import com.zurrtum.create.content.kinetics.millstone.MillstoneBlockEntity;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import com.zurrtum.create.content.kinetics.press.MechanicalPressBlockEntity;
+import com.zurrtum.create.content.logistics.box.PackageEntity;
+import com.zurrtum.create.content.logistics.box.PackageItem;
 import com.zurrtum.create.content.processing.basin.BasinBlockEntity;
 import com.zurrtum.create.content.redstone.displayLink.DisplayLinkBlockEntity;
 import com.zurrtum.create.content.redstone.nixieTube.NixieTubeBlockEntity;
 import com.zurrtum.create.infrastructure.packet.c2s.ArmPlacementPacket;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
+import dev.ryanhcode.sable.api.SubLevelHelper;
 import dev.ryanhcode.sable.api.block.BlockEntitySubLevelReactionWheel;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
@@ -32,6 +35,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.InsideBlockEffectApplier;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
@@ -118,6 +122,61 @@ public final class MobileFactoryTests {
         ((BlockEntitySubLevelReactionWheel) wheel).sable$getAngularVelocity(velocity);
         if (velocity.distance(-rpm * Math.TAU / 60, 0, 0) > 1e-8) {
             throw helper.assertionException("Wrong wheel velocity at " + rpm + " RPM: " + velocity);
+        }
+    }
+
+    @GameTest(maxTicks = 120)
+    public void rotatedFunnelOnlyAcceptsFrontItemsAndPackages(GameTestHelper helper) {
+        PhysicsTestChunk.run(helper, 210, fixture -> {
+            var level = helper.getLevel();
+            var rig = platform(helper, fixture, 210);
+            for (var barrel : List.of(rig.destination(), rig.plot())) {
+                level.setBlockAndUpdate(barrel, Blocks.BARREL.defaultBlockState());
+                level.setBlockAndUpdate(barrel.east(), AllBlocks.ANDESITE_FUNNEL.defaultBlockState()
+                        .setValue(BlockStateProperties.FACING, Direction.EAST));
+            }
+            helper.runAfterDelay(5, () -> {
+                checkFunnel(helper, rig.destination().east(), null, false);
+                var pose = rig.body().logicalPose();
+                for (int rotation = 0; rotation < 3; rotation++) {
+                    pose.orientation().rotationY(rotation == 0 ? 0 : Math.PI / 2).rotateX(rotation == 2 ? 0.6 : 0);
+                    checkFunnel(helper, rig.plot().east(), rig.body(), true);
+                    checkFunnel(helper, rig.plot().east(), rig.body(), false);
+                }
+                helper.succeed();
+            });
+        });
+    }
+
+    private static void checkFunnel(GameTestHelper helper, BlockPos pos, ServerSubLevel body, boolean scoped) {
+        var level = helper.getLevel();
+        var inventory = (Container) level.getBlockEntity(pos.west());
+        var state = level.getBlockState(pos);
+        for (boolean parcel : new boolean[]{false, true}) {
+            var stack = parcel ? PackageItem.containing(List.of(new ItemStack(Items.GOLD_INGOT)))
+                    : new ItemStack(Items.IRON_INGOT);
+            for (boolean front : new boolean[]{false, true}) {
+                var local = Vec3.atCenterOf(pos).add(front ? 0.1 : -0.4, -0.25, 0);
+                var world = body == null ? local : body.logicalPose().transformPosition(local);
+                var entity = parcel ? PackageEntity.fromItemStack(level, world, stack.copy())
+                        : new ItemEntity(level, world.x, world.y, world.z, stack.copy());
+                if (entity instanceof PackageEntity box) box.insertionDelay = 3;
+                if (scoped) SubLevelHelper.pushEntityLocal(body, entity);
+                try {
+                    state.entityInside(level, pos, entity, InsideBlockEffectApplier.NOOP, true);
+                } finally {
+                    if (scoped) SubLevelHelper.popEntityLocal(body, entity);
+                }
+                var expected = front && parcel ? local.lerp(Vec3.atCenterOf(pos).add(-0.125, -0.5, 0), 0.2) : local;
+                if (body != null) expected = body.logicalPose().transformPosition(expected);
+                if (entity.isAlive() == front || entity.position().distanceTo(expected) > 1e-5
+                        || !(front ? only(inventory, stack.getItem(), 1) : inventory.isEmpty())) {
+                    throw helper.assertionException("Funnel at " + pos + ", scoped=" + scoped + ", front=" + front
+                            + ", stack=" + stack + ", actual=" + inventory.getItem(0)
+                            + ", expected position=" + expected + ", actual=" + entity.position());
+                }
+                inventory.clearContent();
+            }
         }
     }
 
