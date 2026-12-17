@@ -1,6 +1,7 @@
 package dev.eriksonn.aeronautics.gametest;
 
 import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.AllHandle;
 import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
 import com.zurrtum.create.content.schematics.cannon.SchematicannonBlockEntity;
 import com.zurrtum.create.content.schematics.SchematicPrinter;
@@ -9,18 +10,27 @@ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelObserver;
 import dev.ryanhcode.sable.compatibility.create.schematics.SchematicPlacement;
 import dev.ryanhcode.sable.sublevel.SubLevel;
+import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.SchematicLevelExtension;
+import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.SchematicPrinterExtension;
+import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlockEntity;
 import dev.teto.restart.SchematicFile;
 import dev.teto.restart.SchematicRig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.phys.AABB;
 
 import java.util.BitSet;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 final class SchematicServerTests {
     static void roundTrip(GameTestHelper helper) {
@@ -61,7 +71,7 @@ final class SchematicServerTests {
                         SchematicDataTests.mixedVersions(level, file, target);
                         SchematicDataTests.invalidPalette(level, file, target);
                         exhaustPlots(level, file.load(level, target, Rotation.NONE, Mirror.NONE));
-                        reject(level, file.load(level, target, Rotation.NONE, Mirror.NONE), 2);
+                        partialPrint(level, file, target);
                         var raw = file.read();
                         var child = raw.getListOrEmpty("sub_levels").getCompound(0).orElseThrow();
                         child.put("sub_levels", new net.minecraft.nbt.ListTag());
@@ -123,6 +133,43 @@ final class SchematicServerTests {
         }
     }
 
+    private static Set<Entity> entities(ServerLevel level) {
+        var result = new HashSet<Entity>();
+        level.getAllEntities().forEach(result::add);
+        return result;
+    }
+
+    private static void partialPrint(ServerLevel level, SchematicFile file, BlockPos target) {
+        level.setBlockAndUpdate(target, Blocks.BARREL.defaultBlockState());
+        var barrel = (BarrelBlockEntity) level.getBlockEntity(target);
+        barrel.setItem(3, new ItemStack(Blocks.GOLD_BLOCK, 17));
+        var cargo = new ArmorStand(level, .5, 1, .5);
+        var occupant = new ArmorStand(level, target.getX() + 1.5, target.getY(), target.getZ() + .5);
+        var printer = new SchematicPrinter() {
+            boolean wrote;
+            @Override public boolean advanceCurrentPos() {
+                if (level.getBlockEntity(target) instanceof SwivelBearingBlockEntity bearing) {
+                    if (bearing.getPlatePos() == null || !level.isEmptyBlock(target.east(5))
+                            || !entities(level).contains(cargo) || !level.addFreshEntity(occupant)) {
+                        throw new AssertionError("Expected a linked pivot and two live stands before abort");
+                    }
+                    wrote = true;
+                    throw new IllegalStateException("Injected failure after first pivot");
+                }
+                return super.advanceCurrentPos();
+            }
+        };
+        printer.loadSchematic(file.blueprint(level, target, Rotation.NONE, Mirror.NONE), level, false);
+        var root = ((SchematicPrinterExtension) printer).sable$getSchematicLevel();
+        ((SchematicLevelExtension) root).sable$getSubLevels().getFirst().level().addFreshEntity(cargo);
+        reject(level, printer, 2);
+        if (!printer.wrote || !cargo.isRemoved() || !occupant.isRemoved() || !level.isEmptyBlock(target.east(5))) {
+            throw new AssertionError("Root or plot survived aborted print");
+        }
+        ((BarrelBlockEntity) level.getBlockEntity(target)).clearContent();
+        level.removeBlock(target, false);
+    }
+
     static void reject(ServerLevel level, SchematicPrinter printer, int expectedAllocations) {
         var container = SubLevelContainer.getContainer(level);
         var counter = new SubLevelObserver() {
@@ -147,6 +194,8 @@ final class SchematicServerTests {
         var anchor = printer.getAnchor();
         var state = level.getBlockState(anchor);
         var entity = level.getBlockEntity(anchor);
+        var data = entity == null ? null : entity.saveWithFullMetadata(level.registryAccess());
+        var before = entities(level);
         boolean[] entered = {false};
         boolean placed = SchematicPlacement.place(level, printer, false, () -> {
             entered[0] = true;
@@ -156,12 +205,14 @@ final class SchematicServerTests {
                     || context.getMappings().size() != 2 || container.getAllSubLevels().size() != plots.size() + 2) {
                 throw new AssertionError("Missing fully allocated PLACE context at root print");
             }
-            throw new IllegalStateException("Injected root print failure");
+            AllHandle.printSchematic(level, printer);
         });
         SchematicFile.checkContext();
         if (placed || entered[0] != failRoot || !plots.equals(container.getAllSubLevels())
                 || !occupancy.equals(container.getOccupancy()) || level.getBlockState(anchor) != state
-                || level.getBlockEntity(anchor) != entity) {
+                || !entities(level).equals(before)
+                || (data == null ? level.getBlockEntity(anchor) != null
+                    : !data.equals(level.getBlockEntity(anchor).saveWithFullMetadata(level.registryAccess())))) {
             throw new AssertionError("Failed schematic changed root or plot allocation");
         }
     }

@@ -432,6 +432,77 @@ index 48f234f..2e03ce8 100644
      }
 
      /**
+diff --git a/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/PrintJournal.java b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/PrintJournal.java
+new file mode 100644
+index 0000000..5fb009c
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/PrintJournal.java
+@@ -0,0 +1,65 @@
++package dev.ryanhcode.sable.compatibility.create.schematics;
++
++import net.minecraft.core.BlockPos;
++import net.minecraft.nbt.CompoundTag;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.entity.Entity;
++import net.minecraft.world.level.block.Block;
++import net.minecraft.world.level.block.entity.BlockEntity;
++import net.minecraft.world.level.block.state.BlockState;
++
++import java.util.ArrayList;
++import java.util.LinkedHashMap;
++
++/** Undo only writes made by this synchronous nested print, never ordinary Create skips. */
++public final class PrintJournal {
++    private record Before(BlockState state, CompoundTag data) {}
++    private static final ScopedValue<PrintJournal> ACTIVE = ScopedValue.newInstance();
++    private final ServerLevel level;
++    private final LinkedHashMap<BlockPos, Before> blocks = new LinkedHashMap<>();
++    private final ArrayList<Entity> spawned = new ArrayList<>();
++    private boolean printingRoot;
++
++    PrintJournal(ServerLevel level) {
++        this.level = level;
++    }
++
++    void print(Runnable children, Runnable root) {
++        ScopedValue.where(ACTIVE, this).run(() -> {
++            children.run();
++            printingRoot = true;
++            root.run();
++        });
++    }
++
++    public static void beforeWrite(ServerLevel level, BlockPos pos) {
++        if (!ACTIVE.isBound()) return;
++        var journal = ACTIVE.get();
++        if (journal.level != level || !journal.printingRoot) return;
++        journal.blocks.computeIfAbsent(pos.immutable(), key -> {
++            var be = level.getBlockEntity(key);
++            return new Before(level.getBlockState(key), be == null ? null : be.saveWithFullMetadata(level.registryAccess()));
++        });
++    }
++
++    public static void added(ServerLevel level, Entity entity) {
++        if (!ACTIVE.isBound()) return;
++        var journal = ACTIVE.get();
++        if (journal.level == level) journal.spawned.add(entity);
++    }
++
++    void rollback() {
++        // Include item drops from displaced inventories as well as root and plot entities.
++        for (var entity : spawned.reversed()) entity.discard();
++        blocks.reversed().forEach((pos, before) -> {
++            level.removeBlockEntity(pos);
++            level.setBlock(pos, before.state(), Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
++            if (before.data() != null) {
++                var restored = BlockEntity.loadStatic(pos, before.state(), before.data(), level.registryAccess());
++                if (restored == null) throw new IllegalStateException("Cannot restore block entity at " + pos);
++                level.setBlockEntity(restored);
++                restored.setChanged();
++            }
++        });
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicChildPreview.java b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicChildPreview.java
 new file mode 100644
 index 0000000..95d5002
@@ -526,10 +597,10 @@ index 0000000..e0fc9fb
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicPlacement.java b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicPlacement.java
 new file mode 100644
-index 0000000..af2b698
+index 0000000..45ad9c0
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicPlacement.java
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,207 @@
 +package dev.ryanhcode.sable.compatibility.create.schematics;
 +
 +import com.zurrtum.create.catnip.levelWrappers.SchematicLevel;
@@ -599,6 +670,7 @@ index 0000000..af2b698
 +        }
 +        var allocated = new ArrayList<ServerSubLevel>(children.size());
 +        var previous = SubLevelSchematicSerializationContext.getCurrentContext();
++        var journal = children.isEmpty() ? null : new PrintJournal(level);
 +        boolean complete = false;
 +        try {
 +            for (var child : children) {
@@ -612,10 +684,15 @@ index 0000000..af2b698
 +                        body.getUniqueId(), pos -> center.offset((BlockPos) pos)));
 +            }
 +            SubLevelSchematicSerializationContext.setCurrentContext(context);
-+            for (int i = 0; i < children.size(); i++) {
-+                populate(container, allocated.get(i), children.get(i), anchor, processNBT);
++            if (journal == null) {
++                printRoot.run();
++            } else {
++                journal.print(() -> {
++                    for (int i = 0; i < children.size(); i++) {
++                        populate(container, allocated.get(i), children.get(i), anchor, processNBT);
++                    }
++                }, printRoot);
 +            }
-+            printRoot.run();
 +            for (var entry : links.entrySet()) {
 +                var source = resolve(context, entry.getKey());
 +                if (!(level.getBlockEntity(source.pos()) instanceof SchematicAttachment actual)
@@ -631,9 +708,13 @@ index 0000000..af2b698
 +            return false;
 +        } finally {
 +            SubLevelSchematicSerializationContext.setCurrentContext(previous);
-+            if (!complete) {
-+                for (var body : allocated.reversed()) {
-+                    container.removeSubLevel(body, SubLevelRemovalReason.REMOVED);
++            if (!complete && journal != null) {
++                try {
++                    journal.rollback();
++                } finally {
++                    for (var body : allocated.reversed()) {
++                        container.removeSubLevel(body, SubLevelRemovalReason.REMOVED);
++                    }
 +                }
 +            }
 +        }
@@ -4080,6 +4161,58 @@ index 0000000..31565ff
 +                    .lineWidth(1 / 16f);
 +        }
 +        return selection;
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicBlockMixin.java
+new file mode 100644
+index 0000000..14060db
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicBlockMixin.java
+@@ -0,0 +1,23 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
++
++import com.zurrtum.create.foundation.utility.BlockHelper;
++import dev.ryanhcode.sable.compatibility.create.schematics.PrintJournal;
++import net.minecraft.core.BlockPos;
++import net.minecraft.nbt.CompoundTag;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.level.Level;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.level.block.state.BlockState;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++@Mixin(BlockHelper.class)
++abstract class SchematicBlockMixin {
++    @Inject(method = "placeSchematicBlock", at = @At("HEAD"))
++    private static void sable$recordBlock(Level world, BlockState state, BlockPos target, ItemStack stack,
++                                          CompoundTag data, CallbackInfo ci) {
++        if (world instanceof ServerLevel level) PrintJournal.beforeWrite(level, target);
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicEntityMixin.java
+new file mode 100644
+index 0000000..4a8357c
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicEntityMixin.java
+@@ -0,0 +1,17 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
++
++import dev.ryanhcode.sable.compatibility.create.schematics.PrintJournal;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.entity.Entity;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
++
++@Mixin(ServerLevel.class)
++abstract class SchematicEntityMixin {
++    @Inject(method = "addEntity", at = @At("RETURN"))
++    private void sable$trackSpawn(Entity entity, CallbackInfoReturnable<Boolean> cir) {
++        if (cir.getReturnValueZ()) PrintJournal.added((ServerLevel) (Object) this, entity);
 +    }
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicExportMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicExportMixin.java
@@ -12741,7 +12874,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..80edd42 100644
+index 039132e..a7ee7c9 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -12825,7 +12958,7 @@ index 039132e..80edd42 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +127,61 @@
+@@ -96,10 +127,63 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
@@ -12875,6 +13008,8 @@ index 039132e..80edd42 100644
 +    "compatibility.create.MovingRedstoneLinksMixin",
 +    "compatibility.create.schematics.SchematicPrinterMixin",
 +    "compatibility.create.schematics.SchematicPlacePacketMixin",
++    "compatibility.create.schematics.SchematicBlockMixin",
++    "compatibility.create.schematics.SchematicEntityMixin",
 +    "compatibility.create.schematics.SchematicannonBlockEntityMixin",
 +    "compatibility.create.schematics.StructureTemplateMixin",
 +    "compatibility.create.schematics.SchematicLevelMixin",
@@ -12887,7 +13022,7 @@ index 039132e..80edd42 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +271,7 @@
+@@ -189,6 +273,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -12895,7 +13030,7 @@ index 039132e..80edd42 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +286,7 @@
+@@ -203,6 +288,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -12903,7 +13038,7 @@ index 039132e..80edd42 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +296,8 @@
+@@ -212,6 +298,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
