@@ -2,6 +2,21 @@
 
 ## Current verification snapshot
 
+Wave 3B · `153555ed` → `a4e1e7d6`. Desktop build passed, **46/46** Create standalone, **224/224** integrated (+4), **3/3** restart JVMs (light 14 → 0 → 14). Logs: `desktop:~/develop/wave3b/{build,create-server,server,restart,*-final}.log`. Both patch exports match their applied sources on both machines. `scripts/dev prepare` and the root ast-grep scan passed.
+
+RX 7700 XT, headless sway, OpenGL: **4/4 full client suites passed** (vanilla, low, Voxy/Iris 1.11.7, DH/Iris 1.12.3). Each ran the 24-entry manifest and logged `TETO_GPU_OK` for the 1,001-block flight. Voxy still logs the pre-existing `inIceCaves` shader compilation error; suite success is not a clean shader log.
+
+Compared with `sable-neoforge-1.21.1-2.0.6.jar` via `javap`, not a paired gameplay run. Local changes on LyXith Sable `113035f3` and Aeronautics `943753a3`; no upstream PRs opened. Include `sable.mixins.json`, `simulated.mixins.json` and the Sable English translations when extracting the corresponding changes.
+
+| Teto commit | Owner / extraction point | Reproduction and regression |
+|---|---|---|
+| `1e7c14b2` | Sable `MovingRedstoneLinksMixin` | A held Linked Controller changes its world position without notifying the network. A stationary plot receiver now checks 15 → 0 → 15 across the range boundary. |
+| `80eade23` | Sable `compatibility/create/schematics` template, level and export classes; `SubLevelSchematicSerializationContext`; Create `SchematicItem`, `SchematicAndQuillItem` | Selecting just the pivots must save whole child grids, not clip the glued cargo. Decode child structures independently, including their palette upgrades. Ordinary mirrored prints have no child tags. |
+| `edadb4f4`, `23bcba7c` | Create `AllHandle`; Sable schematic printer, placement and cannon mixins, `SchematicChildren`, `SchematicPlacement`, `SubLevelContainer`; Simulated `SchematicLink`, spring, swivel and plate BEs; remove `schematicannon_fix` | The first 90° print turned back toward zero under motor power. Check both ends of each link, inventories, glue, poses and distinct UUIDs for the source and two copies across restart and disassembly. Reject mirrors, duplicate UUIDs and cannon printing. Exhaust the allocator after one child and throw during root printing; check occupancy, live plots and context. |
+| `305f372f`, `a4e1e7d6` | Create `SchematicRenderer`; Sable client schematic mixins, `SchematicFrame`, `SchematicChildPreview` | `PlotSchematicClientGameTest` moves and turns the first plot, selects across grids, checks resize and deploy rays, compares submitted root/child and outline matrices, checks child mesh reuse and cancels without ghost draws. |
+
+### Earlier Wave 3A review
+
 Wave 3A review · `bb00c2d3` → `171f0c67`. Desktop build passed, **46/46** standalone, **220/220** integrated (+3), restart **3/3** (light 14 → 0 → 14). Logs: `desktop:~/develop/wave3afix/`. Both patch exports match the applied sources; `scripts/dev prepare` and the root ast-grep scan passed. Local fixes on LyXith Sable `113035f3` and Aeronautics `943753a3`; no upstream PRs opened. The review traced the old paths in source and bytecode, not paired gameplay runs.
 
 RX 7700 XT, headless sway, OpenGL: **4/4 full client suites passed** (`vanilla`, `low`, `voxy-opengl` with Iris 1.11.7, `dh-opengl` with Iris 1.12.3). Each ran the 23-entry manifest and logged `TETO_GPU_OK` for the 1,001-block flight. These are suite exits, not 92 separate scores. Voxy still logs the `inIceCaves` shader compilation error. Elevator scrolling and chain interactions remain outside this review batch.
