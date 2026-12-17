@@ -1020,6 +1020,10 @@ public class AllHandle {
             return;
         }
 
+        printSchematic(world, printer);
+    }
+
+    public static void printSchematic(ServerLevel world, SchematicPrinter printer) {
         boolean includeAir = AllConfigs.server().schematics.creativePrintIncludesAir.get();
 
         while (printer.advanceCurrentPos()) {

@@ -4770,6 +4770,132 @@ index b20e1bb..3b06cec 100644
              return;
          }
 
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/spring/SpringBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/spring/SpringBlockEntity.java
+index a63ab56..12b6058 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/spring/SpringBlockEntity.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/spring/SpringBlockEntity.java
+@@ -6,7 +6,7 @@ import dev.ryanhcode.sable.Sable;
+ import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
+ import dev.ryanhcode.sable.api.physics.force.ForceTotal;
+ import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
+-import dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext;
++import dev.simulated_team.simulated.util.SchematicLink;
+ import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
+ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+ import dev.ryanhcode.sable.companion.math.JOMLConversion;
+@@ -386,60 +386,9 @@ public class SpringBlockEntity extends SmartBlockEntity implements BlockEntitySu
+         tag.putBoolean("Controller", this.isController);
+         tag.putDouble("DesiredLength", this.desiredLength);
+
+-        if (this.partnerPos == null) return;
+-
+-        final SubLevelSchematicSerializationContext schematicContext = SubLevelSchematicSerializationContext.getCurrentContext();
+-
+-        // we can avoid all that logic if there is no schematic context, or we're placing into a schematic level (just carry over the nbt into it)
+-        if (schematicContext == null || schematicContext.getType() == SubLevelSchematicSerializationContext.Type.PLACE) {
+-            if (this.partnerSubLevel != null) {
+-                tag.store("GoalSubLevel", UUIDUtil.CODEC, this.partnerSubLevel);
+-            }
+-
+-            BlockPos partnerPos = this.partnerPos;
+-            if (partnerPos != null) {
+-                if (schematicContext != null && this.partnerSubLevel == null) {
+-                    partnerPos = schematicContext.getSetupTransform().apply(partnerPos);
+-                }
+-
+-                tag.putLong("Goal", partnerPos.asLong());
+-            }
+-
+-            return;
+-        }
+-
+-        BlockPos partnerPos = this.partnerPos;
+-        UUID id = this.partnerSubLevel;
+-
+-        if (id != null) {
+-            final SubLevelSchematicSerializationContext.SchematicMapping mapping = schematicContext.getMapping(id);
+-
+-            if (mapping != null) {
+-                id = mapping.newUUID();
+-                partnerPos = mapping.transform().apply(partnerPos);
+-            } else {
+-                // the other end of the spring isn't being schematic-ed.
+-                // self destruct!!
+-                id = null;
+-                partnerPos = null;
+-            }
+-        } else {
+-            if (schematicContext.getBoundingBox().contains(partnerPos.getX(), partnerPos.getY(), partnerPos.getZ())) {
+-                partnerPos = schematicContext.getPlaceTransform().apply(partnerPos);
+-            } else {
+-                // the other end of the spring isn't being schematic-ed.
+-                // self destruct!!
+-                partnerPos = null;
+-            }
+-        }
+-
+-        if (partnerPos != null) {
+-            tag.putLong("Goal", partnerPos.asLong());
+-        }
+-
+-        if (id != null) {
+-            tag.store("GoalSubLevel", UUIDUtil.CODEC, id);
+-        }
++        var link = SchematicLink.save(this.partnerSubLevel, this.partnerPos);
++        if (link.pos() != null) tag.putLong("Goal", link.pos().asLong());
++        if (link.id() != null) tag.store("GoalSubLevel", UUIDUtil.CODEC, link.id());
+     }
+
+     @Override
+@@ -453,44 +402,10 @@ public class SpringBlockEntity extends SmartBlockEntity implements BlockEntitySu
+             this.renderLength.setValue(this.desiredLength);
+         }
+
+-        final SubLevelSchematicSerializationContext schematicContext = SubLevelSchematicSerializationContext.getCurrentContext();
+-        final boolean isPlacingFromSchematic = schematicContext != null && schematicContext.getType() == SubLevelSchematicSerializationContext.Type.PLACE;
+-        SubLevelSchematicSerializationContext.SchematicMapping mapping = null;
+-
+-        UUID subLevelID = tag.read("GoalSubLevel", UUIDUtil.CODEC).orElse(null);
+-        this.partnerSubLevel = null;
+-        this.partnerPos = null;
+-        if (subLevelID != null) {
+-
+-            if (isPlacingFromSchematic) {
+-                mapping = schematicContext.getMapping(subLevelID);
+-
+-                if (mapping == null) {
+-                    // we're missing the mapping!!
+-                    this.partnerSubLevel = null;
+-                    this.partnerPos = null;
+-                    return;
+-                }
+-
+-                subLevelID = mapping.newUUID();
+-            }
+-
+-            this.partnerSubLevel = subLevelID;
+-        }
+-
+-        if (tag.contains("Goal")) {
+-            BlockPos blockPos = BlockPos.of(tag.getLongOr("Goal", 0L));
+-
+-            if (isPlacingFromSchematic) {
+-                if (mapping != null) {
+-                    blockPos = mapping.transform().apply(blockPos);
+-                } else {
+-                    blockPos = schematicContext.getPlaceTransform().apply(blockPos);
+-                }
+-            }
+-
+-            this.partnerPos = blockPos;
+-        }
++        var link = SchematicLink.load(tag.read("GoalSubLevel", UUIDUtil.CODEC).orElse(null),
++                tag.getLong("Goal").map(BlockPos::of).orElse(null));
++        this.partnerSubLevel = link.id();
++        this.partnerPos = link.pos();
+     }
+
+     public void setPartnerPos(final BlockPos pos, final UUID subLevel) {
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
 index 5f83112..9c68078 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/steering_wheel/SteeringWheelBlockEntity.java
@@ -4894,10 +5020,18 @@ index d88e304..7cb5e1f 100644
          }
 
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java
-index d885651..870bcfc 100644
+index d885651..98e9636 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/SwivelBearingBlockEntity.java
-@@ -195,7 +195,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+@@ -19,6 +19,7 @@ import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
+ import dev.ryanhcode.sable.api.physics.PhysicsPipeline;
+ import dev.ryanhcode.sable.api.physics.constraint.RotaryConstraintConfiguration;
+ import dev.ryanhcode.sable.api.physics.constraint.RotaryConstraintHandle;
++import dev.simulated_team.simulated.util.SchematicLink;
+ import dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext;
+ import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
+ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+@@ -195,7 +196,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
              if (attached != null && this.getPlatePos() != null) {
                  final BlockState plateBlock = this.level.getBlockState(this.getPlatePos());
 
@@ -4906,7 +5040,7 @@ index d885651..870bcfc 100644
                      this.setTargetAngleFromCurrentOrientation(plateBlock, attached);
                  }
              }
-@@ -208,9 +208,9 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+@@ -208,9 +209,9 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
              }
          }
 
@@ -4919,7 +5053,7 @@ index d885651..870bcfc 100644
          }
 
          // update our target angles
-@@ -525,18 +525,16 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+@@ -525,18 +526,16 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
          this.sendData();
      }
 
@@ -4942,7 +5076,7 @@ index d885651..870bcfc 100644
          }
      }
 
-@@ -554,7 +552,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+@@ -554,7 +553,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
              }
 
              final BlockState plateState = this.level.getBlockState(platePos);
@@ -4951,7 +5085,7 @@ index d885651..870bcfc 100644
 
              final Direction plateFacing = plateState.getValue(SwivelBearingPlateBlock.FACING);
              this.attachConstraints(plateSubLevel, JOMLConversion.toJOML(Vec3.atCenterOf(platePos.relative(plateFacing))));
-@@ -563,7 +561,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+@@ -563,7 +562,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
 
      public void associatePlateWithParent() {
          if (this.getPlatePos() != null) {
@@ -4960,7 +5094,7 @@ index d885651..870bcfc 100644
                  final SwivelBearingPlateBlockEntity plate = (SwivelBearingPlateBlockEntity) this.getLevel().getBlockEntity(this.getPlatePos());
                  plate.setParent(this);
              }
-@@ -576,7 +574,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+@@ -576,7 +575,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
          if (platePos == null) return;
          final BlockState plateState = this.level.getBlockState(platePos);
 
@@ -4969,7 +5103,84 @@ index d885651..870bcfc 100644
 
          final Vector3d anchorPos = JOMLConversion.toJOML(Vec3.atCenterOf(this.getBlockPos().relative(this.getBlockState().getValue(DirectionalKineticBlock.FACING))));
          final Vec3 facingVec = Vec3.atLowerCornerOf(this.getBlockState().getValue(DirectionalKineticBlock.FACING).getUnitVec3i());
-@@ -722,7 +720,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+@@ -602,24 +601,9 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+         super.write(compound, registries, clientPacket);
+         compound.putDouble("TargetAngle", this.targetAngleDegrees);
+
+-        BlockPos platePos = this.getPlatePos();
+-        UUID id = this.getSubLevelID();
+-
+-        // Handle serializing assembled swivels to schematics
+-        final SubLevelSchematicSerializationContext schematicContext = SubLevelSchematicSerializationContext.getCurrentContext();
+-
+-        if (id != null && schematicContext != null) {
+-            final SubLevelSchematicSerializationContext.SchematicMapping mapping = schematicContext.getMapping(id);
+-
+-            if (mapping != null) {
+-                id = mapping.newUUID();
+-                platePos = mapping.transform().apply(platePos);
+-            } else {
+-                id = null;
+-                platePos = null;
+-            }
+-        }
+-
++        var link = SchematicLink.save(this.getSubLevelID(), this.getPlatePos());
++        var id = link.id();
++        var platePos = link.pos();
+         if (id != null) {
+             compound.putString("SubLevelID", id.toString());
+         }
+@@ -641,29 +625,27 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
+         super.read(compound, registries, clientPacket);
+         this.targetAngleDegrees = compound.getDoubleOr("TargetAngle", 0);
+
+-        final SubLevelSchematicSerializationContext schematicContext = SubLevelSchematicSerializationContext.getCurrentContext();
+-
+-        SubLevelSchematicSerializationContext.SchematicMapping mapping = null;
+-
+-        String subLevelString = compound.getStringOr("SubLevelID", "");
+-        if (!subLevelString.isEmpty()) {
+-            UUID subLevelID = UUID.fromString(subLevelString);
+-
+-            if (schematicContext != null) {
+-                mapping = schematicContext.getMapping(subLevelID);
+-            }
+-
+-            if (mapping != null) {
+-                subLevelID = mapping.newUUID();
++        String id = compound.getStringOr("SubLevelID", "");
++        var plate = compound.contains("SwivelPlateX") ? new BlockPos(compound.getIntOr("SwivelPlateX", 0),
++                compound.getIntOr("SwivelPlateY", 0), compound.getIntOr("SwivelPlateZ", 0)) : null;
++        var link = SchematicLink.load(id.isEmpty() ? null : UUID.fromString(id), plate);
++        this.setSubLevelID(link.id());
++        this.setPlatePos(link.pos());
++
++        // The plot grid stays unrotated. A vertical root swivel must hold the new relative
++        // yaw or its motor will undo the print rotation on the first physics tick.
++        var context = SubLevelSchematicSerializationContext.getCurrentContext();
++        if (context != null && context.getType() == SubLevelSchematicSerializationContext.Type.PLACE
++                && link.id() != null && this.level instanceof ServerLevel server) {
++            var owner = Sable.HELPER.getContaining(server, this.getBlockPos());
++            if (owner == null || owner.getUniqueId().equals(context.getRootId())) {
++                var rotate = context.getSetupTransform();
++                var east = rotate.apply(BlockPos.ZERO.east()).subtract(rotate.apply(BlockPos.ZERO));
++                int sign = this.getBlockState().getValue(BearingBlock.FACING).getStepY();
++                this.targetAngleDegrees -= sign * Math.toDegrees(Math.atan2(east.getZ(), east.getX()));
+             }
+-
+-            this.setSubLevelID(subLevelID);
+-        }
+-
+-        if (compound.contains("SwivelPlateX")) {
+-            final BlockPos blockPos = new BlockPos(compound.getIntOr("SwivelPlateX", 0), compound.getIntOr("SwivelPlateY", 0), compound.getIntOr("SwivelPlateZ", 0));
+-            this.setPlatePos(blockPos);
+         }
++        this.lastTargetAngleDegrees = this.targetAngleDegrees;
+
+         this.sequencedAngleLimit = compound.contains("SequencedAngleLimit") ? compound.getDoubleOr("SequencedAngleLimit", 0) : -1;
+         this.lastException = null;
+@@ -722,7 +704,7 @@ public class SwivelBearingBlockEntity extends LegacyKineticBlockEntity implement
              final SubLevel subLevel = container.getSubLevel(this.subLevelID);
              if (this.subLevelID != null && subLevel == null) return;
 
@@ -4992,10 +5203,18 @@ index fb43a29..07c3f99 100644
          }
 
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/link_block/SwivelBearingPlateBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/link_block/SwivelBearingPlateBlockEntity.java
-index b4171cd..5579e9b 100644
+index b4171cd..83ebd76 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/link_block/SwivelBearingPlateBlockEntity.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/swivel_bearing/link_block/SwivelBearingPlateBlockEntity.java
-@@ -52,7 +52,7 @@ public class SwivelBearingPlateBlockEntity extends LegacyKineticBlockEntity impl
+@@ -11,6 +11,7 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+ import dev.ryanhcode.sable.sublevel.SubLevel;
+ import dev.simulated_team.simulated.content.blocks.swivel_bearing.SwivelBearingBlockEntity;
+ import dev.simulated_team.simulated.index.SimBlocks;
++import dev.simulated_team.simulated.util.SchematicLink;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.core.HolderLookup;
+ import net.minecraft.core.UUIDUtil;
+@@ -52,7 +53,7 @@ public class SwivelBearingPlateBlockEntity extends LegacyKineticBlockEntity impl
      }
 
      private void destroyBearing() {
@@ -5004,6 +5223,45 @@ index b4171cd..5579e9b 100644
              this.getLevel().destroyBlock(this.parent, false);
          }
      }
+@@ -92,31 +93,19 @@ public class SwivelBearingPlateBlockEntity extends LegacyKineticBlockEntity impl
+     protected void write(final CompoundTag compound, final HolderLookup.Provider registries, final boolean clientPacket) {
+         super.write(compound, registries, clientPacket);
+
+-        if (this.parent != null) {
+-            compound.store("ParentPos", BlockPos.CODEC, this.parent);
+-        }
+-
+-        if (this.parentSubLevelId != null) {
+-            compound.store("ParentSubLevelId", UUIDUtil.CODEC, this.parentSubLevelId);
+-        }
++        var link = SchematicLink.save(this.parentSubLevelId, this.parent);
++        if (link.pos() != null) compound.store("ParentPos", BlockPos.CODEC, link.pos());
++        if (link.id() != null) compound.store("ParentSubLevelId", UUIDUtil.CODEC, link.id());
+     }
+
+     @Override
+     protected void read(final CompoundTag compound, final HolderLookup.Provider registries, final boolean clientPacket) {
+         super.read(compound, registries, clientPacket);
+
+-        if (compound.contains("parent")) {
+-            this.parent = compound.read("parent", BlockPos.CODEC).orElse(null);
+-        }
+-
+-
+-        if (compound.contains("ParentPos")) {
+-            this.parent = compound.read("ParentPos", BlockPos.CODEC).orElse(null);
+-        }
+-
+-        if (compound.contains("ParentSubLevelId")) {
+-            this.parentSubLevelId = compound.read("ParentSubLevelId", UUIDUtil.CODEC).orElse(null);
+-        }
++        var pos = compound.read("ParentPos", BlockPos.CODEC).or(() -> compound.read("parent", BlockPos.CODEC));
++        var link = SchematicLink.load(compound.read("ParentSubLevelId", UUIDUtil.CODEC).orElse(null), pos.orElse(null));
++        this.parent = link.pos();
++        this.parentSubLevelId = link.id();
+     }
+
+     @Override
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/throttle_lever/ThrottleLeverRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/throttle_lever/ThrottleLeverRenderer.java
 index 3db5248..f9bae21 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/throttle_lever/ThrottleLeverRenderer.java
@@ -6778,6 +7036,38 @@ index 45adfc1..0000000
 -        }
 -    }
 -}
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/schematicannon_fix/SchematicPrinterMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/schematicannon_fix/SchematicPrinterMixin.java
+deleted file mode 100644
+index afd77a6..0000000
+--- a/simulated/src/main/java/dev/simulated_team/simulated/mixin/schematicannon_fix/SchematicPrinterMixin.java
++++ /dev/null
+@@ -1,26 +0,0 @@
+-package dev.simulated_team.simulated.mixin.schematicannon_fix;
+-
+-import com.llamalad7.mixinextras.sugar.Local;
+-import com.zurrtum.create.content.schematics.SchematicPrinter;
+-import com.zurrtum.create.foundation.utility.BlockHelper;
+-import com.zurrtum.create.catnip.levelWrappers.SchematicLevel;
+-import net.minecraft.core.BlockPos;
+-import net.minecraft.nbt.CompoundTag;
+-import net.minecraft.world.level.Level;
+-import net.minecraft.world.level.block.entity.BlockEntity;
+-import net.minecraft.world.level.block.state.BlockState;
+-import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.Shadow;
+-import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.Redirect;
+-
+-// todo: delete this when updating create
+-@Mixin(SchematicPrinter.class)
+-public class SchematicPrinterMixin {
+-    @Shadow private SchematicLevel blockReader;
+-
+-    @Redirect(method = "getCurrentRequirement", at = @At(value = "INVOKE", target = "Lcom/zurrtum/create/foundation/utility/BlockHelper;prepareBlockEntityData(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/block/entity/BlockEntity;)Lnet/minecraft/nbt/CompoundTag;"))
+-    private CompoundTag fixBlockRequirements(final Level level, final BlockState block, final BlockEntity _blockEntity, @Local(name = "target") final BlockPos target) {
+-        return BlockHelper.prepareBlockEntityData(level, block, this.blockReader.getBlockEntity(target));
+-    }
+-}
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin_interface/diagram/VisualManagerExtension.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin_interface/diagram/VisualManagerExtension.java
 deleted file mode 100644
 index aabc619..0000000
@@ -7475,6 +7765,52 @@ index bfc548f..225684d 100644
              final NameplateBlockEntity controller = nbe.findController();
              if (controller.allowsEditing() && NameplateBlockEntity.canPlayerReach(controller, context.player())) {
                  controller.setName(this.name, true, context.player());
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/util/SchematicLink.java b/simulated/src/main/java/dev/simulated_team/simulated/util/SchematicLink.java
+new file mode 100644
+index 0000000..2800574
+--- /dev/null
++++ b/simulated/src/main/java/dev/simulated_team/simulated/util/SchematicLink.java
+@@ -0,0 +1,40 @@
++package dev.simulated_team.simulated.util;
++
++import dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext;
++import net.minecraft.core.BlockPos;
++import org.jetbrains.annotations.Nullable;
++
++import java.util.UUID;
++
++/** A Simulated attachment names both a frame and a block in that frame. */
++public record SchematicLink(@Nullable UUID id, @Nullable BlockPos pos) {
++    private static final SchematicLink DISCONNECTED = new SchematicLink(null, null);
++
++    public static SchematicLink save(UUID id, BlockPos pos) {
++        var context = SubLevelSchematicSerializationContext.getCurrentContext();
++        if (context == null || context.getType() != SubLevelSchematicSerializationContext.Type.SAVE) {
++            return new SchematicLink(id, pos);
++        }
++        if (pos == null) return DISCONNECTED;
++        if (id != null && !id.equals(context.getRootId())) return child(context, id, pos);
++        if (!context.getBoundingBox().contains(pos.getX(), pos.getY(), pos.getZ())) return DISCONNECTED;
++        return new SchematicLink(null, context.getPlaceTransform().apply(pos));
++    }
++
++    public static SchematicLink load(UUID id, BlockPos pos) {
++        var context = SubLevelSchematicSerializationContext.getCurrentContext();
++        if (context == null || context.getType() != SubLevelSchematicSerializationContext.Type.PLACE) {
++            return new SchematicLink(id, pos);
++        }
++        if (pos == null) return DISCONNECTED;
++        if (id != null) return child(context, id, pos);
++        var rotated = context.getSetupTransform().apply(pos);
++        return new SchematicLink(context.getRootId(), context.getPlaceTransform().apply(rotated));
++    }
++
++    private static SchematicLink child(SubLevelSchematicSerializationContext context, UUID id, BlockPos pos) {
++        var mapping = context.getMapping(id);
++        if (mapping == null) return DISCONNECTED;
++        return new SchematicLink(mapping.newUUID(), mapping.transform().apply(pos));
++    }
++}
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/BlockHoldInteraction.java b/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/BlockHoldInteraction.java
 index 8e1bdf2..1a0b588 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/util/hold_interaction/BlockHoldInteraction.java
@@ -7551,7 +7887,7 @@ index 895af1a..c9a74fc 100644
  		"2": "simulated:block/analog_transmission/gear",
  		"3": "simulated:block/analog_transmission/block_off",
 diff --git a/simulated/src/main/resources/simulated.mixins.json b/simulated/src/main/resources/simulated.mixins.json
-index f39d27a..e0ae773 100644
+index f39d27a..8e718ab 100644
 --- a/simulated/src/main/resources/simulated.mixins.json
 +++ b/simulated/src/main/resources/simulated.mixins.json
 @@ -24,8 +24,10 @@
@@ -7583,7 +7919,7 @@ index f39d27a..e0ae773 100644
      "creative_tab_sections.CreativeModeTabMixin",
      "diving_boots.AirCurrentMixin",
      "extendo_grip.ExtendoGripItemMixin",
-@@ -82,10 +83,10 @@
+@@ -82,12 +83,11 @@
      "honey_glue.ArmorStandItemMixin",
      "linked_controller_binding.LinkedControllerItemMixin",
      "lodestone_compat.CompassItemMixin",
@@ -7593,8 +7929,10 @@ index f39d27a..e0ae773 100644
      "player.PlayerMixin",
 -    "redstone_link.RedstoneLinkNetworkHandlerMixin",
      "sable_hooks.SableCommonEventsMixin",
-     "schematicannon_fix.SchematicPrinterMixin",
+-    "schematicannon_fix.SchematicPrinterMixin",
      "spring_item_bounce.EntityMixin",
+     "structure_template.StructureTemplateMixin",
+     "torsion_spring.ComparatorBlockMixin",
 diff --git a/testdata/mixin-testkit/data/mixin_testkit/function/render.mcfunction b/testdata/mixin-testkit/data/mixin_testkit/function/render.mcfunction
 index 21e710f..3e308c8 100644
 --- a/testdata/mixin-testkit/data/mixin_testkit/function/render.mcfunction

@@ -380,6 +380,223 @@ index 0881a1e..47954c4 100644
 
      public SubLevelSchematicSerializationContext(final Type type, final BoundingBox3i boundingBox) {
          this.type = type;
+diff --git a/src/main/java/dev/ryanhcode/sable/api/sublevel/SubLevelContainer.java b/src/main/java/dev/ryanhcode/sable/api/sublevel/SubLevelContainer.java
+index 48f234f..52032fb 100644
+--- a/src/main/java/dev/ryanhcode/sable/api/sublevel/SubLevelContainer.java
++++ b/src/main/java/dev/ryanhcode/sable/api/sublevel/SubLevelContainer.java
+@@ -254,7 +254,15 @@ public abstract class SubLevelContainer {
+             throw new IllegalStateException("No empty plots left in the plotgrid");
+         }
+
+-        return this.allocateSubLevel(UUID.randomUUID(), firstEmptyPlot.x, firstEmptyPlot.y, pose);
++        UUID id = UUID.randomUUID();
++        try {
++            return this.allocateSubLevel(id, firstEmptyPlot.x, firstEmptyPlot.y, pose);
++        } catch (RuntimeException | Error failure) {
++            // Addition observers run after publication, before the caller can own the allocation.
++            var published = this.getSubLevel(id);
++            if (published != null) this.removeSubLevel(published, SubLevelRemovalReason.REMOVED);
++            throw failure;
++        }
+     }
+
+     /**
+diff --git a/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicChildren.java b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicChildren.java
+new file mode 100644
+index 0000000..e0fc9fb
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicChildren.java
+@@ -0,0 +1,36 @@
++package dev.ryanhcode.sable.compatibility.create.schematics;
++
++import com.zurrtum.create.catnip.levelWrappers.SchematicLevel;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.SchematicLevelExtension;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.SchematicLevelExtension.SchematicSubLevel;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.StructureTemplateExtension;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.block.Block;
++import net.minecraft.world.level.levelgen.structure.BoundingBox;
++import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
++import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
++
++import java.util.function.Supplier;
++
++public final class SchematicChildren {
++    private SchematicChildren() {}
++
++    public static void materialize(StructureTemplate template, SchematicLevel root, StructurePlaceSettings settings,
++                                   Supplier<? extends SchematicLevel> factory) {
++        var source = (StructureTemplateExtension) template;
++        if (source.sable$hasInvalidSubLevels()) throw new IllegalArgumentException("Invalid sub-level schematic");
++        var children = ((SchematicLevelExtension) root).sable$getSubLevels();
++        for (var child : source.sable$getSubLevels()) {
++            // Rotation belongs to the body pose, never the plot's block grid.
++            var local = new StructurePlaceSettings();
++            settings.getProcessors().forEach(local::addProcessor);
++            var level = factory.get();
++            if (!child.template().placeInWorld(level, BlockPos.ZERO, BlockPos.ZERO, local, level.getRandom(), Block.UPDATE_CLIENTS)) {
++                throw new IllegalArgumentException("Could not load child " + child.uuid());
++            }
++            var size = child.template().getSize();
++            level.setBounds(new BoundingBox(0, 0, 0, size.getX() - 1, size.getY() - 1, size.getZ() - 1));
++            children.add(new SchematicSubLevel(child.uuid(), child.position(), child.orientation(), level));
++        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicPlacement.java b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicPlacement.java
+new file mode 100644
+index 0000000..f890b68
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SchematicPlacement.java
+@@ -0,0 +1,148 @@
++package dev.ryanhcode.sable.compatibility.create.schematics;
++
++import com.zurrtum.create.content.schematics.SchematicPrinter;
++import com.zurrtum.create.foundation.utility.BlockHelper;
++import dev.ryanhcode.sable.Sable;
++import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
++import dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext;
++import dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext.SchematicMapping;
++import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
++import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
++import dev.ryanhcode.sable.companion.math.Pose3d;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.SchematicLevelExtension;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.SchematicLevelExtension.SchematicSubLevel;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.SchematicPrinterExtension;
++import dev.ryanhcode.sable.sublevel.ServerSubLevel;
++import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
++import net.minecraft.core.BlockPos;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.world.Container;
++import net.minecraft.world.level.ChunkPos;
++import net.minecraft.world.level.block.state.BlockState;
++import org.joml.Vector3d;
++
++import java.util.ArrayList;
++import java.util.HashSet;
++import java.util.List;
++import java.util.UUID;
++
++public final class SchematicPlacement {
++    private SchematicPlacement() {}
++
++    public static boolean place(ServerLevel level, SchematicPrinter printer, boolean processNBT, Runnable printRoot) {
++        if (!printer.isLoaded() || printer.isErrored()) return false;
++        var extension = (SchematicPrinterExtension) printer;
++        var root = (SchematicLevelExtension) extension.sable$getSchematicLevel();
++        var children = root.sable$getSubLevels();
++        var container = SubLevelContainer.getContainer(level);
++        if (!children.isEmpty() && (extension.sable$isMirrored() || container == null || !valid(container, children))) {
++            return false;
++        }
++
++        var anchor = printer.getAnchor();
++        var context = new SubLevelSchematicSerializationContext(SubLevelSchematicSerializationContext.Type.PLACE, null);
++        context.setSetupTransform(pos -> extension.sable$getTransform().apply((BlockPos) pos));
++        context.setPlaceTransform(pos -> anchor.offset((BlockPos) pos));
++        var parent = Sable.HELPER.getContaining(level, anchor);
++        if (parent != null) context.setRootId(parent.getUniqueId());
++        var allocated = new ArrayList<ServerSubLevel>(children.size());
++        var previous = SubLevelSchematicSerializationContext.getCurrentContext();
++        boolean complete = false;
++        try {
++            for (var child : children) {
++                var pose = new Pose3d();
++                pose.orientation().set(child.orientation());
++                pose.position().set(child.position());
++                var body = (ServerSubLevel) container.allocateNewSubLevel(pose);
++                allocated.add(body);
++                var center = body.getPlot().getCenterBlock();
++                context.getMappings().put(child.uuid(), new SchematicMapping(child.position(), child.orientation(),
++                        body.getUniqueId(), pos -> center.offset((BlockPos) pos)));
++            }
++            SubLevelSchematicSerializationContext.setCurrentContext(context);
++            for (int i = 0; i < children.size(); i++) {
++                populate(container, allocated.get(i), children.get(i), anchor, processNBT);
++            }
++            printRoot.run();
++            complete = true;
++            return true;
++        } catch (RuntimeException failure) {
++            if (children.isEmpty()) throw failure;
++            Sable.LOGGER.error("Could not place schematic at {}", anchor, failure);
++            return false;
++        } finally {
++            SubLevelSchematicSerializationContext.setCurrentContext(previous);
++            if (!complete) {
++                for (var body : allocated.reversed()) {
++                    container.removeSubLevel(body, SubLevelRemovalReason.REMOVED);
++                }
++            }
++        }
++    }
++
++    private static boolean valid(ServerSubLevelContainer container, List<SchematicSubLevel> children) {
++        int span = (8 << container.getLogPlotSize()) - 8;
++        var level = container.getLevel();
++        int centerY = (level.getMinY() + level.getMaxY() + 1) / 2;
++        var ids = new HashSet<UUID>();
++        for (var child : children) {
++            var bounds = child.level().getBounds();
++            if (!ids.add(child.uuid()) || !((SchematicLevelExtension) child.level()).sable$getSubLevels().isEmpty()
++                    || bounds.minX() < 0 || bounds.minZ() < 0 || bounds.minY() < 0
++                    || bounds.maxX() >= span || bounds.maxZ() >= span || bounds.maxY() > level.getMaxY() - centerY
++                    || child.level().getBlockMap().values().stream().allMatch(BlockState::isAir)) return false;
++            for (var entity : child.level().getEntityList()) {
++                var p = entity.position();
++                if (Math.abs(p.x) >= span || Math.abs(p.z) >= span || p.y + centerY < level.getMinY()
++                        || p.y + centerY >= level.getMaxY() + 1) return false;
++            }
++        }
++        return true;
++    }
++
++    private static void populate(ServerSubLevelContainer container, ServerSubLevel body, SchematicSubLevel child,
++                                 BlockPos anchor, boolean processNBT) {
++        var level = container.getLevel();
++        var plot = body.getPlot();
++        var center = plot.getCenterBlock();
++        var source = child.level();
++        var box = source.getBounds();
++        for (int x = center.getX() >> 4; x <= (center.getX() + box.maxX()) >> 4; x++) {
++            for (int z = center.getZ() >> 4; z <= (center.getZ() + box.maxZ()) >> 4; z++) {
++                plot.newEmptyChunk(new ChunkPos(x, z));
++            }
++        }
++        for (var pos : source.getAllPositions()) {
++            var state = source.getBlockState(pos);
++            if (state.isAir()) continue;
++            var be = source.getBlockEntity(pos);
++            var data = BlockHelper.prepareBlockEntityData(level, state, be);
++            var target = center.offset(pos);
++            BlockHelper.placeSchematicBlock(level, state, target, null, data);
++            if (level.getBlockState(target).isAir()) throw new IllegalStateException("Missing child block at " + pos);
++            // Create's safe writer omits vanilla inventories. Only privileged instant prints can copy cargo.
++            if (!processNBT && be instanceof Container from && level.getBlockEntity(target) instanceof Container to) {
++                for (int slot = 0; slot < from.getContainerSize(); slot++) to.setItem(slot, from.getItem(slot).copy());
++            }
++        }
++
++        // The mass tracker has moved the pivot. Pin the saved lower corner, not the new center of mass.
++        var pose = body.logicalPose();
++        var actual = new Vector3d(center.getX(), center.getY(), center.getZ());
++        pose.transformPosition(actual);
++        pose.position().add(new Vector3d(child.position()).add(anchor.getX(), anchor.getY(), anchor.getZ()).sub(actual));
++        var physics = container.physicsSystem();
++        var pipeline = physics.getPipeline();
++        var parent = Sable.HELPER.getContaining(level, anchor);
++        if (parent != null) {
++            SubLevelAssemblyHelper.kickFromContainingSubLevel(level, physics, pipeline, body, parent);
++            pose.orientation().premul(parent.logicalPose().orientation());
++        }
++        pipeline.teleport(body, pose.position(), pose.orientation());
++        body.updateLastPose();
++        for (var entity : source.getEntityList()) {
++            entity.setPos(entity.position().add(center.getX(), center.getY(), center.getZ()));
++            if (!level.addFreshEntity(entity)) throw new IllegalStateException("Could not place child entity " + entity);
++        }
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SubLevelExport.java b/src/main/java/dev/ryanhcode/sable/compatibility/create/schematics/SubLevelExport.java
 new file mode 100644
 index 0000000..60f5138
@@ -3651,6 +3868,136 @@ index 0000000..9b580cf
 +        return this.sable$subLevels;
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicPlacePacketMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicPlacePacketMixin.java
+new file mode 100644
+index 0000000..5befccf
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicPlacePacketMixin.java
+@@ -0,0 +1,29 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.llamalad7.mixinextras.sugar.Local;
++import com.zurrtum.create.AllHandle;
++import com.zurrtum.create.content.schematics.SchematicPrinter;
++import dev.ryanhcode.sable.compatibility.create.schematics.SchematicPlacement;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.SchematicPrinterExtension;
++import net.minecraft.ChatFormatting;
++import net.minecraft.network.chat.Component;
++import net.minecraft.server.level.ServerLevel;
++import net.minecraft.server.level.ServerPlayer;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++@Mixin(AllHandle.class)
++abstract class SchematicPlacePacketMixin {
++    @WrapOperation(method = "onSchematicPlace", at = @At(value = "INVOKE", target =
++            "Lcom/zurrtum/create/AllHandle;printSchematic(Lnet/minecraft/server/level/ServerLevel;Lcom/zurrtum/create/content/schematics/SchematicPrinter;)V"))
++    private static void sable$print(ServerLevel level, SchematicPrinter printer, Operation<Void> original,
++                                    @Local ServerPlayer player) {
++        if (!SchematicPlacement.place(level, printer, !player.canUseGameMasterBlocks(), () -> original.call(level, printer))) {
++            String key = ((SchematicPrinterExtension) printer).sable$isMirrored()
++                    ? "schematic.sable.mirror_not_supported" : "schematic.sable.placement_failed";
++            player.sendSystemMessage(Component.translatable(key).withStyle(ChatFormatting.RED));
++        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicPrinterMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicPrinterMixin.java
+new file mode 100644
+index 0000000..917a4b6
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicPrinterMixin.java
+@@ -0,0 +1,58 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
++
++import com.llamalad7.mixinextras.sugar.Local;
++import com.zurrtum.create.catnip.levelWrappers.SchematicLevel;
++import com.zurrtum.create.content.contraptions.StructureTransform;
++import com.zurrtum.create.content.schematics.SchematicPrinter;
++import dev.ryanhcode.sable.compatibility.create.schematics.SchematicChildren;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.SchematicLevelExtension;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.SchematicPrinterExtension;
++import net.minecraft.world.item.ItemStack;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.Mirror;
++import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
++import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++@Mixin(SchematicPrinter.class)
++abstract class SchematicPrinterMixin implements SchematicPrinterExtension {
++    @Shadow private SchematicLevel blockReader;
++    @Unique private StructureTransform sable$transform;
++    @Unique private boolean sable$mirrored;
++
++    @Override public SchematicLevel sable$getSchematicLevel() { return blockReader; }
++    @Override public StructureTransform sable$getTransform() { return sable$transform; }
++    @Override public boolean sable$isMirrored() { return sable$mirrored; }
++
++    @Inject(method = "loadSchematic", at = @At(value = "INVOKE", target =
++            "Lnet/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplate;placeInWorld(Lnet/minecraft/world/level/ServerLevelAccessor;Lnet/minecraft/core/BlockPos;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/levelgen/structure/templatesystem/StructurePlaceSettings;Lnet/minecraft/util/RandomSource;I)Z"))
++    private void sable$materialize(ItemStack stack, Level level, boolean processNBT, CallbackInfo ci,
++                                   @Local StructureTemplate template, @Local StructurePlaceSettings settings) {
++        SchematicChildren.materialize(template, blockReader, settings, () -> new SchematicLevel(level));
++    }
++
++    @Inject(method = "loadSchematic", at = @At("TAIL"))
++    private void sable$transformChildren(CallbackInfo ci, @Local StructureTransform transform,
++                                         @Local StructurePlaceSettings settings) {
++        sable$transform = transform;
++        sable$mirrored = settings.getMirror() != Mirror.NONE;
++        double yaw = switch (settings.getRotation()) {
++            case NONE -> 0;
++            case CLOCKWISE_90 -> -Math.PI / 2;
++            case CLOCKWISE_180 -> Math.PI;
++            case COUNTERCLOCKWISE_90 -> Math.PI / 2;
++        };
++        for (var child : ((SchematicLevelExtension) blockReader).sable$getSubLevels()) {
++            var pos = child.position();
++            var corner = transform.applyWithoutOffset(new Vec3(pos.x, pos.y, pos.z));
++            pos.set(corner.x, corner.y, corner.z);
++            child.orientation().rotateLocalY(yaw);
++        }
++    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicannonBlockEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicannonBlockEntityMixin.java
+new file mode 100644
+index 0000000..82e644a
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/SchematicannonBlockEntityMixin.java
+@@ -0,0 +1,25 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.schematics;
++
++import com.zurrtum.create.content.schematics.cannon.SchematicannonBlockEntity;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.SchematicLevelExtension;
++import dev.ryanhcode.sable.mixinterface.compatibility.create.schematics.SchematicPrinterExtension;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++@Mixin(SchematicannonBlockEntity.class)
++abstract class SchematicannonBlockEntityMixin {
++    @Inject(method = "initializePrinter", cancellable = true, at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/schematics/SchematicPrinter;isWorldEmpty()Z"))
++    private void sable$requireCreativePrint(CallbackInfo ci) {
++        var cannon = (SchematicannonBlockEntity) (Object) this;
++        var root = ((SchematicPrinterExtension) cannon.printer).sable$getSchematicLevel();
++        if (((SchematicLevelExtension) root).sable$getSubLevels().isEmpty()) return;
++        cannon.state = SchematicannonBlockEntity.State.STOPPED;
++        cannon.statusMsg = "subLevelsUnsupported";
++        cannon.printer.resetSchematic();
++        cannon.sendUpdate = true;
++        ci.cancel();
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/StructureTemplateMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/schematics/StructureTemplateMixin.java
 new file mode 100644
 index 0000000..85931f2
@@ -6886,6 +7233,22 @@ index 0000000..00fd722
 +            orientation = new Quaterniond(orientation);
 +        }
 +    }
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/schematics/SchematicPrinterExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/schematics/SchematicPrinterExtension.java
+new file mode 100644
+index 0000000..130280f
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/schematics/SchematicPrinterExtension.java
+@@ -0,0 +1,10 @@
++package dev.ryanhcode.sable.mixinterface.compatibility.create.schematics;
++
++import com.zurrtum.create.catnip.levelWrappers.SchematicLevel;
++import com.zurrtum.create.content.contraptions.StructureTransform;
++
++public interface SchematicPrinterExtension {
++    SchematicLevel sable$getSchematicLevel();
++    StructureTransform sable$getTransform();
++    boolean sable$isMirrored();
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/schematics/StructureTemplateExtension.java b/src/main/java/dev/ryanhcode/sable/mixinterface/compatibility/create/schematics/StructureTemplateExtension.java
 new file mode 100644
@@ -11677,6 +12040,19 @@ index 3112b8d..1fff43e 100644
          for (final T region : this.regions) {
              final BoundedBitVolume3i bitSet = region.getVolume();
 
+diff --git a/src/main/resources/assets/sable/lang/en_us.json b/src/main/resources/assets/sable/lang/en_us.json
+index c242b6c..9bcb94d 100644
+--- a/src/main/resources/assets/sable/lang/en_us.json
++++ b/src/main/resources/assets/sable/lang/en_us.json
+@@ -142,6 +142,8 @@
+   "force_group.sable.lift": "Lift",
+   "force_group.sable.magnetic_force": "Magnetic",
+
++  "create.schematicannon.status.subLevelsUnsupported": "Sub-levels require creative instant placement",
++  "schematic.sable.placement_failed": "Could not place schematic sub-levels",
+   "schematic.sable.mirror_not_supported": "Cannot mirror schematics containing sub-levels!",
+
+   "death.attack.fall.from_sublevel": "%1$s fell from %2$s",
 diff --git a/src/main/resources/assets/sable/shaders/core/plot.vsh b/src/main/resources/assets/sable/shaders/core/plot.vsh
 new file mode 100644
 index 0000000..64b8631
@@ -11765,7 +12141,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..3188ffc 100644
+index 039132e..9c0136e 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -11843,7 +12219,7 @@ index 039132e..3188ffc 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +121,58 @@
+@@ -96,10 +121,61 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
@@ -11891,6 +12267,9 @@ index 039132e..3188ffc 100644
 +    "compatibility.create.redstone_contacts.RedstoneContactBlockMixin",
      "compatibility.create.RedstoneLinkNetworkHandlerMixin",
 +    "compatibility.create.MovingRedstoneLinksMixin",
++    "compatibility.create.schematics.SchematicPrinterMixin",
++    "compatibility.create.schematics.SchematicPlacePacketMixin",
++    "compatibility.create.schematics.SchematicannonBlockEntityMixin",
 +    "compatibility.create.schematics.StructureTemplateMixin",
 +    "compatibility.create.schematics.SchematicLevelMixin",
 +    "compatibility.create.schematics.SchematicExportMixin",
@@ -11902,7 +12281,7 @@ index 039132e..3188ffc 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +262,7 @@
+@@ -189,6 +265,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -11910,7 +12289,7 @@ index 039132e..3188ffc 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +277,7 @@
+@@ -203,6 +280,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -11918,7 +12297,7 @@ index 039132e..3188ffc 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +287,8 @@
+@@ -212,6 +290,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
