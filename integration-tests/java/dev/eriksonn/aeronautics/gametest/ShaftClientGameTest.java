@@ -7,6 +7,11 @@ import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.AllBlockEntityTypes;
 import com.zurrtum.create.client.flywheel.api.instance.Instance;
 import com.zurrtum.create.client.flywheel.api.visual.BlockEntityVisual;
+import com.zurrtum.create.client.flywheel.api.visual.LightUpdatedVisual;
+import com.zurrtum.create.client.flywheel.api.visualization.SceneProvider;
+import com.zurrtum.create.client.flywheel.impl.visualization.storage.Action;
+import com.zurrtum.create.client.flywheel.impl.visualization.storage.BlockEntityStorage;
+import com.zurrtum.create.client.flywheel.impl.visualization.storage.Transaction;
 import com.zurrtum.create.client.flywheel.api.visualization.BlockEntityVisualizer;
 import com.zurrtum.create.client.flywheel.api.visualization.VisualizationContext;
 import com.zurrtum.create.client.flywheel.api.visualization.VisualizerRegistry;
@@ -172,8 +177,68 @@ public final class ShaftClientGameTest implements FabricClientGameTest {
                 return camera.getViewRotationProjectionMatrix(new Matrix4f()).translate(camera.position().reverse().toVector3f());
             });
             checkRows(context.takeScreenshot("shafts-factory-failure"), projection);
+            context.runOnClient(c -> checkCallbackFailures(c.level, plot, manager.getEngineImpl().createVisualizationContext()));
         } finally {
             context.runOnClient(c -> VisualizerRegistry.setVisualizer(type, original));
+        }
+    }
+
+    private static void checkCallbackFailures(net.minecraft.client.multiplayer.ClientLevel level, BlockPos plot,
+                                              VisualizationContext root) {
+        var chunk = net.minecraft.world.level.ChunkPos.containing(plot);
+        var generation = java.util.UUID.randomUUID();
+        var target = level.getBlockEntity(plot);
+        var neighbor = level.getBlockEntity(plot.east());
+        var provider = new SceneProvider() {
+            public boolean contains(net.minecraft.world.level.Level l, BlockPos pos) { return true; }
+            public boolean fallbackActive() { return false; }
+            public List<Scene> capture(net.minecraft.client.multiplayer.ClientLevel l, Vec3 eye, float sky) {
+                return List.of(new Scene(1, generation, plot, chunk, sky, true, new org.joml.Matrix4d(),
+                        chunk, chunk, List.of(chunk.pack()), List.of(target, neighbor)));
+            }
+        };
+        for (String phase : List.of("update", "relight", "skip")) {
+            var storage = new BlockEntityStorage(provider);
+            class Probe implements BlockEntityVisual<BracketedKineticBlockEntity>, LightUpdatedVisual {
+                boolean armed;
+                int deletes;
+                void check(String call) {
+                    if (armed && phase.equals(call)) throw new IllegalStateException("Intentional plot " + call);
+                }
+                public void update(float tick) { check("update"); }
+                public void updateLight(float tick) { check("relight"); }
+                public void setSectionCollector(SectionCollector collector) {}
+                public void collectCrumblingInstances(java.util.function.Consumer<Instance> consumer) {}
+                public void delete() { deletes++; }
+            }
+            var probe = new Probe();
+            var factory = new BlockEntityVisualizer<BracketedKineticBlockEntity>() {
+                int attempts;
+                public BlockEntityVisual<BracketedKineticBlockEntity> createVisual(VisualizationContext ctx,
+                        BracketedKineticBlockEntity be, float tick) {
+                    if (be != target) return new Probe();
+                    attempts++;
+                    return probe;
+                }
+                public boolean skipVanillaRender(BracketedKineticBlockEntity be) {
+                    if (be == target) probe.check("skip");
+                    return true;
+                }
+            };
+            VisualizerRegistry.setVisualizer(AllBlockEntityTypes.BRACKETED_KINETIC, factory);
+            try {
+                storage.prepare(root, provider.capture(level, Vec3.ZERO, 1), 0);
+                probe.armed = true;
+                storage.defer(new Transaction<>(target, Action.UPDATE));
+                for (int frame = 0; frame < 2; frame++) {
+                    var owned = storage.prepare(root, provider.capture(level, Vec3.ZERO, 0), 0);
+                    if (owned.size() != 1 || !Boolean.TRUE.equals(owned.get(neighbor)) || probe.deletes != 1
+                            || factory.attempts != 1 || storage.visualAtPos(plot.asLong()) != null
+                            || storage.stats(target, 0).members() != 1) throw new AssertionError(phase);
+                }
+            } finally {
+                storage.invalidate();
+            }
         }
     }
 

@@ -41,7 +41,16 @@ public class BlockEntityStorage extends Storage<BlockEntity> {
         this.provider = provider;
     }
 
-    private record Member(Group group, BlockEntityVisualizer<? super BlockEntity> factory) {}
+    private static final class Member {
+        final Group group;
+        final BlockEntityVisualizer<? super BlockEntity> factory;
+        boolean skip;
+
+        Member(Group group, BlockEntityVisualizer<? super BlockEntity> factory) {
+            this.group = group;
+            this.factory = factory;
+        }
+    }
 
     private static final class Group {
         final VisualEmbedding embedding;
@@ -121,19 +130,18 @@ public class BlockEntityStorage extends Storage<BlockEntity> {
             if (group != null) group.prepare(scene, root.renderOrigin());
             for (var be : scene.members()) {
                 if (desired.get(be) != scene || scene.generation().equals(failed.get(be))) continue;
-                var member = members.get(be);
-                if (member == null) {
-                    var factory = VisualizationHelper.getVisualizer(be);
-                    if (factory == null) continue;
-                    if (group == null) {
-                        group = new Group(root, scene);
-                        groups.put(scene.generation(), group);
-                        group.prepare(scene, root.renderOrigin());
-                    }
-                    var embedding = group.embedding;
-                    BlockEntityVisual<?> visual;
-                    try {
-                        visual = VisualAllocation.create(() -> {
+                try {
+                    var member = members.get(be);
+                    if (member == null) {
+                        var factory = VisualizationHelper.getVisualizer(be);
+                        if (factory == null) continue;
+                        if (group == null) {
+                            group = new Group(root, scene);
+                            groups.put(scene.generation(), group);
+                            group.prepare(scene, root.renderOrigin());
+                        }
+                        var embedding = group.embedding;
+                        var visual = VisualAllocation.create(() -> {
                             var created = factory.createVisual(embedding, be, tick);
                             if (created != null) {
                                 visuals.put(be, created);
@@ -141,22 +149,30 @@ public class BlockEntityStorage extends Storage<BlockEntity> {
                             }
                             return created;
                         });
-                    } catch (RuntimeException failure) {
-                        failed.put(be, scene.generation());
-                        remove(be);
-                        FlwImpl.LOGGER.warn("Falling back to full renderer for {} in scene {}", be.getBlockPos(), scene.generation(), failure);
-                        continue;
+                        if (visual == null) continue;
+                        posLookup.put(be.getBlockPos().asLong(), visual);
+                        group.count++;
+                        member = new Member(group, factory);
+                        members.put(be, member);
+                    } else if (dirty.containsKey(be) || group.relight) {
+                        boolean relight = group.relight;
+                        VisualAllocation.create(() -> {
+                            if (dirty.containsKey(be)) update(be, tick);
+                            if (relight && visuals.get(be) instanceof LightUpdatedVisual lit) lit.updateLight(tick);
+                            return Boolean.TRUE;
+                        });
                     }
-                    if (visual == null) continue;
-                    posLookup.put(be.getBlockPos().asLong(), visual);
-                    group.count++;
-                    member = new Member(group, factory);
-                    members.put(be, member);
-                } else {
-                    if (dirty.containsKey(be)) update(be, tick);
-                    if (group.relight && visuals.get(be) instanceof LightUpdatedVisual lit) lit.updateLight(tick);
+                    member.skip = member.factory.skipVanillaRender(be);
+                    ownership.put(be, member.skip);
+                } catch (RuntimeException failure) {
+                    failed.put(be, scene.generation());
+                    try {
+                        remove(be);
+                    } catch (RuntimeException cleanup) {
+                        failure.addSuppressed(cleanup);
+                    }
+                    FlwImpl.LOGGER.warn("Falling back to full renderer for {} in scene {}", be.getBlockPos(), scene.generation(), failure);
                 }
-                ownership.put(be, member.factory.skipVanillaRender(be));
             }
         }
         groups.values().removeIf(group -> {
@@ -170,7 +186,7 @@ public class BlockEntityStorage extends Storage<BlockEntity> {
     public SceneStats stats(@Nullable BlockEntity be, int sections) {
         var member = members.get(be);
         return new SceneStats(groups.size(), members.size(), sections, member == null ? 0 : member.group.scene,
-            member == null ? 1 : member.group.sky, member != null, member != null && member.factory.skipVanillaRender(be));
+            member == null ? 1 : member.group.sky, member != null, member != null && member.skip);
     }
 
     @Override
