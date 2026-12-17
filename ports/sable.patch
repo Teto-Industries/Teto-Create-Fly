@@ -2597,6 +2597,63 @@ index 0000000..4215359
 +        }
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/super_glue/LevelAccessor.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/super_glue/LevelAccessor.java
+new file mode 100644
+index 0000000..eb62f11
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/super_glue/LevelAccessor.java
+@@ -0,0 +1,13 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.super_glue;
++
++import net.minecraft.world.entity.Entity;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.entity.LevelEntityGetter;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.gen.Invoker;
++
++@Mixin(Level.class)
++public interface LevelAccessor {
++    @Invoker("getEntities")
++    LevelEntityGetter<Entity> sable$getEntities();
++}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/super_glue/SuperGlueEntityMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/super_glue/SuperGlueEntityMixin.java
+new file mode 100644
+index 0000000..cad8017
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/super_glue/SuperGlueEntityMixin.java
+@@ -0,0 +1,32 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.super_glue;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
++import dev.ryanhcode.sable.util.SubLevelInclusiveLevelEntityGetter;
++import net.minecraft.util.AbortableIterationConsumer;
++import net.minecraft.world.entity.Entity;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.entity.EntityTypeTest;
++import net.minecraft.world.phys.AABB;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++
++import java.util.ArrayList;
++import java.util.List;
++
++@Mixin(SuperGlueEntity.class)
++public abstract class SuperGlueEntityMixin {
++    // The following AABB intersection is in storage coordinates, not physical space.
++    @WrapOperation(method = "collectCropped", at = @At(value = "INVOKE", target =
++        "Lnet/minecraft/world/level/Level;getEntitiesOfClass(Ljava/lang/Class;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;"))
++    private static List<SuperGlueEntity> sable$localGlue(Level level, Class<SuperGlueEntity> type, AABB bounds,
++                                                        Operation<List<SuperGlueEntity>> original) {
++        if (!(((LevelAccessor) level).sable$getEntities() instanceof SubLevelInclusiveLevelEntityGetter<Entity> getter)) {
++            return original.call(level, type, bounds);
++        }
++        List<SuperGlueEntity> glue = new ArrayList<>();
++        getter.getIgnoringSubLevels(EntityTypeTest.forClass(type), bounds, AbortableIterationConsumer.forConsumer(glue::add));
++        return glue;
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/toolbox/ToolBoxClientHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/toolbox/ToolBoxClientHandlerMixin.java
 new file mode 100644
 index 0000000..84bf664
@@ -10092,7 +10149,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..ab6647d 100644
+index 039132e..d6fdca0 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -10162,10 +10219,12 @@ index 039132e..ab6647d 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +116,48 @@
+@@ -96,10 +116,50 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
++    "compatibility.create.super_glue.LevelAccessor",
++    "compatibility.create.super_glue.SuperGlueEntityMixin",
 +    "compatibility.create.fluid_tank_heating.BoilerDataMixin",
 +    "compatibility.create.lectern_controller.LecternControllerBlockMixin",
 +    "compatibility.create.lectern_controller.LecternControllerBlockEntityMixin",
@@ -10211,7 +10270,7 @@ index 039132e..ab6647d 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +247,7 @@
+@@ -189,6 +249,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -10219,7 +10278,7 @@ index 039132e..ab6647d 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +262,7 @@
+@@ -203,6 +264,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -10227,7 +10286,7 @@ index 039132e..ab6647d 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +272,8 @@
+@@ -212,6 +274,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",

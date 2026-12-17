@@ -69,6 +69,40 @@ public final class TetoGameTests {
             .setValue(BlockStateProperties.AXIS, Direction.Axis.X);
 
     @GameTest
+    public void glueCropStaysInItsSourceGrid(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var origin = helper.absolutePos(new BlockPos(2, 3, 2));
+        level.setBlockAndUpdate(origin, Blocks.STONE.defaultBlockState());
+        var fixture = PhysicsTestChunk.listen(helper);
+        var body = fixture.track(SubLevelAssemblyHelper.assembleBlocks(level, origin, java.util.List.of(origin),
+                new BoundingBox3i(origin, origin)));
+        var plot = body.getPlot().getCenterBlock();
+        var worldBox = SuperGlueEntity.span(origin, origin.east(2));
+        var localBox = SuperGlueEntity.span(plot, plot.south(2));
+        for (var box : java.util.List.of(worldBox, localBox)) {
+            var glue = new SuperGlueEntity(level, box);
+            if (!level.addFreshEntity(glue)) throw helper.assertionException("Could not spawn glue");
+            fixture.onCleanup(glue::discard);
+        }
+        for (var rotation : java.util.List.of(new org.joml.Quaterniond(), new org.joml.Quaterniond().rotationY(Math.PI / 2),
+                new org.joml.Quaterniond().rotationX(Math.PI / 4))) {
+            body.logicalPose().orientation().set(rotation);
+            body.updateBoundingBox();
+            for (var box : java.util.List.of(worldBox, localBox)) {
+                var crop = box.inflate(0.125);
+                if (level.getEntitiesOfClass(SuperGlueEntity.class, crop).size() != 2) {
+                    throw helper.assertionException("Expected physically overlapping glue at " + crop);
+                }
+                var result = SuperGlueEntity.collectCropped(level, crop);
+                if (result.size() != 1 || !box.equals(result.getFirst().getBoundingBox())) {
+                    throw helper.assertionException("Cross-grid glue in crop at " + crop + ": " + result);
+                }
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
     public void eyeCheckDoesNotLoadChunk(final GameTestHelper helper) {
         final var level = helper.getLevel();
         // Structure generation saves zombies before their chunk is available.
