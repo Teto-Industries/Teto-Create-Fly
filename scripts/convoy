@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Two staged client instances (scripts/cumcraft.py plus options/resources). Run under sway.
+set -euo pipefail
+pilot=$(realpath -e "${1:?pilot pack}")
+observer=$(realpath -e "${2:?observer pack}")
+short=false
+case ${3-} in
+    '') ;;
+    short) short=true ;;
+    *) echo "Usage: scripts/convoy PILOT_PACK OBSERVER_PACK [short]" >&2; exit 2;;
+esac
+cd "$(dirname "$0")/.."
+scripts/dev smoke -I "$PWD/scripts/pair.gradle" :aeronautics:stagePair
+build=$PWD/.suite/aeronautics/aeronautics/build
+launcher=$build/production-smoke/server/.fabric/server
+work=$(mktemp -d "$build/convoy.XXXXXXXX")
+echo "Keeping convoy logs and world at $work"
+cd "$work"
+mkdir sync
+cp -r "$build/pair/server" server
+# Farmer's Delight provides dynamic registry entries referenced by the client tags.
+for jar in "$pilot"/mods/FarmersDelight-*.jar; do
+    if [[ -f $jar ]]; then cp "$jar" server/mods/; fi
+done
+cp "$launcher/../../eula.txt" server/
+cat > server/whitelist.json <<'JSON'
+[
+  {"uuid":"32293eb2-f38b-3669-a5b3-e65cdc29161a","name":"PairFirst"},
+  {"uuid":"e6ceeb43-eda9-3d8a-ace9-62624927e978","name":"PairLate"}
+]
+JSON
+port=$((30000 + RANDOM))
+printf '%s\n' server-ip=127.0.0.1 server-port="$port" online-mode=false white-list=true enforce-secure-profile=false \
+    view-distance=12 simulation-distance=8 generate-structures=false level-seed=42 > server/server.properties
+
+server_args=(-Dfabric.gameJarPath="$launcher/26.3-server.jar" -jar "$launcher/fabric-loader-server-0.20.1-minecraft-26.3.jar" nogui)
+launch() {
+    local role=$1 log=$2; shift 2
+    (cd "$role" && exec timeout -k 15 420 java -Xmx5G -XX:ActiveProcessorCount=5 -Dteto.convoy=true -Dteto.shortFlight="$short" \
+        -Dteto.pair="$work/sync" "$@") > "$log.log" 2>&1 &
+}
+client() {
+    local role=$1 source=$2 rejoin=$3
+    if [[ $rejoin == false ]]; then
+        mkdir "$role"
+        for path in mods config options.txt shaderpacks resourcepacks; do
+            if [[ -e $source/$path ]]; then cp -r "$source/$path" "$role/"; fi
+        done
+        cp "$build"/pair/client/mods/*pair-probe.jar "$role/mods/"
+    fi
+    launch "$role" "$role-$rejoin" -Dteto.rejoin="$rejoin" "@$build/pair/client.args" --gameDir "$work/$role" \
+        --version 26.3 --accessToken 0 --username "$role" --width 1280 --height 720 --quickPlayMultiplayer "127.0.0.1:$port"
+}
+cleanup() {
+    local pids
+    pids=$(jobs -pr)
+    if [[ -n $pids ]]; then kill $pids 2>/dev/null || true; fi
+    wait
+}
+trap cleanup EXIT
+launch server flight "${server_args[@]}"; server=$!
+until [[ -e sync/airborne ]]; do kill -0 "$server"; sleep 1; done
+client PairFirst "$pilot" false; first=$!
+client PairLate "$observer" false; late=$!
+until [[ -e sync/left ]]; do kill -0 "$server" "$first" "$late"; sleep 1; done
+wait "$late"
+client PairLate "$observer" true; late=$!
+wait "$server"; wait "$first"; wait "$late"
+grep TETO_CONVOY_OK flight.log
+launch server restart -Dteto.verifyConvoy=true "${server_args[@]}"
+wait "$!"
+grep TETO_CONVOY ./*.log
+grep -q TETO_CONVOY_RESTART_OK restart.log

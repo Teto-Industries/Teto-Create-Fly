@@ -83,6 +83,7 @@ public final class PairClient implements ClientModInitializer {
     }
 
     public static void onFullChunk(int x, int z) {
+        if (CONVOY) ConvoyClient.snapshot(x, z);
         if (observedPair != null && inChunk(SITE, x, z)) parentReplaced = true;
         if (observedPair != null && (inChunk(observedPair.plot(), x, z)
                 || inChunk(observedPair.plot().east(SPAN), x, z))) fullChunks++;
@@ -105,6 +106,10 @@ public final class PairClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        if (CONVOY) {
+            ClientTickEvents.END_CLIENT_TICK.register(new ConvoyClient()::tick);
+            return;
+        }
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             try {
                 tick(client);

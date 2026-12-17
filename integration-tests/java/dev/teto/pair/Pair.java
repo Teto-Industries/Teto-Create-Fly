@@ -23,6 +23,7 @@ record Pair(UUID id, BlockPos plot) {
     static final BlockPos DISTANT = SITE.below(80);
     static final BlockPos REMOTE = SITE.east(512);
     static final int SPAN = 16;
+    static final boolean CONVOY = Boolean.getBoolean("teto.convoy");
     static final boolean RIDE = Boolean.getBoolean("teto.ride");
     static final boolean FLEET = Boolean.getBoolean("teto.fleet");
     static final boolean SOAK = Boolean.getBoolean("teto.soak");

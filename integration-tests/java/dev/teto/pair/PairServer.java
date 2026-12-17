@@ -37,6 +37,10 @@ public final class PairServer implements DedicatedServerModInitializer {
 
     @Override
     public void onInitializeServer() {
+        if (CONVOY) {
+            new ConvoyServer().register();
+            return;
+        }
         ServerTickEvents.START_SERVER_TICK.register(server -> tickStart = System.nanoTime());
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             try {

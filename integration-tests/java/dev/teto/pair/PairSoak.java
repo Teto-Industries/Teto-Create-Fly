@@ -43,7 +43,7 @@ public final class PairSoak {
         if (tick == -WARMUP && airship != null && !airship.ready(level)) return false;
         if (tick == -WARMUP) {
             if (airship != null) clockChunk = airship.clockChunk();
-            for (Connection connection : server.getConnection().getConnections()) countBytes(connection);
+            for (Connection connection : server.getConnection().getConnections()) countBytes(connection, bytes);
             firstChunk = ChunkPos.containing(pair.plot().east());
             secondChunk = ChunkPos.containing(pair.plot().east(Pair.SPAN - 1));
             System.out.println("TETO_PAIR_SOAK warmup");
@@ -98,7 +98,7 @@ public final class PairSoak {
     }
 
     // At the head of the outbound pipeline we see framed, compressed TCP payloads, not packet objects.
-    private void countBytes(Connection connection) throws ReflectiveOperationException {
+    static void countBytes(Connection connection, AtomicLong bytes) throws ReflectiveOperationException {
         var field = Connection.class.getDeclaredField("channel");
         field.setAccessible(true);
         var channel = (Channel) field.get(connection);
