@@ -342,10 +342,10 @@ index 63f9019..74a5f4a 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..98f7c53 100644
+index d94a701..9aa26b1 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,52 @@
+@@ -6,16 +6,53 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -355,6 +355,7 @@ index d94a701..98f7c53 100644
        "dev.eriksonn.aeronautics.gametest.FunctionalGameTests",
 -      "dev.eriksonn.aeronautics.gametest.Issue6GameTests"
 +      "dev.eriksonn.aeronautics.gametest.TetoGameTests",
++      "dev.eriksonn.aeronautics.gametest.SurvivalTransferTests",
 +      "dev.eriksonn.aeronautics.gametest.ServerPerfSyncTests",
 +      "dev.eriksonn.aeronautics.gametest.ServerScalingTests",
 +      "dev.eriksonn.aeronautics.gametest.SuspensionGameTests",

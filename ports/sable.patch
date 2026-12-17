@@ -1721,6 +1721,60 @@ index 0000000..64728cd
 +        return hit == null ? outlet : hit;
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/fluid_tank_heating/BoilerDataMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/fluid_tank_heating/BoilerDataMixin.java
+new file mode 100644
+index 0000000..b5a3c29
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/fluid_tank_heating/BoilerDataMixin.java
+@@ -0,0 +1,48 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.fluid_tank_heating;
++
++import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
++import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
++import com.zurrtum.create.api.boiler.BoilerHeater;
++import com.zurrtum.create.content.fluids.tank.BoilerData;
++import com.zurrtum.create.content.fluids.tank.FluidTankBlockEntity;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.level.Level;
++import net.minecraft.world.level.block.state.BlockState;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.Unique;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++@Mixin(BoilerData.class)
++abstract class BoilerDataMixin {
++    @Shadow public boolean needsHeatLevelUpdate;
++    @Unique private int sable$ticksUntilHeatCheck = 20;
++
++    // Relative motion between grids does not trigger a neighbor update.
++    @Inject(method = "tick", at = @At(value = "FIELD", ordinal = 0,
++            target = "Lcom/zurrtum/create/content/fluids/tank/BoilerData;ticksUntilNextSample:I"))
++    private void sable$scheduleHeatCheck(FluidTankBlockEntity controller, CallbackInfo ci) {
++        if (sable$ticksUntilHeatCheck-- <= 0) {
++            sable$ticksUntilHeatCheck = 20;
++            needsHeatLevelUpdate = true;
++        }
++    }
++
++    @WrapOperation(method = "updateTemperature", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/api/boiler/BoilerHeater;findHeat(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;)F"))
++    private float sable$findHeat(Level level, BlockPos pos, BlockState state, Operation<Float> original) {
++        float local = original.call(level, pos, state);
++        if (local != BoilerHeater.NO_HEAT) return local;
++        Float heat = Sable.HELPER.runIncludingSubLevels(level, Vec3.atCenterOf(pos), false,
++                Sable.HELPER.getContaining(level, pos), (grid, candidate) -> {
++                    if (!level.isLoaded(candidate)) return null;
++                    float value = original.call(level, candidate, level.getBlockState(candidate));
++                    return value == BoilerHeater.NO_HEAT ? null : value;
++                });
++        return heat != null ? heat : local;
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/funnels/FunnelBlockMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/funnels/FunnelBlockMixin.java
 new file mode 100644
 index 0000000..99e64b4
@@ -9940,7 +9994,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..f4e6bb0 100644
+index 039132e..dc0e81a 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -10009,10 +10063,11 @@ index 039132e..f4e6bb0 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +115,45 @@
+@@ -96,10 +115,46 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
++    "compatibility.create.fluid_tank_heating.BoilerDataMixin",
 +    "compatibility.create.fluid_handling.OpenEndedPipeMixin",
 +    "compatibility.create.basin_interactions.BasinBlockEntityMixin",
 +    "compatibility.create.basin_interactions.BasinOperatingBlockEntityMixin",
@@ -10055,7 +10110,7 @@ index 039132e..f4e6bb0 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +243,7 @@
+@@ -189,6 +244,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -10063,7 +10118,7 @@ index 039132e..f4e6bb0 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +258,7 @@
+@@ -203,6 +259,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -10071,7 +10126,7 @@ index 039132e..f4e6bb0 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +268,8 @@
+@@ -212,6 +269,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
