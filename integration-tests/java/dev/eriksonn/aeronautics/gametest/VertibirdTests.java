@@ -35,7 +35,7 @@ public final class VertibirdTests {
     public void importVertibird(GameTestHelper helper) throws IOException {
         var template = upload(helper.getLevel());
         var level = helper.getLevel();
-        PhysicsTestChunk.run(helper, 60, fixture -> {
+        PhysicsTestChunk.whenEntitiesReady(helper, 60, fixture -> {
             var origin = new BlockPos(960, 80, 14);
             var max = origin.offset(14, 8, 18);
             var bounds = new AABB(origin).minmax(new AABB(max)).inflate(1);

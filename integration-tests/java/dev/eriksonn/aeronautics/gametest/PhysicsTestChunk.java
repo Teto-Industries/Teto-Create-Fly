@@ -36,6 +36,11 @@ final class PhysicsTestChunk implements GameTestListener {
     }
 
     static void run(GameTestHelper helper, int x, Consumer<PhysicsTestChunk> test) {
+        // Physics scenes also need terrain colliders to settle after entity ticking starts.
+        whenEntitiesReady(helper, x, fixture -> helper.runAfterDelay(10, () -> test.accept(fixture)));
+    }
+
+    static void whenEntitiesReady(GameTestHelper helper, int x, Consumer<PhysicsTestChunk> test) {
         var fixture = listen(helper);
         var level = helper.getLevel();
         var chunk = new ChunkPos(x, 1);
@@ -51,8 +56,7 @@ final class PhysicsTestChunk implements GameTestListener {
     }
 
     private static void whenTicking(GameTestHelper helper, ChunkPos chunk, Runnable start) {
-        // A forced chunk may still lack block-entity ticks and terrain colliders.
-        if (helper.getLevel().areEntitiesActuallyLoadedAndTicking(chunk)) helper.runAfterDelay(10, start);
+        if (helper.getLevel().areEntitiesActuallyLoadedAndTicking(chunk)) start.run();
         else helper.runAfterDelay(1, () -> whenTicking(helper, chunk, start));
     }
 
