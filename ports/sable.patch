@@ -1856,10 +1856,10 @@ index 0000000..0002877
 +}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderMixin.java
 new file mode 100644
-index 0000000..8a11977
+index 0000000..f5f93de
 --- /dev/null
 +++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/contraptions/ContraptionColliderMixin.java
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,131 @@
 +package dev.ryanhcode.sable.mixin.compatibility.create.contraptions;
 +
 +import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
@@ -1868,7 +1868,9 @@ index 0000000..8a11977
 +import com.llamalad7.mixinextras.sugar.Local;
 +import com.llamalad7.mixinextras.sugar.Share;
 +import com.llamalad7.mixinextras.sugar.ref.LocalRef;
++import com.zurrtum.create.catnip.math.AngleHelper;
 +import com.zurrtum.create.content.contraptions.AbstractContraptionEntity;
++import com.zurrtum.create.content.contraptions.AbstractContraptionEntity.ContraptionRotationState;
 +import com.zurrtum.create.content.contraptions.ContraptionCollider;
 +import com.zurrtum.create.foundation.collision.Matrix3d;
 +import dev.ryanhcode.sable.Sable;
@@ -1921,11 +1923,24 @@ index 0000000..8a11977
 +    }
 +
 +    @ModifyExpressionValue(method = "collideEntities", at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity$ContraptionRotationState;getYawOffset()F"))
++    private static float sable$remainingYaw(float yaw, @Share("parent") LocalRef<SubLevel> parent) {
++        return parent.get() == null ? yaw : 0;
++    }
++
++    @WrapOperation(method = "collideEntities", at = @At(value = "INVOKE",
 +            target = "Lcom/zurrtum/create/content/contraptions/AbstractContraptionEntity$ContraptionRotationState;asMatrix()Lcom/zurrtum/create/foundation/collision/Matrix3d;"))
-+    private static Matrix3d sable$composeRotation(Matrix3d rotation, @Share("parent") LocalRef<SubLevel> parent,
++    private static Matrix3d sable$composeRotation(ContraptionRotationState state, Operation<Matrix3d> original,
++                                                 @Share("parent") LocalRef<SubLevel> parent,
 +                                                 @Share("composed") LocalRef<Matrix3d> composed) {
-+        if (parent.get() == null) return rotation;
++        if (parent.get() == null) return original.call(state);
 +        if (composed.get() != null) return composed.get();
++        Matrix3d rotation = original.call(state);
++        // The child's extra yaw is about plot Y, not world Y: undo it after undoing the parent.
++        if (state.getYawOffset() != 0) {
++            rotation = new Matrix3d().asIdentity().multiply(rotation)
++                    .multiply(new Matrix3d().asYRotation(AngleHelper.rad(-state.getYawOffset())));
++        }
 +        // Create's row-major world-to-local becomes local-to-world in JOML's column order.
 +        var m = (Matrix3dAccessor) rotation;
 +        var world = new org.joml.Matrix3d().set(

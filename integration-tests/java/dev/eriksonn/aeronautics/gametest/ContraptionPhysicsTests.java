@@ -4,6 +4,8 @@ import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.content.contraptions.CollisionTestDriver;
 import com.zurrtum.create.content.contraptions.actors.seat.SeatEntity;
 import com.zurrtum.create.content.contraptions.ControlledContraptionEntity;
+import com.zurrtum.create.content.contraptions.OrientedContraptionEntity;
+import com.zurrtum.create.content.contraptions.mounted.MountedContraption;
 import com.zurrtum.create.content.contraptions.IControlContraption.RotationMode;
 import com.zurrtum.create.foundation.blockEntity.behaviour.scrollValue.ServerScrollValueBehaviour;
 import com.zurrtum.create.content.contraptions.bearing.MechanicalBearingBlockEntity;
@@ -23,6 +25,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
 import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 
@@ -127,6 +130,7 @@ public final class ContraptionPhysicsTests {
             var bearing = (MechanicalBearingBlockEntity) level.getBlockEntity(pivot);
             var rotor = assembleDeck(helper, fixture, bearing);
             var pose = body.logicalPose();
+            checkOrientedCollision(helper, body);
             var parentSlope = slideOnIce(helper, rotor, body, 22.5f, 0);
             var childSlope = slideOnIce(helper, rotor, body, 0, 22.5f);
             var cancelled = slideOnIce(helper, rotor, body, 22.5f, -22.5f);
@@ -190,6 +194,40 @@ public final class ContraptionPhysicsTests {
             throw helper.assertionException("Incomplete bearing deck");
         }
         return rotor;
+    }
+
+    private static void checkOrientedCollision(GameTestHelper helper, ServerSubLevel body) {
+        var level = helper.getLevel();
+        var deck = new MountedContraption();
+        var tip = BlockPos.ZERO.east(3);
+        deck.bounds = new AABB(BlockPos.ZERO).inflate(4);
+        deck.getBlocks().put(tip, new StructureBlockInfo(tip, Blocks.STONE.defaultBlockState(), null));
+        var child = OrientedContraptionEntity.create(level, deck, Direction.SOUTH);
+        child.setPos(Vec3.atBottomCenterOf(body.getPlot().getCenterBlock()));
+        child.prevPitch = child.pitch = 45;
+        child.prevYaw = child.yaw = 90;
+        var pose = body.logicalPose();
+        pose.orientation().rotationZ(.35).rotateX(.5);
+        body.updateLastPose();
+        body.updateBoundingBox();
+
+        // Penetrate only the tip's top face. The resolved box center must be one projected radius above it.
+        var top = Vec3.atBottomCenterOf(tip.above());
+        var center = pose.transformPosition(child.toGlobalVector(top.add(0, .1, 0), 1));
+        var up = pose.transformNormal(child.applyRotation(new Vec3(0, 1, 0), 1));
+        var cargo = new ItemEntity(level, center.x, center.y - .125, center.z, new ItemStack(Items.DIAMOND));
+        cargo.setDeltaMovement(Vec3.ZERO);
+        level.addFreshEntity(cargo);
+        try {
+            CollisionTestDriver.collide(child);
+            var local = child.toLocalVector(pose.transformPositionInverse(cargo.getBoundingBox().getCenter()), 1);
+            var expected = top.add(0, .125 * (Math.abs(up.x) + Math.abs(up.y) + Math.abs(up.z)), 0);
+            if (local.distanceTo(expected) > .001) {
+                throw helper.assertionException("Oriented tip collision: " + local + " != " + expected);
+            }
+        } finally {
+            cargo.discard();
+        }
     }
 
     private static Vec3 slideOnIce(GameTestHelper helper, ControlledContraptionEntity rotor, ServerSubLevel body,
