@@ -2,6 +2,10 @@
 
 ## Current verification snapshot
 
+### Wave 6 · chain conveyor reversal
+
+Create Fly · `49fd8545` (`ChainConveyorBlockEntity` and `ChainFrogportTests`). On `7013c281`, `reversingChainSwapsBothParcels` failed after nine idle ticks, +64 RPM on tick 10 and −64 on lazy tick 11. The shape refresh consumed the reversal. Tracking parcel direction separately exposed a second failure at +64 on tick 12: a parcel arriving after the receiver tick still skipped its next flip. Only flag transfers to receivers with a pending reversal. Both swaps passed on desktop: **46/46** standalone and **243/243** integrated. No matching upstream fix at `ZurrTum/Create-Fly` `c9881703` or PR found; not submitted.
+
 ### Wave 5 · gameplay regressions
 
 Desktop baseline `76eba31b`, Sable `113035f3` and Aeronautics `943753a3`. Local fixes only; no matching upstream PR found or submitted. Extract the named classes from the indicated commits, not the entire port patch.
@@ -9,7 +13,7 @@ Desktop baseline `76eba31b`, Sable `113035f3` and Aeronautics `943753a3`. Local 
 | Teto | Owner and files | Reproduction → verification |
 |---|---|---|
 | `ba650eb7` | Sable: `SubLevelAssemblyHelper`, `BlockSubLevelAssemblyListener`, `ChainConveyorBlockMixin` | Assemble one end of a loaded six-block span. `assemblySplitsLoadedChainOnce` dropped one parcel but zero chains. Both halves now unlink before the move; one parcel and two chains after repeated validation. |
-| `695794b8` | Create: `ChainConveyorBlockEntity` | `reversingChainSwapsBothParcels` failed at +64 → −64 RPM. Reading receiver geometry consumed its reversal. Both parcels now swap endpoints. |
+| `695794b8` | Create: `ChainConveyorBlockEntity` | `reversingChainSwapsBothParcels` failed at +64 → −64 RPM. Reading receiver geometry consumed its reversal. Passed the original non-lazy case only; superseded by `49fd8545`. |
 | `6e5ce81a` | Simulated: `LinkedTypewriterBlockEntity` and `RedstoneAccumulatorBlockEntity` | VB-01 imported 0/10 bindings and signal 0/15. Read the original root fields when there is no port envelope. Same schematic: 10/10 and 15/15, W/A maneuver and Q descent (`235a94cd`). |
 | `c4f6fb88` | Sable: `PlotSectionMesh` | Exiting mid-flight at tick 1,200 crashed Voxy + Iris: “Cannot wait on a fence for the current submit”. Submit before the final wait. Same exit and observer relaunch passed. `8bdbde89` separately repairs the stale pair compiler probe. |
 | `3a564229` | Sable: `PlotChunkHolder` | Live `save-all flush` hit the 60 s watchdog both with and without C2ME. A temporary probe in the save lambda identified a plot holder at [1280064, 1280064] with no latest terrain chunk and readiness permanently false. Plot storage is separate and there is no terrain work to wait for. Both the new convoy flush assertion and console flush completed; no plot-address terrain regions appeared. |

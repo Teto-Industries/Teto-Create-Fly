@@ -30,7 +30,7 @@ Use one Voxy flag after `--profile voxy-opengl`. Wave 5 loaded all four client s
 
 ## Offline rehearsal and cutover
 
-Earlier offline copies of `b0ecd595` retained 111 player files and 2,955,203 occupied region slots. Targeted checks retained 503 block entities including 261 Create machines in 17 chunks. No saved trains, authenticated joins or live services were tested. **Repeat with Alpha 7.**
+**Wave 6 · 2026-12-18 · `49fd8545` — blocked before restore.** On `desktop`, Restic could not list snapshots without a configured password. No usable offline Cumcraft 26.3 copy was found. **0 rollback boots, 0/2 candidate boots.** Player files, regions, factory inventories and rail graphs remain unverified. Do not cut over. Resume with authorized read-only snapshot access or a private, checksummed 26.3 restore.
 
 1. Record hashes, launcher flags, deployment generation, save path, UUID mapping and machine locations. Park trains and disassemble where practical. Close access, disable restarts, `save-all flush`, `stop` and wait for exit.
 2. Snapshot the entire save, dimensions, datapacks, player/mod data, external stores, configs and binaries. Keep it private, immutable and checksummed. Boot a separate restore with the old deployment to prove rollback.
