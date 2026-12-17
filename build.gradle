@@ -78,7 +78,7 @@ sourceSets {
 fabricApi {
     configureTests {
         createSourceSet = true
-        modId = 'create-fly-gametest'
+        modId = 'teto-create-fly-gametest'
         enableGameTests = true
         enableClientGameTests = false
         eula = true

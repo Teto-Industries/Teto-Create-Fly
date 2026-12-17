@@ -21,6 +21,8 @@ import java.net.URI;
 
 public final class FlwDebugInfo {
 
+    private static final URI ISSUES = URI.create("https://github.com/Teto-Industries/Teto-Create-Fly/issues");
+
     private FlwDebugInfo() {
     }
 
@@ -63,11 +65,10 @@ public final class FlwDebugInfo {
         return Component.literal(debugInfoString).append(Component.literal("\n\nClick to copy debug info to clipboard")
                 .withStyle(Style.EMPTY.withUnderlined(true).withClickEvent(new ClickEvent.CopyToClipboard(debugInfoString))
                     .withHoverEvent(new HoverEvent.ShowText(Component.literal(debugInfoString)))))
-            .append(Component.literal("\n\nClick to open an issue on GitHub")
+            .append(Component.literal("\n\nReport a Teto Create Fly issue on GitHub")
                 .withStyle(Style.EMPTY.withUnderlined(true).withColor(ChatFormatting.BLUE)
-                    .withClickEvent(new ClickEvent.OpenUrl(URI.create("https://github.com/ZurrTum/Create-Fly/issues")))
-                    .withHoverEvent(new HoverEvent.ShowText(Component.literal(
-                        "Opens URL:\nhttps://github.com/ZurrTum/Create-Fly/issues")))));
+                    .withClickEvent(new ClickEvent.OpenUrl(ISSUES))
+                    .withHoverEvent(new HoverEvent.ShowText(Component.literal("Opens URL:\n" + ISSUES)))));
 
     }
 

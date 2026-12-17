@@ -39,7 +39,7 @@ import org.slf4j.Logger;
 
 public class Create implements ModInitializer {
     public static final String MOD_ID = "create";
-    public static final String NAME = "Create";
+    public static final String NAME = "Teto Create Fly";
     public static final Logger LOGGER = LogUtils.getLogger();
     public static final String VERSION = FabricLoader.getInstance().getModContainer(MOD_ID).orElseThrow().getMetadata()
         .getVersion().getFriendlyString().split("\\+")[0];

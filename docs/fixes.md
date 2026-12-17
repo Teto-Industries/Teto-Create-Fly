@@ -9,9 +9,9 @@ Alpha 7 · `da6c3215`. Recorded on `desktop:~/develop/teto-alpha7` under `flock 
 - **Multiplayer and pack `f1e3b982`**: both observers saw 120/120 changes without full resends in both runs, including a 1,154-block hull, 20 lanterns and 200 flight ticks. Fresh 39-mod server and restart passed (`pair7.log`, `air7.log`, `stage9.log`).
 - **Machines**: [VB-01](../integration-tests/resources/schematics/vb01) (`df1533e8`) used eight engines and both gyros; same bodies at release, +15 and +35 ticks, rise >1 block, six glue boxes restored. Held-start takeoff, not landing. Fixed-camera checks `14ba8ba4` cover hull, rotors and excavator. Adapted Ponder rigs `d7958faa`, `09d2b39e`, `b9aecc92`, `441fee8a` cover bore, steering, docking and sticker-released helicopter climb, not unmodified community builds.
 
-## Create Fly
+## Teto Create Fly
 
-[Fly 26.3-6.0.9-3](https://github.com/ZurrTum/Create-Fly/commit/580caaa4), source reviewed through [`c9881703`](https://github.com/ZurrTum/Create-Fly/commit/c9881703). PR states are recorded snapshots. Local means no PR recorded. Revision denotes the source comparison unless a paired result is given. `3b09488a` review: nine baseline failures; see `teto-create610/logs/review{Baseline,Standalone,FinalServer}.log` on desktop.
+[Create Fly 26.3-6.0.9-3](https://github.com/ZurrTum/Create-Fly/commit/580caaa4), source reviewed through [`c9881703`](https://github.com/ZurrTum/Create-Fly/commit/c9881703). PR states are recorded snapshots. Local means no PR recorded. Revision denotes the source comparison unless a paired result is given. `3b09488a` review: nine baseline failures; see `teto-create610/logs/review{Baseline,Standalone,FinalServer}.log` on desktop.
 
 | Fix / area | Teto commits | Extract | Compared revision · reproduction and evidence | Upstream PR / status |
 |---|---|---|---|---|

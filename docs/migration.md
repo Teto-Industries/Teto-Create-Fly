@@ -8,7 +8,7 @@ Staging requires Python 3.9+ and defaults to `../cumcraft/mods.json`. `scripts/s
 
 ```sh
 stage=$(mktemp -d)
-base=build/libs/create-fly-26.3-6.0.9-3
+base=build/libs/teto-create-fly-26.3-6.0.9-3
 python3 scripts/cumcraft.py --side server --create "$base-server.jar" \
   --suite "$SUITE" --output "$stage/server"
 python3 scripts/cumcraft.py --side client --profile low --create "$base.jar" \

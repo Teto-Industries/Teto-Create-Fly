@@ -25,7 +25,7 @@ def selected(mods, side, profile):
     if profile and not any(profile in mod.get('profiles', []) for mod in mods.values()):
         raise ValueError(f'unknown profile: {profile}')
     for name, mod in mods.items():
-        if side not in mod['sides'] or name.startswith('create-fly-'):
+        if side not in mod['sides'] or name.startswith(('teto-create-fly-', 'create-fly-')):
             continue
         if profile and profile not in mod.get('profiles', [profile]):
             continue

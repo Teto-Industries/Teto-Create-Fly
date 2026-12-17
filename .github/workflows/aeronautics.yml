@@ -1,4 +1,4 @@
-name: Aeronautics build
+name: Teto Create Fly + Aeronautics
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   build:
-    if: github.event.created && github.event.repository.private && github.repository == 'Teto-Industries/Create-Fly'
+    if: github.event.created && github.event.repository.private && github.repository == 'Teto-Industries/Teto-Create-Fly'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,12 +20,12 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: gradle
-      - name: Build Create Fly and the physics stack
+      - name: Build Teto Create Fly and the physics stack
         run: scripts/dev build
       - name: Collect the client, server and physics JARs
         run: |
           mkdir jars
-          cp build/libs/create-fly-26.3-6.0.9-3{,-server}.jar jars/
+          cp build/libs/teto-create-fly-26.3-6.0.9-3{,-server}.jar jars/
           cp .suite/aeronautics/build/libs/create-aeronautics-4in1-fabric-26.3-1.3.0.jar jars/
           cp .suite/sable/build/libs/sable-fabric-26.3-3.0.0.jar jars/
       - uses: actions/upload-artifact@v4
@@ -52,13 +52,15 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" jars/*.jar --verify-tag --prerelease \
-            --title "Create Fly + Aeronautics 26.3 — Alpha ${TAG##*.}" \
+            --title "Teto Create Fly + Aeronautics 26.3 — Alpha ${TAG##*.}" \
             --notes-file - <<'NOTES'
-          - Create Fly for Fabric 26.3
+          - Teto Create Fly for Fabric 26.3
           - Airships and propellers with Aeronautics
           - Vehicle physics and controls with Simulated, Offroad and Sable
 
-          **Install:** Create Fly (client or `-server`) + Aeronautics bundle + Sable
+          **Install:** Teto Create Fly (client or `-server`) + Aeronautics bundle + Sable
 
-          Java 25 · Fabric Loader 0.20.1 · Fabric API 0.168.0+26.3 · [Sable terms](https://polyformproject.org/licenses/shield/1.0.0/)
+          Java 25 · Fabric Loader 0.20.1 · Fabric API 0.168.0+26.3
+
+          Teto Create Fly is an independent, non-commercial community project. We’re here to port mods and fix bugs, not to compete with the original teams. Please use the official mods whenever possible.
           NOTES

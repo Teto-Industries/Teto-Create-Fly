@@ -35,7 +35,10 @@ class StageTest(unittest.TestCase):
         self.argv = ['cumcraft.py', '--manifest', str(self.manifest), '--create', str(create),
                      '--suite', str(suite), '--output', str(self.output), '--side']
         self.files = {}
-        self.mods = {'create-fly-old.jar': {'sides': ['client', 'server']}}
+        self.mods = {
+            'create-fly-old.jar': {'sides': ['client', 'server']},
+            'teto-create-fly-old.jar': {'sides': ['client', 'server']},
+        }
         self.add('dh', ['client', 'server'], profiles=['dh-opengl'])
         self.add('low', ['client'], profiles=['low'])
         self.add('optional', ['client'], disabled=True)

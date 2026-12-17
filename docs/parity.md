@@ -4,7 +4,7 @@
 
 - **NeoForge 1.21.1, Java 21:** [Create 6.0.9](https://api.modrinth.com/v2/version/n7NADxiG) is the nominal control. Use [Create 6.0.10](https://api.modrinth.com/v2/version/UjX6dr61) alone (21.1.228), then with [Aeronautics bundle 1.3.0](https://api.modrinth.com/v2/version/w7zlLnea) and [Sable 2.0.0](https://api.modrinth.com/v2/version/NGuyFOeE).
 - **Later reference:** Create 6.0.10 + [Aeronautics 1.3.3](https://api.modrinth.com/v2/version/demX2roU) + [Sable 2.0.6](https://api.modrinth.com/v2/version/fg9dTRz9), NeoForge 21.1.247. The paired physics results below use this stack, not 1.3.0.
-- **Fabric 26.3, Java 25:** [Fly 6.0.9-3](https://api.modrinth.com/v2/version/uVANN3XY) (`580caaa4`) → Teto Create alone → add [Sable 3.0.0](https://github.com/LyXith/sable-port/tree/113035f369cf737b4c8a8c2262c609939d5dab22) → add [Aeronautics 1.3.0](https://github.com/LyXith/create-aeronautics-fly/tree/943753a38209dde0f24eaeacc89240772d9e5581). Apply the [local patches](../ports) for candidate tests.
+- **Fabric 26.3, Java 25:** [Create Fly 6.0.9-3](https://api.modrinth.com/v2/version/uVANN3XY) (`580caaa4`) → Teto Create Fly alone → add [Sable 3.0.0](https://github.com/LyXith/sable-port/tree/113035f369cf737b4c8a8c2262c609939d5dab22) → add [Aeronautics 1.3.0](https://github.com/LyXith/create-aeronautics-fly/tree/943753a38209dde0f24eaeacc89240772d9e5581). Apply the [local patches](../ports) for candidate tests.
 
 ## Behavior matrix
 

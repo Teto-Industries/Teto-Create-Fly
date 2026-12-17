@@ -37,7 +37,7 @@ prepare sable sable-port 113035f369cf737b4c8a8c2262c609939d5dab22
 prepare aeronautics create-aeronautics-fly 943753a38209dde0f24eaeacc89240772d9e5581
 [[ $cmd != prepare ]] || exit 0
 
-create=$PWD/build/libs/create-fly-26.3-6.0.9-3
+create=$PWD/build/libs/teto-create-fly-26.3-6.0.9-3
 sable=$PWD/.suite/sable/build/libs/sable-fabric-26.3-3.0.0.jar
 bash gradlew build
 bash gradlew -p .suite/sable -PcreateJar="$create.jar" jar

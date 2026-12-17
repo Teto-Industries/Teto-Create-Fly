@@ -1,4 +1,4 @@
-name: Cumcraft build
+name: Teto Create Fly for Cumcraft
 
 on:
   push:
@@ -44,6 +44,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          mv artifact/*-server.jar "create-fly-${TAG}-server.jar"
-          mv artifact/*.jar "create-fly-${TAG}.jar"
-          gh release create "$TAG" create-fly-"$TAG"*.jar --verify-tag --title "$TAG" --notes "Cumcraft client and server builds of Create Fly."
+          mv artifact/*-server.jar "teto-create-fly-${TAG}-server.jar"
+          mv artifact/*.jar "teto-create-fly-${TAG}.jar"
+          gh release create "$TAG" teto-create-fly-"$TAG"*.jar --verify-tag \
+            --title "Teto Create Fly — $TAG" --notes "Cumcraft client and server builds of Teto Create Fly."

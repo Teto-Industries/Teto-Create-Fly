@@ -6,6 +6,6 @@ Never assume a port feature works because it compiles or Ponder/unit tests pass.
 
 Do not ship per-block CPU fallbacks or leave high-severity findings from review agents unresolved. Fix root causes at the owning layer (e.g., incremental sync instead of full-chunk resends, GPU section meshes instead of per-block moving-block rendering).
 
-Keep [docs/fixes.md](docs/fixes.md) current for every fix, backport or upstream sync involving Create Fly, LyXith's Aeronautics or Sable. Record the compared revision, reproduction, test evidence, owning repo, Teto commit and upstream PR/status. Separate pack workarounds from fixes. Only claim an improvement after comparing the same case on both builds.
+Keep [docs/fixes.md](docs/fixes.md) current for every fix, backport or upstream sync involving Teto Create Fly, LyXith's Aeronautics or Sable. Record the compared revision, reproduction, test evidence, owning repo, Teto commit and upstream PR/status. Separate pack workarounds from fixes. Only claim an improvement after comparing the same case on both builds.
 
 Keep each shareable fix in its own commit with its regression test. Keep unrelated integration changes and ledger updates separate so fixes can be cherry-picked. For external ports, export the patch per GOAL.md and identify the upstream files to extract. Check for an existing upstream fix or PR first.
