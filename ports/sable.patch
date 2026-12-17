@@ -2537,6 +2537,33 @@ index 0000000..4215359
 +        }
 +    }
 +}
+diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/toolbox/ToolBoxClientHandlerMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/toolbox/ToolBoxClientHandlerMixin.java
+new file mode 100644
+index 0000000..84bf664
+--- /dev/null
++++ b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/create/toolbox/ToolBoxClientHandlerMixin.java
+@@ -0,0 +1,21 @@
++package dev.ryanhcode.sable.mixin.compatibility.create.toolbox;
++
++import com.llamalad7.mixinextras.sugar.Local;
++import com.zurrtum.create.client.content.equipment.toolbox.ToolboxHandlerClient;
++import dev.ryanhcode.sable.Sable;
++import net.minecraft.client.Minecraft;
++import net.minecraft.core.BlockPos;
++import net.minecraft.world.phys.Vec3;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Redirect;
++
++@Mixin(ToolboxHandlerClient.class)
++abstract class ToolBoxClientHandlerMixin {
++    @Redirect(method = {"onKeyInput", "renderOverlay"}, require = 2, at = @At(value = "INVOKE",
++            target = "Lcom/zurrtum/create/content/equipment/toolbox/ToolboxHandler;distance(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/core/BlockPos;)D"))
++    private static double sable$toolboxDistance(Vec3 player, BlockPos pos, @Local(argsOnly = true) Minecraft mc) {
++        return Sable.HELPER.distanceSquaredWithSubLevels(mc.level, player,
++                pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
++    }
++}
 diff --git a/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/NearbyEntityTrackingMixin.java b/src/main/java/dev/ryanhcode/sable/mixin/compatibility/vmp/NearbyEntityTrackingMixin.java
 new file mode 100644
 index 0000000..64aa62d
@@ -9994,7 +10021,7 @@ index be4563d..1f2499b 100644
      }
    },
 diff --git a/src/main/resources/sable.mixins.json b/src/main/resources/sable.mixins.json
-index 039132e..dc0e81a 100644
+index 039132e..d7e6b22 100644
 --- a/src/main/resources/sable.mixins.json
 +++ b/src/main/resources/sable.mixins.json
 @@ -4,6 +4,7 @@
@@ -10005,10 +10032,11 @@ index 039132e..dc0e81a 100644
    "client": [
      "block_decal_render.LevelExtractorMixin",
      "block_decal_render.LevelRendererMixin",
-@@ -18,14 +19,21 @@
+@@ -18,14 +19,22 @@
      "clip_overwrite.GameRendererMixin",
      "clip_overwrite.LocalPlayerMixin",
      "compatibility.create.ValueBoxMixin",
++    "compatibility.create.toolbox.ToolBoxClientHandlerMixin",
 +    "compatibility.create.mechnical_arm.MechanicalArmSublevelFailure",
 +    "compatibility.create.harvester.HarvesterRendererMixin",
 +    "compatibility.create.harvester.HarvesterVisualMixin",
@@ -10027,7 +10055,7 @@ index 039132e..dc0e81a 100644
      "compatibility.create.SuperGlueSelectionHandlerMixin",
      "entity.entities_stick_sublevels.ClientPacketListenerMixin",
      "entity.entities_stick_sublevels.EntityHitboxDebugRendererMixin",
-@@ -51,6 +59,7 @@
+@@ -51,6 +60,7 @@
      "particle.ParticleGroupMixin",
      "particle.ParticleMixin",
      "particle.SuspendedParticleMixin",
@@ -10035,7 +10063,7 @@ index 039132e..dc0e81a 100644
      "player_standup.PlayerMixin",
      "plot.ClientChunkCacheMixin",
      "plot.ClientLevelMixin",
-@@ -63,10 +72,16 @@
+@@ -63,10 +73,16 @@
      "sublevel_render.AltModelBlockRendererImplMixin",
      "sublevel_render.BlockEntityRenderDispatcherMixin",
      "sublevel_render.LevelRendererMixin",
@@ -10052,7 +10080,7 @@ index 039132e..dc0e81a 100644
      "sublevel_render.impl.vanilla.ChunkSectionsToRenderMixin",
      "sublevel_render.impl.vanilla.CompileTaskMixin",
      "sublevel_render.impl.vanilla.LevelRendererMixin",
-@@ -77,6 +92,10 @@
+@@ -77,6 +93,10 @@
      "sublevel_sounds.ClientLevelMixin",
      "sublevel_sounds.SoundEngineMixin",
      "toast.IntegratedServerMixin",
@@ -10063,7 +10091,7 @@ index 039132e..dc0e81a 100644
      "world_border.ClientLevelMixin"
    ],
    "mixins": [
-@@ -96,10 +115,46 @@
+@@ -96,10 +116,46 @@
      "command.DataCommandsMixin",
      "command.ExecuteCommandMixin",
      "compatibility.create.AllHandleMixin",
@@ -10110,7 +10138,7 @@ index 039132e..dc0e81a 100644
      "conduit.ConduitBlockEntityMixin",
      "death_message.CombatTrackerMixin",
      "death_message.EntityMixin",
-@@ -189,6 +244,7 @@
+@@ -189,6 +245,7 @@
      "plot.lighting.LevelChunkMixin",
      "plot.serialization.ChunkMapMixin",
      "plot.serialization.LevelChunkTicksMixin",
@@ -10118,7 +10146,7 @@ index 039132e..dc0e81a 100644
      "portal.EntityMixin",
      "portal.NetherPortalBlockMixin",
      "prevent_freezing.BiomeMixin",
-@@ -203,6 +259,7 @@
+@@ -203,6 +260,7 @@
      "sculk_vibrations.VibrationSystemListenerMixin",
      "sculk_vibrations.VibrationSystemTickerMixin",
      "sign_interaction.SignBlockEntityMixin",
@@ -10126,7 +10154,7 @@ index 039132e..dc0e81a 100644
      "sublevel_render.dynamic_lighting.BlockLightEngineMixin",
      "sublevel_render.dynamic_lighting.LevelLightEngineMixin",
      "sublevel_render.dynamic_lighting.LightEngineMixin",
-@@ -212,6 +269,8 @@
+@@ -212,6 +270,8 @@
      "voxel_shape_iteration.BitSetDiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.DiscreteVoxelShapeAccessor",
      "voxel_shape_iteration.VoxelShapeMixin",
