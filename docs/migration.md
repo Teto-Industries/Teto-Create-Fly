@@ -30,7 +30,27 @@ Use one Voxy flag after `--profile voxy-opengl`. Wave 5 loaded all four client s
 
 ## Offline rehearsal and cutover
 
-**Wave 6 · 2026-12-18 · `49fd8545` — blocked before restore.** On `desktop`, Restic could not list snapshots without a configured password. No usable offline Cumcraft 26.3 copy was found. **0 rollback boots, 0/2 candidate boots.** Player files, regions, factory inventories and rail graphs remain unverified. Do not cut over. Resume with authorized read-only snapshot access or a private, checksummed 26.3 restore.
+### Wave 6B · 2026-12-18 · snapshot `8d8056e2` (03:55:40)
+
+**Old restore and candidate restart passed the offline save checks. Not cutover approval.** No players joined. The snapshot contained no trains or filled Create tanks. Authentication, live clients, external stores and train recovery still need separate tests. See [log audit](fixes.md#wave-6b--offline-restore).
+
+On `desktop` (Java 25.0.5.1, Loader 0.20.1, MC 26.3, `-Xmx7G`), each run used a loopback-only network namespace, including the exporter. The old restore ran first: 35 manifest jars, Create Fly Cumcraft `3.2`, no suite, snapshot FerriteCore setting. Separate copies ran `ed8be0e8`: 39 staged jars plus Cumcraft’s BlueMap mesh renderer. Point `maps/world.conf` at `cumcraft-staging`, keep the web server off and preseed the 26.3 client resource jar offline. The candidate disabled the DH updater and set `useSmallThreadingDetector = false`.
+
+| Final replay | Spark TPS (5 s) | Mean / p95 / p99 ms (100 ticks) | WARN / ERROR / FATAL |
+|---|---:|---|---|
+| Old restore | 20.0 | 3.0 / 4.2 / 17.2 | 38 / 280 / 0 |
+| Migration | 20.0 | 3.7 / 6.0 / 8.6 | 37 / 0 / 0 |
+| Restart | 20.0 | 0.6 / 0.9 / 1.3 | 38 / 0 / 0 |
+
+Old and migration boots reached spawn, force-loaded all 17 Create chunks and read a Create block ID in each before an eight-second tick sample. Removed tickets before flush. Restart used no added tickets. BlueMap reported the Overworld updated and its one render thread idle. All flushed, stopped and exited 0. These short samples are not a performance comparison.
+
+- `scripts/check-world.py` passed on the old restore and final candidate. All **111** player files matched byte for byte (`players/data`: 63 `.dat`, including 47 zero-byte files, plus 16 `.dat_old`; 16 advancements and 16 stats). Both `level.dat` files parsed at DataVersion **5023**. World generation settings matched. Overworld, Nether and End retained **2,955,274** occupied slots across **7,900** region headers, plus **4,575** empty source placeholders.
+- Scanned **2,778,223** terrain chunks across **6,936** region files. Rechecked changed payloads after restart. All **520** block entities in the 17 Create chunks retained positions and types, including **270 Create** across **35 types**. Overworld chunk `(x,z)` → Create/total: `(-52,-28)` 1/22, `(-16,-102)` 1/11, `(-12,-77)` 1/1, `(-8,-81)` 1/4, `(-7,-81)` 40/77, `(-6,-81)` 116/121, `(-5,-81)` 21/27, `(-4,-80)` 1/1, `(2,-63)` 10/13, `(4,-60)` 1/7, `(4,-4)` 7/8, `(6,-2)` 2/10, `(7,-7)` 25/26, `(7,-2)` 31/165, `(8,-8)` 1/9, `(8,-7)` 9/10, `(8,-6)` 2/8.
+- Unchanged cargo by position: 71 vault blocks (1,121 stacks, 59,746 items), 68 belts (12 stacks, 617 items) and 201 `Items` lists (2,737 stacks, 153,724 items). Nine tank blocks still empty. `data/create/{tracks,logistics}.dat` matched as NBT: one rail graph, three nodes, one signal block, zero trains.
+
+An earlier extended restart force-loaded the factories again and completed the full BlueMap render. The slot check flagged one vacated entity slot. All three salmon UUIDs moved to adjacent chunks. No terrain slots disappeared. The final replay used a fresh snapshot world and the completed map cache, not the extended save. The private rehearsal tree was deleted.
+
+### Cutover checklist
 
 1. Record hashes, launcher flags, deployment generation, save path, UUID mapping and machine locations. Park trains and disassemble where practical. Close access, disable restarts, `save-all flush`, `stop` and wait for exit.
 2. Snapshot the entire save, dimensions, datapacks, player/mod data, external stores, configs and binaries. Keep it private, immutable and checksummed. Boot a separate restore with the old deployment to prove rollback.
