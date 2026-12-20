@@ -1,10 +1,10 @@
 # Cumcraft staging and rollback
 
-**Prefer a new world.** Alpha 7 (`da6c3215`) is not a save converter. Use an isolated Linux host, Java 25, Loader 0.20.1, Minecraft 26.3 and the actual Cumcraft manifest. Review the EULA before running test tasks that accept it.
+**Prefer a new world.** Alpha builds are not save converters. Use an isolated Linux host, Java 25, Loader 0.20.1, Minecraft 26.3 and the actual Cumcraft manifest. Review the EULA before running test tasks that accept it.
 
 ## Disposable instances
 
-Staging requires Python 3.9+ and defaults to `../cumcraft/mods.json`. `scripts/stage-server` also requires GNU `timeout`. It builds and boots a fresh server twice, keeping the temporary directory and logs. For manual staging, set `$SUITE` to a trusted flat directory of matching standalone Sable, Simulated, Aeronautics and Offroad jars plus unbundled dependencies. **No combined bundle.** Use the regular jar for clients: the `-server` jar omits client classes despite its `*` metadata.
+Staging requires Python 3.9+ and defaults to `../cumcraft/mods.json`. `scripts/stage-server` also requires GNU `timeout`. It builds and boots a fresh server twice, keeping the temporary directory and logs. For manual staging, set `$SUITE` to a trusted flat directory of matching standalone Sable, Simulated, Aeronautics and Offroad jars. Simulated includes Energy API 5.0.0 and Sable includes Forge Config API Port 26.3.1. **Do not add separate copies or the combined bundle.** Use the regular jar for clients: the `-server` jar omits client classes despite its `*` metadata.
 
 ```sh
 stage=$(mktemp -d)
@@ -34,7 +34,7 @@ Use one Voxy flag after `--profile voxy-opengl`. Wave 5 loaded all four client s
 
 **Old restore and candidate restart passed the offline save checks. Not cutover approval.** No players joined. The snapshot contained no trains or filled Create tanks. Authentication, live clients, external stores and train recovery still need separate tests. See [log audit](fixes.md#wave-6b--offline-restore).
 
-On `desktop` (Java 25.0.5.1, Loader 0.20.1, MC 26.3, `-Xmx7G`), each run used a loopback-only network namespace, including the exporter. The old restore ran first: 35 manifest jars, Create Fly Cumcraft `3.2`, no suite, snapshot FerriteCore setting. Separate copies ran `ed8be0e8`: 39 staged jars plus Cumcraft’s BlueMap mesh renderer. Point `maps/world.conf` at `cumcraft-staging`, keep the web server off and preseed the 26.3 client resource jar offline. The candidate disabled the DH updater and set `useSmallThreadingDetector = false`.
+On the test host (Java 25.0.5.1, Loader 0.20.1, MC 26.3, `-Xmx7G`), each run used a loopback-only network namespace, including the exporter. The old restore ran first: 35 manifest jars, Create Fly Cumcraft `3.2`, no suite, snapshot FerriteCore setting. Separate copies ran `ed8be0e8`: 39 staged jars plus Cumcraft’s BlueMap mesh renderer. Point `maps/world.conf` at `cumcraft-staging`, keep the web server off and preseed the 26.3 client resource jar offline. The candidate disabled the DH updater and set `useSmallThreadingDetector = false`.
 
 | Final replay | Spark TPS (5 s) | Mean / p95 / p99 ms (100 ticks) | WARN / ERROR / FATAL |
 |---|---:|---|---|
@@ -48,7 +48,7 @@ Old and migration boots reached spawn, force-loaded all 17 Create chunks and rea
 - Scanned **2,778,223** terrain chunks across **6,936** region files. Rechecked changed payloads after restart. All **520** block entities in the 17 Create chunks retained positions and types, including **270 Create** across **35 types**. Overworld chunk `(x,z)` → Create/total: `(-52,-28)` 1/22, `(-16,-102)` 1/11, `(-12,-77)` 1/1, `(-8,-81)` 1/4, `(-7,-81)` 40/77, `(-6,-81)` 116/121, `(-5,-81)` 21/27, `(-4,-80)` 1/1, `(2,-63)` 10/13, `(4,-60)` 1/7, `(4,-4)` 7/8, `(6,-2)` 2/10, `(7,-7)` 25/26, `(7,-2)` 31/165, `(8,-8)` 1/9, `(8,-7)` 9/10, `(8,-6)` 2/8.
 - Unchanged cargo by position: 71 vault blocks (1,121 stacks, 59,746 items), 68 belts (12 stacks, 617 items) and 201 `Items` lists (2,737 stacks, 153,724 items). Nine tank blocks still empty. `data/create/{tracks,logistics}.dat` matched as NBT: one rail graph, three nodes, one signal block, zero trains.
 
-An earlier extended restart force-loaded the factories again and completed the full BlueMap render. The slot check flagged one vacated entity slot. All three salmon UUIDs moved to adjacent chunks. No terrain slots disappeared. The final replay used a fresh snapshot world and the completed map cache, not the extended save. The private rehearsal tree was deleted.
+An earlier extended restart force-loaded the factories again and completed the full BlueMap render. The slot check flagged one vacated entity slot. All three salmon UUIDs moved to adjacent chunks. No terrain slots disappeared. The final replay used a fresh snapshot world and the completed map cache, not the extended save. The temporary rehearsal tree was deleted.
 
 ### Cutover checklist
 

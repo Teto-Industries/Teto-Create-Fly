@@ -6,7 +6,7 @@
 
 Simulated · Teto `933f9c1c` against `1581ef0c`. Extract `PortableEngineRenderer` and `SimRenderTypes` from `ports/aeronautics.patch` for LyXith/create-aeronautics-fly `943753a3`. No matching upstream PR found or submitted. All 16 blockstates and casing models match Simulated 1.3.3. Its renderer draws cutout parts and translucent heat on the same faces. Default partial layers let idle pixels win. Splitting passes alone still lost the glow at 14.6 blocks under Iris; the translucent decal now uses Minecraft’s view-space layering. No Sable or asset change.
 
-RX 7700 XT, headless sway, OpenGL. The red pair (terrain and assembled plot) had **0/714** hot slot pixels on the first vanilla, low and DH runs and **363/714** on Voxy (175 terrain, 188 plot). A repeat vanilla baseline hit 714: the failure was intermittent. `PortableEngineClientGameTest` checks idle → running → idle and a distant row of all dyes. Final counts were **0 → 714 → 0** and **32/32** lit engines on each profile. Vanilla and low used Flywheel indirect. Voxy/Iris 1.11.7 and DH/Iris 1.12.3 used Complementary Reimagined r5.10.1 + Euphoria 1.11.7. Separate captures followed a scripted rising, turning plot. Focused clients, not the full manifest. Build passed; server GameTests **46/46** standalone and **243/243** integrated. Screenshots, counts and logs: `desktop:~/develop/teto-engine-933f9c1c/`.
+RX 7700 XT, headless sway, OpenGL. The red pair (terrain and assembled plot) had **0/714** hot slot pixels on the first vanilla, low and DH runs and **363/714** on Voxy (175 terrain, 188 plot). A repeat vanilla baseline hit 714: the failure was intermittent. `PortableEngineClientGameTest` checks idle → running → idle and a distant row of all dyes. Final counts were **0 → 714 → 0** and **32/32** lit engines on each profile. Vanilla and low used Flywheel indirect. Voxy/Iris 1.11.7 and DH/Iris 1.12.3 used Complementary Reimagined r5.10.1 + Euphoria 1.11.7. Separate captures followed a scripted rising, turning plot. Focused clients, not the full manifest. Build passed; server GameTests **46/46** standalone and **243/243** integrated.
 
 ### Wave 6B · offline restore
 
@@ -19,7 +19,7 @@ RX 7700 XT, headless sway, OpenGL. The red pair (terrain and assembled plot) had
 
 ### Wave 6 · chain conveyor reversal
 
-Create Fly · `49fd8545` (`ChainConveyorBlockEntity` and `ChainFrogportTests`). On `7013c281`, `reversingChainSwapsBothParcels` failed after nine idle ticks, +64 RPM on tick 10 and −64 on lazy tick 11. The shape refresh consumed the reversal. Tracking parcel direction separately exposed a second failure at +64 on tick 12: a parcel arriving after the receiver tick still skipped its next flip. Only flag transfers to receivers with a pending reversal. Both swaps passed on desktop: **46/46** standalone and **243/243** integrated. No matching upstream fix at `ZurrTum/Create-Fly` `c9881703` or PR found; not submitted.
+Create Fly · `49fd8545` (`ChainConveyorBlockEntity` and `ChainFrogportTests`). On `7013c281`, `reversingChainSwapsBothParcels` failed after nine idle ticks, +64 RPM on tick 10 and −64 on lazy tick 11. The shape refresh consumed the reversal. Tracking parcel direction separately exposed a second failure at +64 on tick 12: a parcel arriving after the receiver tick still skipped its next flip. Only flag transfers to receivers with a pending reversal. Both swaps passed: **46/46** standalone and **243/243** integrated. No matching upstream fix at `ZurrTum/Create-Fly` `c9881703` or PR found; not submitted.
 
 ### Wave 5 · gameplay regressions
 
@@ -34,9 +34,9 @@ Desktop baseline `76eba31b`, Sable `113035f3` and Aeronautics `943753a3`. Local 
 | `3a564229` | Sable: `PlotChunkHolder` | Live `save-all flush` hit the 60 s watchdog both with and without C2ME. A temporary probe in the save lambda identified a plot holder at [1280064, 1280064] with no latest terrain chunk and readiness permanently false. Plot storage is separate and there is no terrain work to wait for. Both the new convoy flush assertion and console flush completed; no plot-address terrain regions appeared. |
 | `d9093d1a` | Simulated: `AbstractLinkedReceiverBlockEntity` | `scripts/restart vb01` (`d11780cc`) intermittently lost nacelle gears. Trace on the saved landing: a receiver registered before its transmitter, signal 12 → 0 → 12 (ticks 444–445), commanding 512 RPM. Keep saved output through registration. Same save now restores both drive gears; a fresh flight also passed. |
 
-Desktop: 243/243 integrated GameTests and 46/46 Create standalone. Tests ran at multiple revisions; see the report for scope. `4eb7e921` exercises a powered rope winch and checks tracked borehead zinc cargo against ore removal. `ad0955f5` measures Levitite hover at y=120.491 after 60 ticks and y=112.201 after removing lift. Docking covers locked item/fluid transfer, transaction abort and release. `ad5cf1ec` (`scripts/restart balloons`) ran two JVMs with a working burner and steam vent on constructed rigs, not the two Ponder scenes. Gas at save → reload → descent: air 90.15 → 90.50 → 41.34, steam 85.91 → 86.28 → 38.44. Same UUIDs, two balloons; peak → final y 166.70 → 163.66 and 145.33 → 141.50.
+243/243 integrated GameTests and 46/46 Create standalone. Tests ran at multiple revisions; see the report for scope. `4eb7e921` exercises a powered rope winch and checks tracked borehead zinc cargo against ore removal. `ad0955f5` measures Levitite hover at y=120.491 after 60 ticks and y=112.201 after removing lift. Docking covers locked item/fluid transfer, transaction abort and release. `ad5cf1ec` (`scripts/restart balloons`) ran two JVMs with a working burner and steam vent on constructed rigs, not the two Ponder scenes. Gas at save → reload → descent: air 90.15 → 90.50 → 41.34, steam 85.91 → 86.28 → 38.44. Same UUIDs, two balloons; peak → final y 166.70 → 163.66 and 145.33 → 141.50.
 
-Run logs: `desktop:/tmp/teto-w5.sjc1Xj/` (`postfix.*`, `releasecheck.*`, `lastvb.log`, `lastrecover.log`, `hot.log`, `cv3.log`, `cv4.log`, `cv6.log`). In a failed harness launch (`cv5`), missing OpenGL environment variables killed both clients but the server stayed up. `fede0d0c` checks each child PID separately. The correctly configured `cv6` replay finished.
+Run logs: `postfix.*`, `releasecheck.*`, `lastvb.log`, `lastrecover.log`, `hot.log`, `cv3.log`, `cv4.log`, `cv6.log`. In a failed harness launch (`cv5`), missing OpenGL environment variables killed both clients but the server stayed up. `fede0d0c` checks each child PID separately. The correctly configured `cv6` replay finished.
 
 Full Cumcraft staging (manifest SHA-256 `6e30b1cac0653ce9fcec8a4e94a59520e897374f322d8442990d721da70c8725`): **39** active server mods with Fabric API 0.169.4, plus a test probe on first boot. Copied managed configs, set FerriteCore's small detector false, accepted BlueMap's download and disabled its web server. Three moving ships, `save-all flush`, clean stop and restart without the probe: **33/29 WARN, no ERROR/FATAL** on the first successful flush run. With the receiver fix included, `releasecheck` repeated this on a fresh world: 32/29 WARN and zero ERROR/FATAL. BlueMap 5.30 reported three idle render threads and three updated maps on each boot (48 Overworld tile files). Nether and End initially had no regions. No client joined that instance. Loaded on both boots: Lithium 0.26.6, C2ME 0.4.2-alpha.0.126, VMP beta.7.238, ServerCore 1.5.21, Voxy Server Side (lss) 0.24.0, REI 26.3.825, Farmer's Delight 3.6.31, SnowRealMagic 26.3.6, EasyAuth 3.5.3 and Spark 1.10.199.
 
@@ -46,7 +46,7 @@ Warnings included remapping and missing optional targets, climate accessor confl
 
 Wave 4 · `5ce18104` → `8d001f3b`. Desktop prepare and build passed. **46/46** Create standalone, **238/238** integrated (+9 since `8d6018f6`), **3/3** restart JVMs (assemble, disassemble, verify; light 14 → 0 → 14). Both checkouts matched at `8d001f3b`. Both patch exports matched their applied sources on each machine. The root ast-grep scan passed.
 
-RX 7700 XT on headless sway (`/dev/dri/renderD128`): **4/4 full client suites passed**. Each used the 26-entry manifest (+2), logged `TETO_GPU_OK` for the 1,001-block flight and finished successfully. Logs: `desktop:~/develop/wave4/` (`*.out` for the commands, `<profile>.log` for each client).
+RX 7700 XT on headless sway (`/dev/dri/renderD128`): **4/4 full client suites passed**. Each used the 26-entry manifest (+2), logged `TETO_GPU_OK` for the 1,001-block flight and finished successfully.
 
 | Profile | Client additions |
 |---|---|
@@ -75,7 +75,7 @@ Both Iris runs loaded Complementary Reimagined r5.10.1 + EuphoriaPatcher 1.11.7.
 
 ### Earlier Wave 3B review
 
-Wave 3B review · `3e866246` → `2b6add1c`. Desktop build passed, **46/46** Create standalone, **229/229** integrated (+5), **3/3** restart JVMs (light 14 → 0 → 14). Logs: `desktop:~/develop/wave3br/`. The 20 changed source, test and patch files match the desktop inputs by SHA-256. Both patch exports match their applied sources on both machines. `scripts/dev prepare` and the root ast-grep scan passed.
+Wave 3B review · `3e866246` → `2b6add1c`. Desktop build passed, **46/46** Create standalone, **229/229** integrated (+5), **3/3** restart JVMs (light 14 → 0 → 14). The 20 changed source, test and patch files match the desktop inputs by SHA-256. Both patch exports match their applied sources on both machines. `scripts/dev prepare` and the root ast-grep scan passed.
 
 RX 7700 XT on headless sway: **4/4 full client suites passed** (`vanilla`, `low`, `voxy-opengl` with Iris 1.11.7, `dh-opengl` with Iris 1.12.3). Each ran the 24-entry manifest and logged `TETO_GPU_OK` for the 1,001-block flight. Voxy still logs the pre-existing `inIceCaves` shader compilation error; suite success is not a clean shader log.
 
@@ -100,7 +100,7 @@ Fixture-only change `2b6add1c`: the VB-01 import repeatedly timed out within its
 
 ### Earlier Wave 3B checks
 
-Wave 3B · `153555ed` → `a4e1e7d6`. Desktop build passed, **46/46** Create standalone, **224/224** integrated (+4), **3/3** restart JVMs (light 14 → 0 → 14). Logs: `desktop:~/develop/wave3b/{build,create-server,server,restart,*-final}.log`. Both patch exports match their applied sources on both machines. `scripts/dev prepare` and the root ast-grep scan passed.
+Wave 3B · `153555ed` → `a4e1e7d6`. Desktop build passed, **46/46** Create standalone, **224/224** integrated (+4), **3/3** restart JVMs (light 14 → 0 → 14). Both patch exports match their applied sources on both machines. `scripts/dev prepare` and the root ast-grep scan passed.
 
 RX 7700 XT, headless sway, OpenGL: **4/4 full client suites passed** (vanilla, low, Voxy/Iris 1.11.7, DH/Iris 1.12.3). Each ran the 24-entry manifest and logged `TETO_GPU_OK` for the 1,001-block flight. Voxy still logs the pre-existing `inIceCaves` shader compilation error; suite success is not a clean shader log.
 
@@ -115,7 +115,7 @@ Compared with `sable-neoforge-1.21.1-2.0.6.jar` via `javap`, not a paired gamepl
 
 ### Earlier Wave 3A review
 
-Wave 3A review · `bb00c2d3` → `171f0c67`. Desktop build passed, **46/46** standalone, **220/220** integrated (+3), restart **3/3** (light 14 → 0 → 14). Logs: `desktop:~/develop/wave3afix/`. Both patch exports match the applied sources; `scripts/dev prepare` and the root ast-grep scan passed. Local fixes on LyXith Sable `113035f3` and Aeronautics `943753a3`; no upstream PRs opened. The review traced the old paths in source and bytecode, not paired gameplay runs.
+Wave 3A review · `bb00c2d3` → `171f0c67`. Desktop build passed, **46/46** standalone, **220/220** integrated (+3), restart **3/3** (light 14 → 0 → 14). Both patch exports match the applied sources; `scripts/dev prepare` and the root ast-grep scan passed. Local fixes on LyXith Sable `113035f3` and Aeronautics `943753a3`; no upstream PRs opened. The review traced the old paths in source and bytecode, not paired gameplay runs.
 
 RX 7700 XT, headless sway, OpenGL: **4/4 full client suites passed** (`vanilla`, `low`, `voxy-opengl` with Iris 1.11.7, `dh-opengl` with Iris 1.12.3). Each ran the 23-entry manifest and logged `TETO_GPU_OK` for the 1,001-block flight. These are suite exits, not 92 separate scores. Voxy still logs the `inIceCaves` shader compilation error. Elevator scrolling and chain interactions remain outside this review batch.
 
@@ -135,7 +135,7 @@ RX 7700 XT, headless sway, OpenGL: **4/4 full client suites passed** (`vanilla`,
 
 ### Earlier Wave 3A checks
 
-Wave 3A · `4e908ba7` → `5ec148ef`. Desktop build, **46/46** Create standalone, **217/217** integrated (+8), restart **3/3** (14 → 0 → 14). Logs: `desktop:~/develop/wave3a/`. Compatibility reference: `sable-neoforge-1.21.1-2.0.6.jar` (code comparison, not a paired gameplay run). Local patches on LyXith Sable `113035f3` and Aeronautics `943753a3`; no upstream PRs opened.
+Wave 3A · `4e908ba7` → `5ec148ef`. Desktop build, **46/46** Create standalone, **217/217** integrated (+8), restart **3/3** (14 → 0 → 14). Compatibility reference: `sable-neoforge-1.21.1-2.0.6.jar` (code comparison, not a paired gameplay run). Local patches on LyXith Sable `113035f3` and Aeronautics `943753a3`; no upstream PRs opened.
 
 RX 7700 XT, headless sway, OpenGL: **4/4 full runs passed** (`vanilla-final`, `low-final`, `voxy-opengl` with Iris 1.11.7, `dh-opengl` with Iris 1.12.3). The 23-entry manifest includes the camera, picking and toolbox checks. All four logged `TETO_GPU_OK` on the 1,001-block flight. Vanilla and low used Flywheel indirect; both Iris runs used shader fallback. These are suite exits, not error-free logs: Voxy still reports `inIceCaves` and falls back to its normal pipeline, and DH logs `stmt pointer is closed` in the regen queue. Both signatures also occur in `wave2br`. Both port exports, `scripts/dev prepare` and the root ast-grep scan passed.
 
@@ -151,7 +151,7 @@ RX 7700 XT, headless sway, OpenGL: **4/4 full runs passed** (`vanilla-final`, `l
 
 ### Earlier Wave 2B review
 
-Wave 2B review · `3bb66892` → `7bf5b175`. Desktop build, 46/46 standalone, 209/209 integrated and restart 3/3 (14 → 0 → 14). RX 7700 XT, headless sway, OpenGL: **5/5** full client runs passed. `desktop:~/develop/wave2br/{vanilla-indirect,vanilla-instancing,low,voxy-opengl,dh-opengl}.log` each reached the last belt test, mixed plots and the 1,001-block flight. The manifest has 20 entries, not 20 individually scored results. Voxy/Iris 1.11.7 and DH/Iris 1.12.3 exercised fallback, not Flywheel. The separate Voxy `inIceCaves` compiler error remains. Both patches verified; local fixes, no upstream PRs opened.
+Wave 2B review · `3bb66892` → `7bf5b175`. Desktop build, 46/46 standalone, 209/209 integrated and restart 3/3 (14 → 0 → 14). RX 7700 XT, headless sway, OpenGL: **5/5** full client runs passed. Each profile (vanilla indirect, vanilla instancing, low, Voxy and DH) reached the last belt test, mixed plots and the 1,001-block flight. The manifest has 20 entries, not 20 individually scored results. Voxy/Iris 1.11.7 and DH/Iris 1.12.3 exercised fallback, not Flywheel. The separate Voxy `inIceCaves` compiler error remains. Both patches verified; local fixes, no upstream PRs opened.
 
 - Aeronautics `943753a3`: `10e6b3a8` (`AeronauticsClient`) and `6d930603` (`SimulatedClient`) retain the residual renderers. The mixed fixture checks one barrel, two bellows and one hovered outline without a second cog or handle.
 - Teto + Aeronautics `PlotScenes`: `1514e776` gates both draw paths at the hull cutoff. The belt stays allocated while its draw and cargo disappear, then return. `ee233e8d` checks CPU and indirect frustum bounds for a 45° child under 2:1:1 scale.
@@ -161,9 +161,9 @@ Wave 2B review · `3bb66892` → `7bf5b175`. Desktop build, 46/46 standalone, 20
 
 ### Earlier Wave 2B baseline
 
-Wave 2B · `cfafebe0` + test-only `afe6b83d`. Desktop build, 46/46 standalone, 209/209 integrated and restart 3/3 (14 → 0 → 14). Full 20-entry client runs passed on RX 7700 XT, OpenGL headless sway: `desktop:~/develop/wave2b/{vanilla-indirect-c,vanilla-instancing-d,low-c,voxy-opengl-c,dh-opengl-final}.log`. Both Flywheel backends exercised 378 rotating-instance combinations each (context × OIT × light × fog × cutout), including the formerly conflicting fog helpers. Two moving plots, 26 mixed members, belt cargo, held item, reversal, cracks, sky change, rebase, reload and slot reuse; zero tracked environments, instances and scene light sections after removal. Iris kept Flywheel off. Voxy still logs the separate End `inIceCaves` shader error.
+Wave 2B · `cfafebe0` + test-only `afe6b83d`. Desktop build, 46/46 standalone, 209/209 integrated and restart 3/3 (14 → 0 → 14). Full 20-entry client runs passed on RX 7700 XT, OpenGL headless sway: vanilla indirect, vanilla instancing, low, Voxy and DH. Both Flywheel backends exercised 378 rotating-instance combinations each (context × OIT × light × fog × cutout), including the formerly conflicting fog helpers. Two moving plots, 26 mixed members, belt cargo, held item, reversal, cracks, sky change, rebase, reload and slot reuse; zero tracked environments, instances and scene light sections after removal. Iris kept Flywheel off. Voxy still logs the separate End `inIceCaves` shader error.
 
-Factory flight · `768fe355` + identical fixture vs `cfafebe0`. 1,150 blocks, 117 driven BEs checked at both ends, glowstone, glass and water. One uncapped 1280×720 flight per cell at distance 8, not a multiplayer soak. Logs `*-{before,after}.log` and raw `*-{before,after}-run/gpu-airship-frame-ns.txt` in the same directory. 1% low = reciprocal of the mean slowest 1% of END_MAIN intervals. No uniform improvement under Iris.
+Factory flight · `768fe355` + identical fixture vs `cfafebe0`. 1,150 blocks, 117 driven BEs checked at both ends, glowstone, glass and water. One uncapped 1280×720 flight per cell at distance 8, not a multiplayer soak. Logs `*-{before,after}.log` and raw `*-{before,after}-run/gpu-airship-frame-ns.txt`. 1% low = reciprocal of the mean slowest 1% of END_MAIN intervals. No uniform improvement under Iris.
 
 | Profile | Frames before → after | p50 ms | p95 ms | p99 ms | 1% low FPS |
 |---|---:|---:|---:|---:|---:|
@@ -179,11 +179,11 @@ Local changes against `dbb463de`; no upstream PRs opened:
 - Aeronautics `943753a3`: `51043084` (PlotScenes, SimulatedClient, SmartBlockEntityRenderer, client registrations, residual renderers and simulated.mixins.json) retires PlotKinetics and the empty embedding. `cfafebe0` covers mixed ownership and flight in Teto's integration tests.
 - Test harness only: `afe6b83d` (DedicatedClientEventIsolation, aeronautics-gametest.mixins.json). DH 3.4.1's FabricClientProxy casts a dedicated ServerLevel to ClientLevel when both share Fabric's event bus; `dh-opengl-c.log` and `dh-opengl-d.log` failed the first belt click. Scope its client listener to the client, not the server. No production mixin or pack change.
 
-Wave 2A review · `b8c94654` against `02aac407`. Desktop build, 46/46 standalone, 209/209 integrated and restart 3/3 (light 14 → 0 → 14). RX 7700 XT, headless sway, OpenGL: GPU airship, visual parity, Physics Staff and VB-01 including the non-instanced boundary rotor passed on vanilla, low, Voxy/Iris 1.11.7 and DH/Iris 1.12.3. The four main runs published 20/20/19/19 dense generations during 60 ticks and converged after edits stopped. Five BE membership checks per run passed with shadows disabled, plus enabled and light-only airship runs on both Iris versions. Light-only used a test copy of the pack with `shadowBlockEntities=false` and `shadowLightBlockEntities=true`. Logs: `desktop:~/develop/wave2fix/*-final.log`. Voxy still logged `inIceCaves`; no pack-wide or multiplayer claim.
+Wave 2A review · `b8c94654` against `02aac407`. Desktop build, 46/46 standalone, 209/209 integrated and restart 3/3 (light 14 → 0 → 14). RX 7700 XT, headless sway, OpenGL: GPU airship, visual parity, Physics Staff and VB-01 including the non-instanced boundary rotor passed on vanilla, low, Voxy/Iris 1.11.7 and DH/Iris 1.12.3. The four main runs published 20/20/19/19 dense generations during 60 ticks and converged after edits stopped. Five BE membership checks per run passed with shadows disabled, plus enabled and light-only airship runs on both Iris versions. Light-only used a test copy of the pack with `shadowBlockEntities=false` and `shadowLightBlockEntities=true`. Voxy still logged `inIceCaves`; no pack-wide or multiplayer claim.
 
-Wave 2A · `71b253e0`. Logs and raw 1,001-block flight intervals: `desktop:~/develop/wave2a/` (`*-old.log`, `*-sparse.log`). Build, 46/46 standalone, 208/208 integrated, restart 3/3. RX 7700 XT: four scenarios each on vanilla, low, Voxy/Iris 1.11.7 and DH/Iris 1.12.3. Separate BE-shadow and vanilla OIT flights passed. Voxy still fell back in the End (`inIceCaves`). These are renderer subsets, not a pack soak.
+Wave 2A · `71b253e0`. Raw 1,001-block flight intervals: `*-old.log`, `*-sparse.log`. Build, 46/46 standalone, 208/208 integrated, restart 3/3. RX 7700 XT: four scenarios each on vanilla, low, Voxy/Iris 1.11.7 and DH/Iris 1.12.3. Separate BE-shadow and vanilla OIT flights passed. Voxy still fell back in the End (`inIceCaves`). These are renderer subsets, not a pack soak.
 
-Alpha 7 · `da6c3215`. Recorded on `desktop:~/develop/teto-alpha7` under `flock /tmp/teto-desktop-mc.lock`. These are short runs, not a production soak or [world migration](migration.md).
+Alpha 7 · `da6c3215`. These are short runs, not a production soak or [world migration](migration.md).
 
 - **Server `b0c88e73`** (HEAD only adds evidence): clean prepare/build, **46/46** standalone, **207/207** integrated, restart **3/3**, light 14 → 0 → 14. See `medium-{build,create-server,server,restart}.log`. The six `69cd2223` review findings were tested on the corrected build, not paired before/after.
 - **Clients `f1e3b982`**: RX 7700 XT, headless sway, vanilla indirect, Sodium 0.9.4/Voxy 0.2.21-beta and Sodium 0.9.3-beta.1/Iris 1.11.7/Voxy 0.2.20-beta with Complementary Reimagined r5.10.1/Euphoria 1.11.7 passed (`vanilla1.log`, `sodium7.log`, `iris7.log`). Renderer subsets, not full packs or exception-free logs. Voxy End fallback: `inIceCaves`. No FPS comparison.
@@ -192,7 +192,7 @@ Alpha 7 · `da6c3215`. Recorded on `desktop:~/develop/teto-alpha7` under `flock 
 
 ## Teto Create Fly
 
-[Create Fly 26.3-6.0.9-3](https://github.com/ZurrTum/Create-Fly/commit/580caaa4), source reviewed through [`c9881703`](https://github.com/ZurrTum/Create-Fly/commit/c9881703). PR states are recorded snapshots. Local means no PR recorded. Revision denotes the source comparison unless a paired result is given. `3b09488a` review: nine baseline failures; see `teto-create610/logs/review{Baseline,Standalone,FinalServer}.log` on desktop.
+[Create Fly 26.3-6.0.9-3](https://github.com/ZurrTum/Create-Fly/commit/580caaa4), source reviewed through [`c9881703`](https://github.com/ZurrTum/Create-Fly/commit/c9881703). PR states are recorded snapshots. Local means no PR recorded. Revision denotes the source comparison unless a paired result is given. `3b09488a` review: nine baseline failures; see `review{Baseline,Standalone,FinalServer}.log`.
 
 | Fix / area | Teto commits | Extract | Compared revision · reproduction and evidence | Upstream PR / status |
 |---|---|---|---|---|
@@ -225,7 +225,7 @@ Alpha 7 · `da6c3215`. Recorded on `desktop:~/develop/teto-alpha7` under `flock 
 
 ## Sable
 
-[LyXith `113035f3`](https://github.com/LyXith/sable-port/commit/113035f3) + [patch](../ports/sable.patch). Create groups are under `mixin/compatibility/create`; include matching helpers and `sable.mixins.json` entries. Machinery reference: NeoForge 2.0.6 bytecode (SHA-256 `9c199157843bf953a47dff625fc5bb41c01a90538d35ad18e6996bbcb8a617c2`), not paired gameplay. See `teto-sable-create/{compare,grid4,reviewAll,reviewFinalRestart}.log`.
+[LyXith `113035f3`](https://github.com/LyXith/sable-port/commit/113035f3) + [patch](../ports/sable.patch). Create groups are under `mixin/compatibility/create`; include matching helpers and `sable.mixins.json` entries. Machinery reference: NeoForge 2.0.6 bytecode (SHA-256 `9c199157843bf953a47dff625fc5bb41c01a90538d35ad18e6996bbcb8a617c2`), not paired gameplay. See `{compare,grid4,reviewAll,reviewFinalRestart}.log`.
 
 | Fix / area | Teto commits | Extract | Compared revision · reproduction and evidence | Upstream PR / status |
 |---|---|---|---|---|
@@ -298,10 +298,11 @@ Alpha 7 · `da6c3215`. Recorded on `desktop:~/develop/teto-alpha7` under `flock 
 
 ## Aeronautics / Simulated / Offroad
 
-[LyXith `943753a3`](https://github.com/LyXith/create-aeronautics-fly/commit/943753a3) + [patch](../ports/aeronautics.patch). Include corresponding registrations. See [paired reference results](parity.md) and `teto-schematics/{vbRed,vbGreen,machines9}.log`.
+[LyXith `943753a3`](https://github.com/LyXith/create-aeronautics-fly/commit/943753a3) + [patch](../ports/aeronautics.patch). Include corresponding registrations. See [paired reference results](parity.md) and `{vbRed,vbGreen,machines9}.log`.
 
 | Fix / area | Teto commits | Extract | Compared revision · reproduction and evidence | Upstream PR / status |
 |---|---|---|---|---|
+| Resource packaging | `34ba261a` | Aeronautics and Simulated `build.gradle` | `b5ea21d6` · The patch included two reserved shader and two model excerpts. Apply the same fixes during resource processing. All entries in the three standalone jars and bundle matched the baseline. Model parent test passed after build. | Teto only |
 | Analog transmission | `7c19d5cf` | Simulated analog_transmission/{gear,item}.json | `1b068754` · Missing brass parent on startup. Resource test and all four client logs confirm resolution. | Local |
 | Arm inputs | `1ac46b3a` | SimArmInteractions, AeroArmInteractionPoints | `943753a3` · Capacity and count-limited insert API compiles with Fly. Partial stacks and read-only queries need direct tests. | Candidate |
 | Ponder hooks | `1ac46b3a` | WorldSectionElementImplMixin, PonderUIMixin | `943753a3` · Stale rotation/scale hooks crashed; packaged render loop reached. Multi-axis visuals unverified. | Candidate |
