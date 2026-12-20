@@ -15,7 +15,7 @@ No lost or duplicated items, ghost blocks, stuck passengers, orphan bodies or br
 
 ## Work and verify
 Minecraft 26.3, Java 25, Loader 0.20.1, Fabric API 0.168.0+26.3. Follow [AGENTS.md](AGENTS.md).
-Use Bash on `desktop` in a separate checkout with empty run dirs. Review the EULA before tasks accepting it. Never test in production.
+Use Bash in an isolated checkout with empty run dirs. Review the EULA before tasks accepting it. Never test in production.
 Run `scripts/dev prepare` then `scripts/dev build`. Reproduce, fix the owner, add a regression and record paired evidence in [fixes](docs/fixes.md).
 Edit ports in `.suite/<name>`; mark new sources with `git add -N` there. From root export:
 `git -C .suite/<name> -c diff.suppressBlankEmpty=true diff HEAD > ports/<name>.patch`
@@ -30,9 +30,9 @@ Review hunks; no assets, binaries, generated runs or secrets. Preserve work befo
 6. Stop on discrepancies. Promote only after approval and isolated smoke checks. Roll back the complete matching snapshot, never downgrade a modified save.
 
 ## Sources and credits
-Members of the upstream teams have cleared our porting and bug-fix work. Thanks to the teams behind:
+Thanks to the teams who cleared porting and fixes. Redistribution requires separate review:
 - [Create](https://github.com/Creators-of-Create/Create), [Create Fly](https://github.com/ZurrTum/Create-Fly), Flywheel, Vanillin and Ponder ([bundled notices](licenses)).
-- [Sable](https://github.com/ryanhcode/sable) and [LyXith’s Fabric port](https://github.com/LyXith/sable-port) ([PolyForm Shield](https://github.com/ryanhcode/sable/blob/main/LICENSE.md)).
-- [Simulated, Aeronautics and Offroad](https://github.com/Creators-of-Aeronautics/Simulated-Project) and [LyXith’s Fabric port](https://github.com/LyXith/create-aeronautics-fly) ([code and asset notices](https://github.com/LyXith/create-aeronautics-fly/blob/943753a38209dde0f24eaeacc89240772d9e5581/LICENSE.md)).
+- [Sable](https://github.com/ryanhcode/sable) and [LyXith’s Fabric port](https://github.com/LyXith/sable-port) ([PolyForm Shield 1.0.0](licenses/Sable-LICENSE), including noncompetition terms).
+- [Simulated, Aeronautics and Offroad](https://github.com/Creators-of-Aeronautics/Simulated-Project) and [LyXith’s Fabric port](https://github.com/LyXith/create-aeronautics-fly) ([Simulated Team: MIT code, assets All Rights Reserved](licenses/Simulated-LICENSE)).
 
-The prebuilt Rapier natives are not rebuilt by Gradle. The pinned Sable native archive matches the [upstream 2.0.0 tree](https://api.github.com/repos/ryanhcode/sable/git/trees/b7226222caf4eace63a708bdcd73ef36c971137d?recursive=1) (blob `bec86cf9cf784411b10ce468f05bd1a4912f2f21`, SHA-256 `427caa80b6b7d365703c3196b20aa29097ebf7fe5a61e20ed8c57b2a71ba0401` on desktop). This identifies the archive, not a reproducible build from the locked Rapier fork.
+Gradle uses prebuilt Rapier natives. The pinned Sable native archive matches the [upstream 2.0.0 tree](https://api.github.com/repos/ryanhcode/sable/git/trees/b7226222caf4eace63a708bdcd73ef36c971137d?recursive=1) (blob `bec86cf9cf784411b10ce468f05bd1a4912f2f21`, SHA-256 `427caa80b6b7d365703c3196b20aa29097ebf7fe5a61e20ed8c57b2a71ba0401`). This identifies the archive, not a reproducible build from the locked Rapier fork.
