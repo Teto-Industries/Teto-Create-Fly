@@ -4,13 +4,13 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PORTS = ROOT / '.suite'
+RESOURCES = ROOT / '.suite/aeronautics/simulated/build/resources/main'
 
 
 class PortTest(unittest.TestCase):
-    @unittest.skipUnless((PORTS / 'aeronautics').is_dir(), 'requires scripts/dev prepare')
+    @unittest.skipUnless(RESOURCES.is_dir(), 'requires scripts/dev build')
     def test_transmission_model_parents(self):
-        models = PORTS / 'aeronautics/simulated/src/main/resources/assets/simulated/models'
+        models = RESOURCES / 'assets/simulated/models'
         for name in ('gear', 'item'):
             with self.subTest(model=name):
                 model = models / f'block/analog_transmission/{name}.json'

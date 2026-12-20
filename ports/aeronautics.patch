@@ -1,8 +1,33 @@
 diff --git a/aeronautics/build.gradle b/aeronautics/build.gradle
-index 0938d92..eeb2049 100644
+index 0938d92..2a7732a 100644
 --- a/aeronautics/build.gradle
 +++ b/aeronautics/build.gradle
-@@ -31,16 +31,8 @@ dependencies {
+@@ -21,6 +21,24 @@ loom {
+     }
+ }
+
++// Adapt the pinned burner shaders to 26.3 fog without shipping upstream asset hunks.
++processResources {
++    filesMatching('assets/aeronautics/shaders/core/burner_flame.vsh') {
++        filter { line ->
++            line.replace('float vertexDistance', 'vec2 vertexDistance')
++                .replace('<minecraft:projection.glsl>', '<minecraft:projection.glsl>\n#include <minecraft:fog.glsl>')
++                .replace('length(viewPosition.xyz)', 'vec2(fog_spherical_distance(Position), fog_cylindrical_distance(Position))')
++        }
++    }
++    doLast {
++        def fragment = new File(destinationDir, 'assets/aeronautics/shaders/core/burner_flame.fsh')
++        fragment.text = fragment.text.replace('float vertexDistance', 'vec2 vertexDistance')
++            .replaceFirst(/(?s)float environmentalFog\b.*?fragColor\s*=.*?;/, '''fragColor = apply_fog(color, vertexDistance.x, vertexDistance.y,
++                          FogEnvironmentalStart, FogEnvironmentalEnd,
++                          FogRenderDistanceStart, FogRenderDistanceEnd, FogColor);''')
++    }
++}
++
+ configurations.configureEach {
+     resolutionStrategy.capabilitiesResolution.withCapability('org.lz4:lz4-java') {
+         select('at.yawk.lz4:lz4-java:1.11.0')
+@@ -31,16 +49,8 @@ dependencies {
      implementation project(path: ':simulated')
      implementation project(path: ':offroad')
 
@@ -20,7 +45,7 @@ index 0938d92..eeb2049 100644
      productionRuntimeMods "fuzs.forgeconfigapiport:forgeconfigapiport-fabric:${forgeconfigapiport_version}"
      productionRuntimeMods "teamreborn:energy:${energy_version}"
  }
-@@ -76,7 +68,7 @@ tasks.register('runProductionServerSmoke', ServerProductionRunTask) {
+@@ -76,7 +86,7 @@ tasks.register('runProductionServerSmoke', ServerProductionRunTask) {
      group = 'verification'
      description = 'Starts a dedicated server with the packaged four-in-one JAR, then exits cleanly.'
      dependsOn(productionBundle)
@@ -29,7 +54,7 @@ index 0938d92..eeb2049 100644
      runDir.set(layout.buildDirectory.dir('production-smoke/server'))
      jvmArgs.addAll(productionSmokeJvmArgs)
 
-@@ -86,7 +78,8 @@ tasks.register('runProductionServerSmoke', ServerProductionRunTask) {
+@@ -86,7 +96,8 @@ tasks.register('runProductionServerSmoke', ServerProductionRunTask) {
          runDirectory.mkdirs()
          new File(runDirectory, 'eula.txt').setText('eula=true' + System.lineSeparator(), 'UTF-8')
          new File(runDirectory, 'server.properties').setText(
@@ -39,7 +64,7 @@ index 0938d92..eeb2049 100644
                          + 'online-mode=false' + System.lineSeparator(),
                  'UTF-8'
          )
-@@ -98,7 +91,7 @@ tasks.register('runProductionClientSmoke', ClientProductionRunTask) {
+@@ -98,7 +109,7 @@ tasks.register('runProductionClientSmoke', ClientProductionRunTask) {
      group = 'verification'
      description = 'Starts a client with the packaged four-in-one JAR, verifies a stable render loop, then exits.'
      dependsOn(productionBundle)
@@ -48,7 +73,7 @@ index 0938d92..eeb2049 100644
      runDir.set(layout.buildDirectory.dir('production-smoke/client'))
      jvmArgs.addAll(productionSmokeJvmArgs)
      doFirst { prepareProductionSmokeRun(delegate) }
-@@ -112,6 +105,22 @@ tasks.register('runProductionClientSmoke', ClientProductionRunTask) {
+@@ -112,6 +123,22 @@ tasks.register('runProductionClientSmoke', ClientProductionRunTask) {
  }
 
  apply from: rootProject.file('gradle/ponder-gametest.gradle')
@@ -2248,67 +2273,6 @@ index e2126cd..fef4706 100644
    ],
    "server": [],
    "injectors": {
-diff --git a/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh b/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh
-index 2749ab4..736fece 100644
---- a/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh
-+++ b/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.fsh
-@@ -8,7 +8,7 @@
-
- uniform sampler2D Sampler0;
-
--layout(location = 0) in float vertexDistance;
-+layout(location = 0) in vec2 vertexDistance;
- layout(location = 1) in vec2 texCoord0;
- layout(location = 2) flat in vec3 flameData;
-
-@@ -163,16 +163,7 @@ void main() {
-     color.rgb = sample_palette(color.r, intensity, palette);
-     color *= ColorModulator;
-
--    float environmentalFog = linear_fog_value(
--        vertexDistance,
--        FogEnvironmentalStart,
--        FogEnvironmentalEnd
--    );
--    float renderDistanceFog = linear_fog_value(
--        vertexDistance,
--        FogRenderDistanceStart,
--        FogRenderDistanceEnd
--    );
--    float fogFade = 1.0 - max(environmentalFog, renderDistanceFog);
--    fragColor = vec4(color.rgb * fogFade, color.a);
-+    fragColor = apply_fog(color, vertexDistance.x, vertexDistance.y,
-+                          FogEnvironmentalStart, FogEnvironmentalEnd,
-+                          FogRenderDistanceStart, FogRenderDistanceEnd, FogColor);
- }
-diff --git a/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.vsh b/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.vsh
-index 86fc050..3db2ac2 100644
---- a/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.vsh
-+++ b/aeronautics/src/main/resources/assets/aeronautics/shaders/core/burner_flame.vsh
-@@ -7,12 +7,13 @@
- //   0 = Position, 1 = UV0, 2 = Color
- #include <minecraft:dynamictransforms.glsl>
- #include <minecraft:projection.glsl>
-+#include <minecraft:fog.glsl>
-
- layout(location = 0) in vec3 Position;
- layout(location = 1) in vec2 UV0;
- layout(location = 2) in vec4 Color;
-
--layout(location = 0) out float vertexDistance;
-+layout(location = 0) out vec2 vertexDistance;
- layout(location = 1) out vec2 texCoord0;
- layout(location = 2) flat out vec3 flameData;
-
-@@ -20,7 +21,7 @@ void main() {
-     vec4 viewPosition = ModelViewMat * vec4(Position, 1.0);
-     gl_Position = ProjMat * viewPosition;
-
--    vertexDistance = length(viewPosition.xyz);
-+    vertexDistance = vec2(fog_spherical_distance(Position), fog_cylindrical_distance(Position));
-     texCoord0 = UV0;
-     flameData = Color.rgb;
- }
 diff --git a/build.gradle b/build.gradle
 index 99cbc43..ab71e14 100644
 --- a/build.gradle
@@ -2776,6 +2740,23 @@ index 3c8d2e0..7e88dd2 100644
                      .transform(builder -> applyLoaderSpecificTransform(builder,
                              new EntityLoaderData(20, 40, 1, 1, 0, false, true, false)))
                      .register();
+diff --git a/simulated/build.gradle b/simulated/build.gradle
+index 5a2a5c9..9e1d991 100644
+--- a/simulated/build.gradle
++++ b/simulated/build.gradle
+@@ -19,6 +19,12 @@ loom {
+ }
+
+
++processResources {
++    filesMatching('assets/simulated/models/block/analog_transmission/*.json') {
++        filter { line -> line.replace('brass_encased_cogwheel_top_bottom', 'encased_cogwheel/block_top_bottom_brass') }
++    }
++}
++
+ dependencies {
+     include(implementation("teamreborn:energy:${energy_version}"))
+ }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java b/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
 index a5ca634..1891c84 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/SimulatedClient.java
@@ -8273,30 +8254,6 @@ index 08aba62..4cf1c3a 100644
              }
          }
      }
-diff --git a/simulated/src/main/resources/assets/simulated/models/block/analog_transmission/gear.json b/simulated/src/main/resources/assets/simulated/models/block/analog_transmission/gear.json
-index 435e283..f8b3d7e 100644
---- a/simulated/src/main/resources/assets/simulated/models/block/analog_transmission/gear.json
-+++ b/simulated/src/main/resources/assets/simulated/models/block/analog_transmission/gear.json
-@@ -1,6 +1,6 @@
- {
- 	"credit": "Made with Blockbench",
--	"parent": "create:block/brass_encased_cogwheel_top_bottom",
-+	"parent": "create:block/encased_cogwheel/block_top_bottom_brass",
- 	"texture_size": [32, 32],
- 	"textures": {
- 		"3": "simulated:block/analog_transmission/gear"
-diff --git a/simulated/src/main/resources/assets/simulated/models/block/analog_transmission/item.json b/simulated/src/main/resources/assets/simulated/models/block/analog_transmission/item.json
-index 895af1a..c9a74fc 100644
---- a/simulated/src/main/resources/assets/simulated/models/block/analog_transmission/item.json
-+++ b/simulated/src/main/resources/assets/simulated/models/block/analog_transmission/item.json
-@@ -1,6 +1,6 @@
- {
- 	"credit": "Made with Blockbench",
--	"parent": "create:block/brass_encased_cogwheel_top_bottom",
-+	"parent": "create:block/encased_cogwheel/block_top_bottom_brass",
- 	"textures": {
- 		"2": "simulated:block/analog_transmission/gear",
- 		"3": "simulated:block/analog_transmission/block_off",
 diff --git a/simulated/src/main/resources/simulated.mixins.json b/simulated/src/main/resources/simulated.mixins.json
 index f39d27a..8e718ab 100644
 --- a/simulated/src/main/resources/simulated.mixins.json
