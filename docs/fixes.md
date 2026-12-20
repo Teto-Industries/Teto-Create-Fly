@@ -2,6 +2,12 @@
 
 ## Current verification snapshot
 
+### Alpha 9 · portable engine heat overlay
+
+Simulated · Teto `933f9c1c` against `1581ef0c`. Extract `PortableEngineRenderer` and `SimRenderTypes` from `ports/aeronautics.patch` for LyXith/create-aeronautics-fly `943753a3`. No matching upstream PR found or submitted. All 16 blockstates and casing models match Simulated 1.3.3. Its renderer draws cutout parts and translucent heat on the same faces. Default partial layers let idle pixels win. Splitting passes alone still lost the glow at 14.6 blocks under Iris; the translucent decal now uses Minecraft’s view-space layering. No Sable or asset change.
+
+RX 7700 XT, headless sway, OpenGL. The red pair (terrain and assembled plot) had **0/714** hot slot pixels on the first vanilla, low and DH runs and **363/714** on Voxy (175 terrain, 188 plot). A repeat vanilla baseline hit 714: the failure was intermittent. `PortableEngineClientGameTest` checks idle → running → idle and a distant row of all dyes. Final counts were **0 → 714 → 0** and **32/32** lit engines on each profile. Vanilla and low used Flywheel indirect. Voxy/Iris 1.11.7 and DH/Iris 1.12.3 used Complementary Reimagined r5.10.1 + Euphoria 1.11.7. Separate captures followed a scripted rising, turning plot. Focused clients, not the full manifest. Build passed; server GameTests **46/46** standalone and **243/243** integrated. Screenshots, counts and logs: `desktop:~/develop/teto-engine-933f9c1c/`.
+
 ### Wave 6B · offline restore
 
 [Snapshot `8d8056e2`](migration.md#offline-rehearsal-and-cutover), 2026-12-18. Cumcraft `3.2` → Teto `ed8be0e8`, same Wave 5 manifest. No confirmed Create, Sable or suite migration defect; no port patch or upstream PR. The final replay retained 270 Create block entities, all compared cargo and both Create data files. New default fields: `ConnectedToExtraKinetics=false` on 141 blocks and `Boiler.SimVents=0` on nine tanks. Belt positions, timers, kinetic refresh flags, pump state and packager summary changed during ticks.
