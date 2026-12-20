@@ -165,6 +165,7 @@ java {
 }
 
 jar {
+    exclude "**/*.bbmodel"
     inputs.property "archivesName", project.base.archivesName
 
     from("LICENSE")

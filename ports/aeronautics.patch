@@ -2330,7 +2330,7 @@ index 4ac499c..8f34905 100644
  org.gradle.parallel=true
  org.gradle.caching=true
 diff --git a/gradle/fabric-module.gradle b/gradle/fabric-module.gradle
-index d80390c..558ab2a 100644
+index d80390c..1d6c2e1 100644
 --- a/gradle/fabric-module.gradle
 +++ b/gradle/fabric-module.gradle
 @@ -14,8 +14,6 @@ sourceSets {
@@ -2364,6 +2364,13 @@ index d80390c..558ab2a 100644
      compileOnly "maven.modrinth:cc-tweaked:${computercraft_tweaked_version}"
      compileOnly "com.google.code.findbugs:jsr305:3.0.2"
      compileOnly "org.jspecify:jspecify:1.0.0"
+@@ -114,5 +105,6 @@ tasks.withType(JavaCompile).configureEach {
+ }
+
+ jar {
++    exclude '**/*.bbmodel'
+     from(rootProject.file('LICENSE.md'))
+ }
 diff --git a/offroad/src/main/java/dev/ryanhcode/offroad/OffroadClient.java b/offroad/src/main/java/dev/ryanhcode/offroad/OffroadClient.java
 index 99c1273..7a0d5e2 100644
 --- a/offroad/src/main/java/dev/ryanhcode/offroad/OffroadClient.java
