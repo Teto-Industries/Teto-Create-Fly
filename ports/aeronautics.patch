@@ -342,10 +342,10 @@ index 63f9019..74a5f4a 100644
    "injectors": {
      "defaultRequire": 1
 diff --git a/aeronautics/src/gametest/resources/fabric.mod.json b/aeronautics/src/gametest/resources/fabric.mod.json
-index d94a701..b8c3932 100644
+index d94a701..c280555 100644
 --- a/aeronautics/src/gametest/resources/fabric.mod.json
 +++ b/aeronautics/src/gametest/resources/fabric.mod.json
-@@ -6,16 +6,66 @@
+@@ -6,16 +6,67 @@
    "environment": "*",
    "entrypoints": {
      "fabric-gametest": [
@@ -392,6 +392,7 @@ index d94a701..b8c3932 100644
 +      "dev.eriksonn.aeronautics.gametest.PlotTrackClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.TorsionSpringClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.ShaftClientGameTest",
++      "dev.eriksonn.aeronautics.gametest.PortableEngineClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.PlotCameraClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.PlotPickingClientGameTest",
 +      "dev.eriksonn.aeronautics.gametest.PlotSchematicClientGameTest",
@@ -4302,6 +4303,105 @@ index eb8120b..39bc753 100644
 
          ms.popPose();
      }
+diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/portable_engine/PortableEngineRenderer.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/portable_engine/PortableEngineRenderer.java
+index ce99f0e..4813475 100644
+--- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/portable_engine/PortableEngineRenderer.java
++++ b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/portable_engine/PortableEngineRenderer.java
+@@ -1,11 +1,11 @@
+ package dev.simulated_team.simulated.content.blocks.portable_engine;
+
+ import com.mojang.blaze3d.vertex.PoseStack;
+-import com.mojang.blaze3d.vertex.VertexConsumer;
+ import com.zurrtum.create.client.AllPartialModels;
+ import dev.simulated_team.simulated.compat.create.KineticBlockEntityRenderer;
+ import dev.simulated_team.simulated.compat.create.FilteringRenderer;
+ import dev.simulated_team.simulated.index.SimPartialModels;
++import dev.simulated_team.simulated.index.SimRenderTypes;
+ import com.zurrtum.create.client.catnip.animation.AnimationTickHolder;
+ import com.zurrtum.create.catnip.math.AngleHelper;
+ import com.zurrtum.create.client.catnip.render.CachedBuffers;
+@@ -36,7 +36,6 @@ public class PortableEngineRenderer extends KineticBlockEntityRenderer<PortableE
+     protected void renderSafe(final PortableEngineBlockEntity be, final float partialTicks, final PoseStack ms, final SubmitNodeCollector buffer,
+                               final int light, final int overlay) {
+         final BlockState state = this.getRenderedBlockState(be);
+-        final RenderType type = RenderTypes.solidMovingBlock();
+         renderRotatingBuffer(be, this.getRotatedModel(be, state), ms, buffer, light);
+
+         FilteringRenderer.renderOnBlockEntity(be, partialTicks, ms, buffer, light, overlay);
+@@ -66,6 +65,7 @@ public class PortableEngineRenderer extends KineticBlockEntityRenderer<PortableE
+     }
+
+     private void renderHatch(final PortableEngineBlockEntity be, final float partialTicks, final PoseStack ms, final int light, final BlockState blockState, final Direction direction, final SubmitNodeCollector consumer, final int alpha, final SimPartialModels.EngineParts parts, final boolean renderInner, boolean lit) {
++        final RenderType layer = lit ? SimRenderTypes.blockDecal() : RenderTypes.cutoutMovingBlock();
+         if (be.isVirtual()) lit = false;
+
+         final double hatchPivotY = 4.9f / 16.0f;
+@@ -81,25 +81,26 @@ public class PortableEngineRenderer extends KineticBlockEntityRenderer<PortableE
+                 .translate(-0.0f, -hatchPivotY, -hatchPivotZ)
+                 .light(light)
+                 .color(255, 255, 255, alpha)
+-                .submit(ms, consumer);
++                .submit(layer, ms, consumer);
+
+         final SuperByteBuffer hatchTop = this.rotateToFacing(CachedBuffers.partial(parts.hatchTop, blockState), direction);
+         if (lit) hatchTop.disableDiffuse();
+         hatchTop
+                 .light(light)
+                 .color(255, 255, 255, alpha)
+-                .submit(ms, consumer);
++                .submit(layer, ms, consumer);
+
+         if (renderInner) {
+             final SuperByteBuffer mouth = this.rotateToFacing(CachedBuffers.partial(parts.mouth, blockState), direction.getOpposite());
+             if (lit) mouth.disableDiffuse();
+             mouth
+                     .light(light)
+-                    .submit(ms, consumer);
++                    .submit(layer, ms, consumer);
+         }
+     }
+
+     private void renderPipes(final PortableEngineBlockEntity be, final float partialTicks, final PoseStack ms, final int light, final BlockState blockState, final Direction direction, final SubmitNodeCollector consumer, final int alpha, final SimPartialModels.EngineParts parts, boolean lit) {
++        final RenderType layer = lit ? SimRenderTypes.blockDecal() : RenderTypes.cutoutMovingBlock();
+         final float renderTime = AnimationTickHolder.getRenderTime(be.getLevel()) / 20;
+
+         final double pulseTime = renderTime * 7.0;
+@@ -128,7 +129,7 @@ public class PortableEngineRenderer extends KineticBlockEntityRenderer<PortableE
+                 .translateBack(pipeCenterRight)
+                 .light(light)
+                 .color(255, 255, 255, alpha)
+-                .submit(ms, consumer);
++                .submit(layer, ms, consumer);
+
+         final SuperByteBuffer outletRight = this.rotateToFacing(CachedBuffers.partial(parts.outletRight, blockState), direction);
+         if (lit) outletRight.disableDiffuse();
+@@ -141,7 +142,7 @@ public class PortableEngineRenderer extends KineticBlockEntityRenderer<PortableE
+                 .translateBack(outletRotationPointRight)
+                 .light(light)
+                 .color(255, 255, 255, alpha)
+-                .submit(ms, consumer);
++                .submit(layer, ms, consumer);
+
+         final SuperByteBuffer pipeLeft = this.rotateToFacing(CachedBuffers.partial(parts.pipeLeft, blockState), direction);
+         if (lit) pipeLeft.disableDiffuse();
+@@ -151,7 +152,7 @@ public class PortableEngineRenderer extends KineticBlockEntityRenderer<PortableE
+                 .translateBack(pipeCenterLeft)
+                 .light(light)
+                 .color(255, 255, 255, alpha)
+-                .submit(ms, consumer);
++                .submit(layer, ms, consumer);
+
+         final SuperByteBuffer outletLeft = this.rotateToFacing(CachedBuffers.partial(parts.outletLeft, blockState), direction);
+         if (lit) outletLeft.disableDiffuse();
+@@ -164,7 +165,7 @@ public class PortableEngineRenderer extends KineticBlockEntityRenderer<PortableE
+                 .translateBack(outletRotationPointLeft)
+                 .light(light)
+                 .color(255, 255, 255, alpha)
+-                .submit(ms, consumer);
++                .submit(layer, ms, consumer);
+     }
+
+     @Override
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/AbstractLinkedReceiverBlockEntity.java b/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/AbstractLinkedReceiverBlockEntity.java
 index 9fa3239..f12f297 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/content/blocks/redstone/AbstractLinkedReceiverBlockEntity.java
@@ -6781,10 +6881,18 @@ index d40fbc4..a744a2b 100644
                      return dir.getAxis() == be.getBlockState().getValue(AugerShaftBlock.AXIS) ? null : be.getInventory();
                  }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/index/SimRenderTypes.java b/simulated/src/main/java/dev/simulated_team/simulated/index/SimRenderTypes.java
-index 901c131..a6d6779 100644
+index 901c131..bff3cd7 100644
 --- a/simulated/src/main/java/dev/simulated_team/simulated/index/SimRenderTypes.java
 +++ b/simulated/src/main/java/dev/simulated_team/simulated/index/SimRenderTypes.java
-@@ -72,26 +72,6 @@ public final class SimRenderTypes {
+@@ -14,6 +14,7 @@ import com.zurrtum.create.client.AllSpecialTextures;
+ import com.zurrtum.create.client.foundation.render.CreateRenderTypes;
+ import dev.simulated_team.simulated.Simulated;
+ import net.minecraft.client.renderer.BindGroupLayouts;
++import net.minecraft.client.renderer.rendertype.LayeringTransform;
+ import net.minecraft.client.renderer.rendertype.RenderSetup;
+ import net.minecraft.client.renderer.texture.TextureAtlas;
+ import net.minecraft.client.renderer.rendertype.RenderType;
+@@ -72,26 +73,6 @@ public final class SimRenderTypes {
      private static final RenderPipeline BLOCK_TRANSLUCENT_PIPELINE = terrainPipeline(
              "block_translucent", DefaultVertexFormat.BLOCK, true);
 
@@ -6811,7 +6919,7 @@ index 901c131..a6d6779 100644
      // Reuse the vanilla shader-compatible lightning pipeline, but draw to the main target.
      // RenderType.lightning() writes to the weather target, which has already been composited
      // by the time shader-pack-safe staff overlays are drawn.
-@@ -117,10 +97,8 @@ public final class SimRenderTypes {
+@@ -117,16 +98,23 @@ public final class SimRenderTypes {
              "simulated_laser_iris_glow", LASER_IRIS_GLOW_PIPELINE);
      private static final RenderType LENS = net.minecraft.client.renderer.rendertype.RenderTypes.cutoutMovingBlock();
 
@@ -6824,6 +6932,32 @@ index 901c131..a6d6779 100644
 
      // Iris cannot classify mod-defined terrain pipelines. A vanilla entity
      // pipeline keeps the standalone rope texture visible in shader passes.
+     private static final RenderType ROPE = net.minecraft.client.renderer.rendertype.RenderTypes.entityCutout(
+             Simulated.path("textures/block/rope_particle.png"), false);
+
++    // Coplanar decals need view-space layering: opaque and translucent shaders can
++    // project the same vertex to slightly different depths.
++    private static final RenderType BLOCK_DECAL = RenderType.create(
++            "simulated_block_decal", RenderSetup.builder(RenderPipelines.TRANSLUCENT_BLOCK)
++                    .withTexture("Sampler0", TextureAtlas.LOCATION_BLOCKS)
++                    .setLayeringTransform(LayeringTransform.VIEW_OFFSET_Z_LAYERING)
++                    .useLightmap().sortOnUpload().setOitPipelines(RenderPipelines.OIT_TRANSLUCENT_BLOCK)
++                    .createRenderSetup());
++
+     private static final RenderType BLOCK_TRANSLUCENT = RenderType.create(
+             "simulated_block_translucent", RenderSetup.builder(BLOCK_TRANSLUCENT_PIPELINE)
+                     .withTexture("Sampler0", TextureAtlas.LOCATION_BLOCKS)
+@@ -276,6 +264,10 @@ public final class SimRenderTypes {
+         return ROPE;
+     }
+
++    public static RenderType blockDecal() {
++        return BLOCK_DECAL;
++    }
++
+     public static RenderType blockTranslucent() {
+         return BLOCK_TRANSLUCENT;
+     }
 diff --git a/simulated/src/main/java/dev/simulated_team/simulated/mixin/create_assembly/SubLevelAssemblyHelperMixin.java b/simulated/src/main/java/dev/simulated_team/simulated/mixin/create_assembly/SubLevelAssemblyHelperMixin.java
 new file mode 100644
 index 0000000..be9237e
