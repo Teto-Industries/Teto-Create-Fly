@@ -302,6 +302,7 @@ Alpha 7 · `da6c3215`. These are short runs, not a production soak or [world mig
 
 | Fix / area | Teto commits | Extract | Compared revision · reproduction and evidence | Upstream PR / status |
 |---|---|---|---|---|
+| Editor metadata | `11eb6b79` | Create Fly `build.gradle`, suite `gradle/fabric-module.gradle` | `2de93ec2` · Blockbench projects exposed local paths in Create and Offroad. Compared all seven jars: only six editor files removed, including the corresponding nested copies. | Teto only |
 | Resource packaging | `34ba261a` | Aeronautics and Simulated `build.gradle` | `b5ea21d6` · The patch included two reserved shader and two model excerpts. Apply the same fixes during resource processing. All entries in the three standalone jars and bundle matched the baseline. Model parent test passed after build. | Teto only |
 | Analog transmission | `7c19d5cf` | Simulated analog_transmission/{gear,item}.json | `1b068754` · Missing brass parent on startup. Resource test and all four client logs confirm resolution. | Local |
 | Arm inputs | `1ac46b3a` | SimArmInteractions, AeroArmInteractionPoints | `943753a3` · Capacity and count-limited insert API compiles with Fly. Partial stacks and read-only queries need direct tests. | Candidate |
