@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   build:
-    if: github.event.created && github.event.repository.private && github.repository == 'Teto-Industries/Teto-Create-Fly'
+    if: github.event.created && github.repository == 'Teto-Industries/Teto-Create-Fly'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +28,9 @@ jobs:
           cp build/libs/teto-create-fly-26.3-6.0.9-3{,-server}.jar jars/
           cp .suite/aeronautics/build/libs/create-aeronautics-4in1-fabric-26.3-1.3.0.jar jars/
           cp .suite/sable/build/libs/sable-fabric-26.3-3.0.0.jar jars/
+          for mod in simulated aeronautics offroad; do
+            cp ".suite/aeronautics/$mod/build/libs/$mod-fabric-26.3-1.3.0.jar" jars/
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: create-aeronautics
@@ -45,7 +48,7 @@ jobs:
         with:
           name: create-aeronautics
           path: jars
-      - name: Publish private alpha
+      - name: Publish alpha
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -58,9 +61,16 @@ jobs:
           - Airships and propellers with Aeronautics
           - Vehicle physics and controls with Simulated, Offroad and [Sable](https://github.com/ryanhcode/sable/blob/main/LICENSE.md)
 
-          **Install:** Teto Create Fly (client or `-server`) + Aeronautics bundle + Sable
+          **Install:** Replace Create with the regular Teto Create Fly JAR on clients or `-server` on dedicated servers. Add Sable separately, then choose **one** option on both sides:
+
+          - The `4in1` bundle (Aeronautics with Simulated and Offroad), or
+          - Simulated, Aeronautics and Offroad as three standalone JARs (Cumcraft).
+
+          Simulated includes Energy API. Sable includes Forge Config API Port. Test on a disposable save.
 
           Java 25 · Fabric Loader 0.20.1 · Fabric API 0.168.0+26.3
 
           Teto Create Fly is an independent, non-commercial community project. We’re here to port mods and fix bugs, not to compete with the original teams. Please use the official mods whenever possible.
+
+          Thanks to [Create](https://github.com/Creators-of-Create/Create), [Create Fly](https://github.com/ZurrTum/Create-Fly) and [LyXith](https://github.com/LyXith) for their work. Sable uses [PolyForm Shield 1.0.0](https://polyformproject.org/licenses/shield/1.0.0/). The Create Team and [The Simulated Team / The Creators of Aeronautics](https://github.com/LyXith/create-aeronautics-fly/blob/943753a38209dde0f24eaeacc89240772d9e5581/LICENSE.md) reserve all rights to their respective assets. See the included licenses.
           NOTES
